@@ -1,0 +1,377 @@
+// Wavefront integrator (MSL only; docs/PLAN.md 3.4). The path stages of
+// integrator.h run as separate dispatches over queues of path indices:
+//
+//   k_wf_init                    one path per (pixel, sample) in the pool
+//   repeat max_iterations times:
+//     k_wf_args                  queue length -> indirect dispatch size
+//     k_wf_intersect             closest hit of each queued path's ray, and
+//                                a histogram of sort keys
+//     k_wf_sort_prefix           key counts -> key ranges      } if sorting
+//     k_wf_sort_scatter          queue -> queue_sorted by key  }
+//     k_wf_shade                 path_shade; appends live paths to the
+//                                other queue and shadow rays to their queue.
+//                                With sorting: one dispatch per key, each
+//                                with a pipeline specialised to that key's
+//                                material features
+//     k_wf_args (shadow)
+//     k_wf_shadow                traces shadow rays, adds their light
+//     K_WF_SSS_ROUNDS times, if the scene has subsurface:
+//       k_wf_args (subsurface)
+//       k_wf_sss                 continues the subsurface walks path_shade
+//                                started, a few bounces each; finished
+//                                walks join the live queue, the others the
+//                                next round's queue
+//   k_wf_accum                   adds each pixel's paths to the film
+//
+// Path p belongs to pixel pixel_offset + p % num_pixels and sample
+// sample_offset + p / num_pixels, so the result is the same as the single
+// kernel up to the order of floating-point sums. Images with more pixels
+// than the pool are done in ranges of pixels, one sample per pass.
+//
+// Sort key: the hit material's shade_class (its K_FEAT_* set), or
+// num_keys - 1 for a miss. Paths with one key run the same branches of
+// principled_setup and the BSDF code, so sorting keeps SIMD groups
+// coherent. Order within a key is arbitrary; results do not depend on it.
+//
+// Path state is stored as float4 arrays (structure of arrays):
+//   ro_pdf   ray origin, prev_pdf
+//   rd_rng   ray direction, rng state (bits)
+//   tp_info  throughput, bounce | transparent << 12 | flags << 24 (bits)
+//   rad      radiance so far
+//   mis      mis_origin
+//   hit      t, u, v, instance (bits); hit_prim: primitive, ~0 for a miss
+//   sh_o / sh_d / sh_c   shadow ray: origin + tmax, direction + budget,
+//                        contribution + ratio-tracking seed
+//   vol      volume stack (2 words), vbounce | vbounds << 16 (volumes only)
+//   sh_vol   shadow ray's volume stack (volumes only)
+//   while K_PATH_SSS_WALK is set (subsurface walk, SssWalk), hit holds
+//   P + opposite_distance, hit_prim bounce | have_opposite_interface << 16,
+//   and sss0 / sss1 / sss2 N + anisotropy, sigma_t + instance (bits),
+//   alpha. The walk's position, direction and throughput are ro, rd and
+//   the throughput (kernel/integrator.h).
+//
+// Why a stage for the walk: walk lengths have a long tail (kernel/
+// subsurface.h), and in the shade kernel every SIMD group waits for its
+// longest walk while its other lanes idle. Rounds with compaction between
+// them keep the groups full.
+
+#ifndef HELIOS_KERNEL_WAVEFRONT_H
+#define HELIOS_KERNEL_WAVEFRONT_H
+
+#include "integrator.h"
+
+#define K_WF_TG 256u        // threads per threadgroup in queue kernels
+#define K_WF_COUNT_A 0u     // counters[]: length of queue A
+#define K_WF_COUNT_B 1u     //             length of queue B
+#define K_WF_COUNT_SHADOW 2u
+#define K_WF_COUNT_SSS_A 3u // subsurface walks; shade kernels append to A,
+#define K_WF_COUNT_SSS_B 4u // then rounds alternate A -> B -> A ...
+#define K_WF_NO_HIT 0xFFFFFFFFu
+#define K_WF_MAX_KEYS 64u
+#define K_WF_KEY_COUNTS 16u                     // counters[]: per-key counts
+#define K_WF_KEY_OFFSETS (16u + K_WF_MAX_KEYS)  //             per-key write offsets
+#define K_WF_KEY_START (16u + 2u * K_WF_MAX_KEYS) //           per-key range start
+#define K_WF_NUM_COUNTERS (16u + 3u * K_WF_MAX_KEYS)
+#define K_WF_ARGS_KEY0 2u // indirect args: 0 queue, 1 shadow, 2 + k key k
+
+struct WavefrontParams {
+    uint num_pixels;
+    uint pool;        // paths in this pass = num_pixels * samples
+    uint samples;     // samples per pixel in this pass
+    uint in_queue;    // 0: A -> B, 1: B -> A
+    uint num_keys;    // shade classes + 1 (miss), at most K_WF_MAX_KEYS
+    uint sort;        // 1: shade in key order
+    uint pixel_offset; // first pixel of this pass's range of num_pixels
+    uint first;        // 1 in a pass's first iteration: every path is
+                       // queued in order and starts at the camera
+    uint adaptive;     // 1: "pixels" index the active list (adaptive sampling)
+    uint pad0;
+};
+
+struct WfState {
+    device float4* ro_pdf;
+    device float4* rd_rng;
+    device float4* tp_info;
+    device float4* rad;
+    device float4* mis;
+    device float4* hit;
+    device uint* hit_prim;
+    device float4* sh_o;
+    device float4* sh_d;
+    device float4* sh_c;
+    device uint* queue_a;
+    device uint* queue_b;
+    device uint* queue_shadow;
+    device uint* key;
+    device uint* queue_sorted;
+    device atomic_uint* counters;
+    device float4* feat; // denoising feature throughput; used only while K_PATH_FEATURES is set
+    device uint4* vol;    // volumes only (K_FEAT_VOLUME)
+    device uint4* sh_vol;
+    device uint* queue_sss_a; // subsurface only (K_FEAT_SSS)
+    device uint* queue_sss_b;
+    device float4* sss0;
+    device float4* sss1;
+    device float4* sss2;
+};
+
+// Subsurface rounds per iteration and each round's bounce budget. The
+// budgets add up to K_SSS_MAX_BOUNCES, so every walk ends within an
+// iteration. Small rounds first: most walks are short.
+#define K_WF_SSS_ROUNDS 6u
+inline uint wf_sss_budget(uint round)
+{
+    return round + 1u >= K_WF_SSS_ROUNDS ? K_SSS_MAX_BOUNCES : (round < 2u ? 8u : 8u << (round - 1u));
+}
+
+// Path state layout (function constant 1, for measuring H3):
+//   0  structure of arrays: one float4 array per field (default)
+//   1  array of structures: the five state float4s of a path are
+//      contiguous in ro_pdf (which is then 5x larger)
+constant uint k_wf_layout [[function_constant(1)]];
+#define K_WF_AOS (is_function_constant_defined(k_wf_layout) && k_wf_layout == 1u)
+
+inline device float4* wf_field(WfState w, uint field, uint p)
+{
+    if (K_WF_AOS)
+        return w.ro_pdf + p * 5u + field;
+    device float4* f[5] = {w.ro_pdf, w.rd_rng, w.tp_info, w.rad, w.mis};
+    return f[field] + p;
+}
+
+inline PathState wf_load(WfState w, uint p)
+{
+    PathState ps;
+    float4 a = *wf_field(w, 0u, p);
+    float4 b = *wf_field(w, 1u, p);
+    float4 c = *wf_field(w, 2u, p);
+    ps.ro = a.xyz;
+    ps.prev_pdf = a.w;
+    ps.rd = b.xyz;
+    ps.rng.state = as_type<uint>(b.w);
+    ps.throughput = c.xyz;
+    uint info = as_type<uint>(c.w);
+    ps.bounce = info & 0xFFFu;
+    ps.transparent = (info >> 12u) & 0xFFFu;
+    ps.flags = info >> 24u;
+    ps.feat_tp = K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u ? w.feat[p].xyz : one3();
+    ps.radiance = wf_field(w, 3u, p)->xyz;
+    float4 m = *wf_field(w, 4u, p);
+    ps.mis_origin = m.xyz;
+    ps.mis_n = as_type<uint>(m.w);
+    ps.vs0 = K_VOL_STACK_EMPTY;
+    ps.vs1 = K_VOL_STACK_EMPTY;
+    ps.vbounce = 0u;
+    ps.vbounds = 0u;
+    if (K_HAS(K_FEAT_VOLUME)) {
+        uint4 v = w.vol[p];
+        ps.vs0 = v.x;
+        ps.vs1 = v.y;
+        ps.vbounce = v.z & 0xFFFFu;
+        ps.vbounds = v.z >> 16u;
+    }
+    return ps;
+}
+
+inline void wf_store(WfState w, uint p, PathState ps)
+{
+    uint info = min(ps.bounce, 0xFFFu) | (min(ps.transparent, 0xFFFu) << 12u) | (ps.flags << 24u);
+    *wf_field(w, 0u, p) = float4(ps.ro, ps.prev_pdf);
+    *wf_field(w, 1u, p) = float4(ps.rd, as_type<float>(ps.rng.state));
+    *wf_field(w, 2u, p) = float4(ps.throughput, as_type<float>(info));
+    *wf_field(w, 3u, p) = float4(ps.radiance, 0.0f);
+    *wf_field(w, 4u, p) = float4(ps.mis_origin, as_type<float>(ps.mis_n));
+    if (K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u)
+        w.feat[p] = float4(ps.feat_tp, 0.0f);
+    if (K_HAS(K_FEAT_VOLUME))
+        w.vol[p] = uint4(ps.vs0, ps.vs1, min(ps.vbounce, 0xFFFFu) | (min(ps.vbounds, 0xFFFFu) << 16u), 0u);
+}
+
+inline void wf_store_shadow(WfState w, uint p, ShadowRay sh)
+{
+    w.sh_o[p] = float4(sh.o, sh.tmax);
+    w.sh_d[p] = float4(sh.dir, as_type<float>(sh.budget));
+    w.sh_c[p] = float4(sh.contrib, as_type<float>(sh.seed));
+    if (K_HAS(K_FEAT_VOLUME))
+        w.sh_vol[p] = uint4(sh.vs0, sh.vs1, 0u, 0u);
+}
+
+inline ShadowRay wf_load_shadow(WfState w, uint p)
+{
+    ShadowRay sh;
+    float4 o = w.sh_o[p];
+    float4 d = w.sh_d[p];
+    float4 c = w.sh_c[p];
+    sh.o = o.xyz;
+    sh.tmax = o.w;
+    sh.dir = d.xyz;
+    sh.budget = as_type<uint>(d.w);
+    sh.contrib = c.xyz;
+    sh.seed = as_type<uint>(c.w);
+    sh.vs0 = K_VOL_STACK_EMPTY;
+    sh.vs1 = K_VOL_STACK_EMPTY;
+    if (K_HAS(K_FEAT_VOLUME)) {
+        uint4 v = w.sh_vol[p];
+        sh.vs0 = v.x;
+        sh.vs1 = v.y;
+    }
+    return sh;
+}
+
+// The hit k_wf_intersect stored for path p (prim K_WF_NO_HIT: none).
+inline Hit wf_load_hit(WfState w, uint p)
+{
+    float4 hv = w.hit[p];
+    Hit h;
+    h.t = hv.x;
+    h.u = hv.y;
+    h.v = hv.z;
+    h.instance = as_type<uint>(hv.w);
+    h.prim = w.hit_prim[p];
+    return h;
+}
+
+// Whether path p's next vertex is a subsurface exit whose hit is already
+// stored (kernel/integrator.h, K_PATH_SSS_EXIT).
+inline bool wf_sss_exit(WfState w, constant WavefrontParams& wp, uint p)
+{
+    if (!K_HAS(K_FEAT_SSS) || wp.first != 0u)
+        return false;
+    return ((as_type<uint>(wf_field(w, 2u, p)->w) >> 24u) & K_PATH_SSS_EXIT) != 0u;
+}
+
+// After a subsurface walk (k_wf_sss): stores the exit hit for the next
+// iteration, which shades it without tracing.
+inline void wf_store_sss_exit(WfState w, uint p, PathState ps, bool alive, Hit h)
+{
+    if (K_HAS(K_FEAT_SSS) && alive && (ps.flags & K_PATH_SSS_EXIT) != 0u) {
+        w.hit[p] = float4(h.t, h.u, h.v, as_type<float>(h.instance));
+        w.hit_prim[p] = h.prim;
+    }
+}
+
+// A subsurface walk's state outside the path state (K_PATH_SSS_WALK).
+// wf_store_walk_start stores it after path_shade if a walk started there,
+// and says whether one did.
+inline void wf_store_walk(WfState w, uint p, SssWalk s)
+{
+    w.hit[p] = float4(s.P, s.opposite_distance);
+    w.hit_prim[p] = s.bounce | (s.have_opposite_interface << 16u);
+    w.sss0[p] = float4(s.N, s.anisotropy);
+    w.sss1[p] = float4(s.sigma_t, as_type<float>(s.instance));
+    w.sss2[p] = float4(s.alpha, 0.0f);
+}
+
+inline bool wf_store_walk_start(WfState w, uint p, PathState ps, bool alive, SssWalk s)
+{
+    if (!K_HAS(K_FEAT_SSS) || !alive || (ps.flags & K_PATH_SSS_WALK) == 0u)
+        return false;
+    wf_store_walk(w, p, s);
+    return true;
+}
+
+inline SssWalk wf_load_walk(WfState w, uint p)
+{
+    SssWalk s;
+    float4 a = w.hit[p];
+    uint b = w.hit_prim[p];
+    float4 c = w.sss0[p];
+    float4 d = w.sss1[p];
+    s.P = a.xyz;
+    s.opposite_distance = a.w;
+    s.bounce = b & 0xFFFFu;
+    s.have_opposite_interface = b >> 16u;
+    s.N = c.xyz;
+    s.anisotropy = c.w;
+    s.sigma_t = d.xyz;
+    s.instance = as_type<uint>(d.w);
+    s.alpha = w.sss2[p].xyz;
+    return s;
+}
+
+// After path_shade: a path that ended keeps only its radiance (read by
+// k_wf_shadow and k_wf_accum).
+inline void wf_store_shaded(WfState w, uint p, PathState ps, bool alive)
+{
+    if (alive)
+        wf_store(w, p, ps);
+    else
+        *wf_field(w, 3u, p) = float4(ps.radiance, 0.0f);
+}
+
+// Appends `p` to `queue` if `want`, one atomic per SIMD group. Every thread
+// of the group must call this.
+inline void wf_append(device uint* queue, device atomic_uint* counter, bool want, uint p)
+{
+    uint n = simd_sum(want ? 1u : 0u);
+    if (n == 0u)
+        return;
+    uint offset = simd_prefix_exclusive_sum(want ? 1u : 0u);
+    uint base = 0u;
+    if (simd_is_first())
+        base = atomic_fetch_add_explicit(counter, n, memory_order_relaxed);
+    base = simd_broadcast_first(base);
+    if (want)
+        queue[base + offset] = p;
+}
+
+
+// Path index of queue entry i. In the first iteration the input queue holds
+// every path in order, so it is not read.
+inline uint wf_queued_path(constant WfState& w, constant WavefrontParams& wp, uint i)
+{
+    if (wp.first != 0u)
+        return i;
+    return (wp.in_queue == 0u ? w.queue_a : w.queue_b)[i];
+}
+
+// Path p's state. In the first iteration it is the camera path, computed
+// here rather than stored by k_wf_init and loaded back; path_init is a
+// pure function of the pixel and sample, so this is the same state.
+// Image pixel of pass pixel i (pixel_offset + i); with adaptive sampling
+// the pass covers the list of unconverged pixels instead of the image.
+inline uint wf_pixel(constant WavefrontParams& wp, device const uint* active, uint i)
+{
+    uint j = wp.pixel_offset + i;
+    return wp.adaptive != 0u ? active[j] : j;
+}
+
+inline PathState wf_load_or_init(thread KernelParams& kp, constant WfState& w, constant WavefrontParams& wp,
+                                 device const uint* active, uint p)
+{
+    if (wp.first == 0u)
+        return wf_load(w, p);
+    uint pix = wf_pixel(wp, active, p % wp.num_pixels);
+    return path_init(kp, pix % kp.width, pix / kp.width, kp.sample_offset + p / wp.num_pixels);
+}
+
+
+// Adds path p's pass values to its pixel. Several samples of one pixel can
+// be in flight, so the sums are atomic; position/depth come from sample 0
+// only, which one path owns.
+inline void wf_add_pass(device float4* slot, float3 v)
+{
+    if (v.x == 0.0f && v.y == 0.0f && v.z == 0.0f)
+        return;
+    device atomic_float* a = (device atomic_float*)slot;
+    atomic_fetch_add_explicit(a + 0, v.x, memory_order_relaxed);
+    atomic_fetch_add_explicit(a + 1, v.y, memory_order_relaxed);
+    atomic_fetch_add_explicit(a + 2, v.z, memory_order_relaxed);
+}
+
+inline void wf_write_passes(constant KernelParams& kp, constant WavefrontParams& wp, device float4* film_passes,
+                            device const uint* active, uint p, PassSample po)
+{
+    if (!K_HAS(K_FEAT_PASSES) || kp.passes == 0u)
+        return;
+    uint pix = wf_pixel(wp, active, p % wp.num_pixels);
+    uint sample = kp.sample_offset + p / wp.num_pixels;
+    device float4* fp = film_passes + pix * K_PASS_SLOTS;
+    wf_add_pass(fp + K_PASS_SLOT_ALBEDO, po.albedo);
+    wf_add_pass(fp + K_PASS_SLOT_DNORMAL, po.dnormal);
+    wf_add_pass(fp + K_PASS_SLOT_NORMAL, po.normal);
+    if (sample == 0u && po.has_pos_depth != 0u)
+        fp[K_PASS_SLOT_POSDEPTH] = po.pos_depth;
+}
+
+#endif

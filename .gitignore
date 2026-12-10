@@ -1,0 +1,31 @@
+# Build trees
+build/
+build-*/
+out/
+cmake-build-*/
+compile_commands.json
+.cache/
+
+# Render outputs (README examples live in docs/images/ and are kept)
+/*.png
+/*.exr
+/*.jpg
+diff*.png
+*_diff.png
+
+# Editors and macOS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# Blender backups and Python caches
+*.blend1
+*.blend@
+__pycache__/
+*.pyc
+
+# Third-party demo scenes as downloaded (docs/scene-sources.md); converted
+# scenes go to tests/scenes/
+external/

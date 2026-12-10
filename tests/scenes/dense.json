@@ -1,0 +1,7514 @@
+{
+  "scene": "dense",
+  "gltf": "dense.glb",
+  "reference": "dense_cycles.exr",
+  "resolution": [
+    960,
+    540
+  ],
+  "samples": 2048,
+  "max_bounces": 8,
+  "max_bounces_semantics": "Cycles: max_bounces = 0 means direct lighting only (camera hit + emission/NEE at first hit); N allows N indirect bounces after the first surface hit. Per-type limits: diffuse/glossy/transmission/transparent = 8, volume = 0. Russian roulette is used (unbiased).",
+  "hdri": null,
+  "hdri_strength": null,
+  "hdri_mapping": null,
+  "world_color": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "world_strength": 0.0,
+  "camera": {
+    "yfov": 1.0471975803375244,
+    "aspectRatio": 1.7777777777777777,
+    "znear": 0.009999999776482582,
+    "zfar": 1000,
+    "yfov_blender_angle_y": 1.0471975803375244,
+    "eye_gl": [
+      0.0,
+      2.0,
+      2.3499999046325684
+    ],
+    "forward_gl": [
+      0.0,
+      -0.45223137736320496,
+      -0.8919006586074829
+    ]
+  },
+  "pixel_filter": {
+    "type": "box",
+    "width": 1.0
+  },
+  "seed": 0,
+  "materials": "Principled BSDF (GGX), 18 object materials in 8 feature classes, assigned at random (seeded); Lambert walls, rough dielectric floor, two-sided emissive ceiling panel",
+  "blender_version": "5.2.3 LTS",
+  "layout": {
+    "room": "closed box x in [-3.5,3.5], y in [0,3], z in [-3.5,2.5] (glTF), normals inwards; camera inside (z = 2.35)",
+    "objects": "12 x 8 grid, spacing 0.5, jittered, 1 mm above the floor; UV spheres 32x16, icospheres (3 subdivisions), boxes, 48-segment cylinders; random.Random(20261210)",
+    "placed": [
+      {
+        "object": "box_0_0",
+        "shape": "box",
+        "material": "plastic_black_ior2.0",
+        "centre_gl": [
+          -2.790308351889592,
+          -3.0564431340498106
+        ],
+        "size": 0.20389143744813207
+      },
+      {
+        "object": "box_0_1",
+        "shape": "box",
+        "material": "lambert_yellow",
+        "centre_gl": [
+          -2.309188660820215,
+          -2.928820975228896
+        ],
+        "size": 0.2080195157247775
+      },
+      {
+        "object": "cylinder_0_2",
+        "shape": "cylinder",
+        "material": "plastic_orange",
+        "centre_gl": [
+          -1.7378329026002999,
+          -2.999443280034346
+        ],
+        "size": 0.20827907662105816
+      },
+      {
+        "object": "ico_0_3",
+        "shape": "ico",
+        "material": "lambert_blue",
+        "centre_gl": [
+          -1.3130232330121572,
+          -3.0184892374560226
+        ],
+        "size": 0.23691273624237708
+      },
+      {
+        "object": "cylinder_0_4",
+        "shape": "cylinder",
+        "material": "coat_red",
+        "centre_gl": [
+          -0.785609391435075,
+          -3.0283050112993903
+        ],
+        "size": 0.19253044173171838
+      },
+      {
+        "object": "box_0_5",
+        "shape": "box",
+        "material": "lambert_green",
+        "centre_gl": [
+          -0.23481864214772954,
+          -3.044195665345065
+        ],
+        "size": 0.2255590071258859
+      },
+      {
+        "object": "cylinder_0_6",
+        "shape": "cylinder",
+        "material": "lambert_yellow",
+        "centre_gl": [
+          0.2254471863533392,
+          -3.0375322066000967
+        ],
+        "size": 0.18874746150643085
+      },
+      {
+        "object": "cylinder_0_7",
+        "shape": "cylinder",
+        "material": "lambert_red",
+        "centre_gl": [
+          0.7358301621227583,
+          -3.048743784214763
+        ],
+        "size": 0.2030827844912841
+      },
+      {
+        "object": "cylinder_0_8",
+        "shape": "cylinder",
+        "material": "plastic_white",
+        "centre_gl": [
+          1.249741872686041,
+          -2.951996833889266
+        ],
+        "size": 0.18861862076089017
+      },
+      {
+        "object": "sphere_0_9",
+        "shape": "sphere",
+        "material": "mixed_metallic0.50",
+        "centre_gl": [
+          1.6844783587774286,
+          -2.9757271275426684
+        ],
+        "size": 0.20539179016424994
+      },
+      {
+        "object": "cylinder_0_10",
+        "shape": "cylinder",
+        "material": "plastic_white",
+        "centre_gl": [
+          2.3028548166652882,
+          -3.0409740815788293
+        ],
+        "size": 0.23306990356185817
+      },
+      {
+        "object": "cylinder_0_11",
+        "shape": "cylinder",
+        "material": "plastic_white",
+        "centre_gl": [
+          2.7534278447918896,
+          -2.924581537892704
+        ],
+        "size": 0.1780606610325326
+      },
+      {
+        "object": "sphere_1_0",
+        "shape": "sphere",
+        "material": "plastic_teal",
+        "centre_gl": [
+          -2.7186213656665434,
+          -2.4297165352176013
+        ],
+        "size": 0.18607404825079793
+      },
+      {
+        "object": "sphere_1_1",
+        "shape": "sphere",
+        "material": "glass_r0.20",
+        "centre_gl": [
+          -2.2657645588509796,
+          -2.4206096824135255
+        ],
+        "size": 0.19769502602642366
+      },
+      {
+        "object": "box_1_2",
+        "shape": "box",
+        "material": "glass_r0.20",
+        "centre_gl": [
+          -1.8039939779206227,
+          -2.5718616531996847
+        ],
+        "size": 0.1819516160093199
+      },
+      {
+        "object": "cylinder_1_3",
+        "shape": "cylinder",
+        "material": "coat_red",
+        "centre_gl": [
+          -1.2505520610840384,
+          -2.4986938878514158
+        ],
+        "size": 0.1753905383843942
+      },
+      {
+        "object": "box_1_4",
+        "shape": "box",
+        "material": "glass_r0.00",
+        "centre_gl": [
+          -0.7993070604759247,
+          -2.5615603433660574
+        ],
+        "size": 0.17508533561657935
+      },
+      {
+        "object": "sphere_1_5",
+        "shape": "sphere",
+        "material": "coat_red",
+        "centre_gl": [
+          -0.32595650217770616,
+          -2.468203848143455
+        ],
+        "size": 0.1895990067812906
+      },
+      {
+        "object": "cylinder_1_6",
+        "shape": "cylinder",
+        "material": "coat_red",
+        "centre_gl": [
+          0.18167017456219867,
+          -2.5036671338692704
+        ],
+        "size": 0.2193321254733925
+      },
+      {
+        "object": "sphere_1_7",
+        "shape": "sphere",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          0.7688891364889014,
+          -2.5505843552647467
+        ],
+        "size": 0.23463895655151826
+      },
+      {
+        "object": "sphere_1_8",
+        "shape": "sphere",
+        "material": "coat_metal",
+        "centre_gl": [
+          1.3061804710655862,
+          -2.5328891862933687
+        ],
+        "size": 0.17105090179751153
+      },
+      {
+        "object": "cylinder_1_9",
+        "shape": "cylinder",
+        "material": "mixed_metallic0.50",
+        "centre_gl": [
+          1.682359567845851,
+          -2.4865097644012137
+        ],
+        "size": 0.17764710844645712
+      },
+      {
+        "object": "sphere_1_10",
+        "shape": "sphere",
+        "material": "plastic_white",
+        "centre_gl": [
+          2.1768688509558998,
+          -2.471602208728113
+        ],
+        "size": 0.21358815450015056
+      },
+      {
+        "object": "box_1_11",
+        "shape": "box",
+        "material": "plastic_white",
+        "centre_gl": [
+          2.8066253809068287,
+          -2.4599574355405824
+        ],
+        "size": 0.23428664748611192
+      },
+      {
+        "object": "cylinder_2_0",
+        "shape": "cylinder",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          -2.787146471416092,
+          -2.0092278123679517
+        ],
+        "size": 0.23048643387281814
+      },
+      {
+        "object": "ico_2_1",
+        "shape": "ico",
+        "material": "plastic_black_ior2.0",
+        "centre_gl": [
+          -2.1798976809120214,
+          -1.9742605971581575
+        ],
+        "size": 0.2285298136480808
+      },
+      {
+        "object": "box_2_2",
+        "shape": "box",
+        "material": "plastic_white",
+        "centre_gl": [
+          -1.7798984286327444,
+          -1.9815464343496865
+        ],
+        "size": 0.23085128954573858
+      },
+      {
+        "object": "ico_2_3",
+        "shape": "ico",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          -1.2160744861239232,
+          -2.005361585611344
+        ],
+        "size": 0.2221417822965243
+      },
+      {
+        "object": "sphere_2_4",
+        "shape": "sphere",
+        "material": "glass_r0.20",
+        "centre_gl": [
+          -0.8273737052230019,
+          -2.072182711232765
+        ],
+        "size": 0.17952791403951718
+      },
+      {
+        "object": "box_2_5",
+        "shape": "box",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          -0.20426788510096977,
+          -1.992414424059815
+        ],
+        "size": 0.2128549074946515
+      },
+      {
+        "object": "cylinder_2_6",
+        "shape": "cylinder",
+        "material": "plastic_black_ior2.0",
+        "centre_gl": [
+          0.31111572489186917,
+          -1.9762551242015836
+        ],
+        "size": 0.19782146406002316
+      },
+      {
+        "object": "sphere_2_7",
+        "shape": "sphere",
+        "material": "coat_red",
+        "centre_gl": [
+          0.7654653889549841,
+          -2.0681316355467265
+        ],
+        "size": 0.23387586985006348
+      },
+      {
+        "object": "ico_2_8",
+        "shape": "ico",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          1.3217814421520298,
+          -1.9437038523510914
+        ],
+        "size": 0.1797834425409213
+      },
+      {
+        "object": "ico_2_9",
+        "shape": "ico",
+        "material": "lambert_blue",
+        "centre_gl": [
+          1.674752335374131,
+          -1.9794288426888307
+        ],
+        "size": 0.21380169760849338
+      },
+      {
+        "object": "box_2_10",
+        "shape": "box",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          2.305475567231792,
+          -1.987798072569472
+        ],
+        "size": 0.18879116747612762
+      },
+      {
+        "object": "ico_2_11",
+        "shape": "ico",
+        "material": "lambert_yellow",
+        "centre_gl": [
+          2.7972562122954874,
+          -2.0116528608731863
+        ],
+        "size": 0.2023513575637076
+      },
+      {
+        "object": "box_3_0",
+        "shape": "box",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          -2.6883033214713747,
+          -1.458102519257929
+        ],
+        "size": 0.17051671990819972
+      },
+      {
+        "object": "sphere_3_1",
+        "shape": "sphere",
+        "material": "plastic_white",
+        "centre_gl": [
+          -2.3102842819841007,
+          -1.5261445022807043
+        ],
+        "size": 0.22727989512128519
+      },
+      {
+        "object": "box_3_2",
+        "shape": "box",
+        "material": "copper_r0.30",
+        "centre_gl": [
+          -1.7579675111843427,
+          -1.4479186446370824
+        ],
+        "size": 0.18062122674157688
+      },
+      {
+        "object": "ico_3_3",
+        "shape": "ico",
+        "material": "mixed_transmission0.50",
+        "centre_gl": [
+          -1.1966916011686914,
+          -1.5776574519609006
+        ],
+        "size": 0.21238370694186087
+      },
+      {
+        "object": "ico_3_4",
+        "shape": "ico",
+        "material": "plastic_teal",
+        "centre_gl": [
+          -0.8212436569648988,
+          -1.440125962457448
+        ],
+        "size": 0.18333638671932587
+      },
+      {
+        "object": "sphere_3_5",
+        "shape": "sphere",
+        "material": "plastic_orange",
+        "centre_gl": [
+          -0.29661333521280375,
+          -1.4923066516180945
+        ],
+        "size": 0.22794805733225587
+      },
+      {
+        "object": "box_3_6",
+        "shape": "box",
+        "material": "gold_r0.10",
+        "centre_gl": [
+          0.2579779507808745,
+          -1.4604654306427487
+        ],
+        "size": 0.23039252796178222
+      },
+      {
+        "object": "box_3_7",
+        "shape": "box",
+        "material": "lambert_green",
+        "centre_gl": [
+          0.7768563486325682,
+          -1.4289586938255954
+        ],
+        "size": 0.2269308038167962
+      },
+      {
+        "object": "ico_3_8",
+        "shape": "ico",
+        "material": "plastic_orange",
+        "centre_gl": [
+          1.2391825978992927,
+          -1.5345436480174022
+        ],
+        "size": 0.17103072444448447
+      },
+      {
+        "object": "sphere_3_9",
+        "shape": "sphere",
+        "material": "plastic_white",
+        "centre_gl": [
+          1.7506195696030251,
+          -1.5619285922396917
+        ],
+        "size": 0.23654669036354176
+      },
+      {
+        "object": "ico_3_10",
+        "shape": "ico",
+        "material": "glass_r0.20",
+        "centre_gl": [
+          2.279083975626578,
+          -1.4695394282624779
+        ],
+        "size": 0.19540301891794262
+      },
+      {
+        "object": "box_3_11",
+        "shape": "box",
+        "material": "gold_r0.10",
+        "centre_gl": [
+          2.785814681993698,
+          -1.4378940678680359
+        ],
+        "size": 0.23872288254475066
+      },
+      {
+        "object": "ico_4_0",
+        "shape": "ico",
+        "material": "plastic_black_ior2.0",
+        "centre_gl": [
+          -2.67284875444175,
+          -0.9842245093242349
+        ],
+        "size": 0.2227993865708519
+      },
+      {
+        "object": "ico_4_1",
+        "shape": "ico",
+        "material": "copper_r0.30",
+        "centre_gl": [
+          -2.2332369089912394,
+          -1.030714287076158
+        ],
+        "size": 0.17348987386871736
+      },
+      {
+        "object": "cylinder_4_2",
+        "shape": "cylinder",
+        "material": "coat_blue",
+        "centre_gl": [
+          -1.8104461677834862,
+          -0.9490314461541882
+        ],
+        "size": 0.18038653208439526
+      },
+      {
+        "object": "ico_4_3",
+        "shape": "ico",
+        "material": "coat_blue",
+        "centre_gl": [
+          -1.1935244467024269,
+          -0.959514415737647
+        ],
+        "size": 0.20126030188848412
+      },
+      {
+        "object": "box_4_4",
+        "shape": "box",
+        "material": "glass_r0.00",
+        "centre_gl": [
+          -0.6787015508171584,
+          -0.9499965932733128
+        ],
+        "size": 0.1828787096024493
+      },
+      {
+        "object": "box_4_5",
+        "shape": "box",
+        "material": "coat_blue",
+        "centre_gl": [
+          -0.27634189564995326,
+          -1.0019911933132397
+        ],
+        "size": 0.20816526764513127
+      },
+      {
+        "object": "box_4_6",
+        "shape": "box",
+        "material": "glass_r0.00",
+        "centre_gl": [
+          0.20435894795882564,
+          -0.9647893486091885
+        ],
+        "size": 0.21098029971673893
+      },
+      {
+        "object": "box_4_7",
+        "shape": "box",
+        "material": "lambert_blue",
+        "centre_gl": [
+          0.7196864364008043,
+          -0.9490376007211225
+        ],
+        "size": 0.23096867194823673
+      },
+      {
+        "object": "cylinder_4_8",
+        "shape": "cylinder",
+        "material": "mixed_transmission0.50",
+        "centre_gl": [
+          1.2027407075682244,
+          -1.0540275474136684
+        ],
+        "size": 0.2156424256423917
+      },
+      {
+        "object": "ico_4_9",
+        "shape": "ico",
+        "material": "plastic_orange",
+        "centre_gl": [
+          1.670252219519689,
+          -0.9721432823563378
+        ],
+        "size": 0.23120384650202597
+      },
+      {
+        "object": "cylinder_4_10",
+        "shape": "cylinder",
+        "material": "mixed_transmission0.50",
+        "centre_gl": [
+          2.3099588836334424,
+          -1.0216262168382866
+        ],
+        "size": 0.1734123282275717
+      },
+      {
+        "object": "box_4_11",
+        "shape": "box",
+        "material": "lambert_red",
+        "centre_gl": [
+          2.71294853498838,
+          -1.0381754866774762
+        ],
+        "size": 0.20639772595143174
+      },
+      {
+        "object": "sphere_5_0",
+        "shape": "sphere",
+        "material": "coat_blue",
+        "centre_gl": [
+          -2.809117661054949,
+          -0.5334908504120619
+        ],
+        "size": 0.1895374526543504
+      },
+      {
+        "object": "box_5_1",
+        "shape": "box",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          -2.256153709920947,
+          -0.5516891997811457
+        ],
+        "size": 0.21968621429271915
+      },
+      {
+        "object": "sphere_5_2",
+        "shape": "sphere",
+        "material": "plastic_white",
+        "centre_gl": [
+          -1.7983410842916663,
+          -0.43631544554724416
+        ],
+        "size": 0.23972979404252528
+      },
+      {
+        "object": "box_5_3",
+        "shape": "box",
+        "material": "lambert_blue",
+        "centre_gl": [
+          -1.2129314418298198,
+          -0.4416138633845265
+        ],
+        "size": 0.19351184652817702
+      },
+      {
+        "object": "ico_5_4",
+        "shape": "ico",
+        "material": "copper_r0.30",
+        "centre_gl": [
+          -0.672572723751159,
+          -0.42034211528293286
+        ],
+        "size": 0.22062347212185596
+      },
+      {
+        "object": "ico_5_5",
+        "shape": "ico",
+        "material": "mixed_metallic0.50",
+        "centre_gl": [
+          -0.1917099419545319,
+          -0.4790179326749748
+        ],
+        "size": 0.21279178548579006
+      },
+      {
+        "object": "box_5_6",
+        "shape": "box",
+        "material": "glass_r0.00",
+        "centre_gl": [
+          0.19901646410852677,
+          -0.5111219746785194
+        ],
+        "size": 0.22628356613738246
+      },
+      {
+        "object": "sphere_5_7",
+        "shape": "sphere",
+        "material": "coat_metal",
+        "centre_gl": [
+          0.7037473568853491,
+          -0.5012429681210081
+        ],
+        "size": 0.18153649503018685
+      },
+      {
+        "object": "sphere_5_8",
+        "shape": "sphere",
+        "material": "plastic_white",
+        "centre_gl": [
+          1.2180203272277428,
+          -0.4308782573379735
+        ],
+        "size": 0.23744587749507257
+      },
+      {
+        "object": "sphere_5_9",
+        "shape": "sphere",
+        "material": "coat_red",
+        "centre_gl": [
+          1.8235719925598854,
+          -0.5691447396836826
+        ],
+        "size": 0.20274528298042377
+      },
+      {
+        "object": "cylinder_5_10",
+        "shape": "cylinder",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          2.2797544851384832,
+          -0.49593949677769034
+        ],
+        "size": 0.1852611797147582
+      },
+      {
+        "object": "cylinder_5_11",
+        "shape": "cylinder",
+        "material": "mixed_transmission0.50",
+        "centre_gl": [
+          2.75419226740324,
+          -0.445782510820073
+        ],
+        "size": 0.1944899642433022
+      },
+      {
+        "object": "ico_6_0",
+        "shape": "ico",
+        "material": "steel_r0.60",
+        "centre_gl": [
+          -2.729153907715238,
+          -0.06775330062926987
+        ],
+        "size": 0.2263044794617218
+      },
+      {
+        "object": "ico_6_1",
+        "shape": "ico",
+        "material": "coat_metal",
+        "centre_gl": [
+          -2.227706097090247,
+          0.006747555179870787
+        ],
+        "size": 0.1987292863341167
+      },
+      {
+        "object": "sphere_6_2",
+        "shape": "sphere",
+        "material": "lambert_yellow",
+        "centre_gl": [
+          -1.6816181496858302,
+          -0.05628682797086572
+        ],
+        "size": 0.21707432625899606
+      },
+      {
+        "object": "sphere_6_3",
+        "shape": "sphere",
+        "material": "copper_r0.30",
+        "centre_gl": [
+          -1.2286182844991584,
+          0.004362825825476702
+        ],
+        "size": 0.23575137603542595
+      },
+      {
+        "object": "box_6_4",
+        "shape": "box",
+        "material": "lambert_blue",
+        "centre_gl": [
+          -0.825061425938154,
+          -0.07409393324107617
+        ],
+        "size": 0.19474367392044936
+      },
+      {
+        "object": "sphere_6_5",
+        "shape": "sphere",
+        "material": "lambert_blue",
+        "centre_gl": [
+          -0.2455490948688636,
+          0.06686550578419038
+        ],
+        "size": 0.21805990366438255
+      },
+      {
+        "object": "sphere_6_6",
+        "shape": "sphere",
+        "material": "plastic_orange",
+        "centre_gl": [
+          0.32305763836015944,
+          -0.057398705495545314
+        ],
+        "size": 0.17503886144260894
+      },
+      {
+        "object": "box_6_7",
+        "shape": "box",
+        "material": "lambert_blue",
+        "centre_gl": [
+          0.8056227625577321,
+          0.04772840249622111
+        ],
+        "size": 0.23737492172657917
+      },
+      {
+        "object": "ico_6_8",
+        "shape": "ico",
+        "material": "coat_red",
+        "centre_gl": [
+          1.2979307715026653,
+          0.06461278931680224
+        ],
+        "size": 0.20170293714463702
+      },
+      {
+        "object": "box_6_9",
+        "shape": "box",
+        "material": "plastic_orange",
+        "centre_gl": [
+          1.772190870956854,
+          0.03694541210736643
+        ],
+        "size": 0.17671212074387382
+      },
+      {
+        "object": "ico_6_10",
+        "shape": "ico",
+        "material": "plastic_orange",
+        "centre_gl": [
+          2.301668390776635,
+          -0.012112184969539863
+        ],
+        "size": 0.20308652428049184
+      },
+      {
+        "object": "sphere_6_11",
+        "shape": "sphere",
+        "material": "coat_metal",
+        "centre_gl": [
+          2.774904932050544,
+          -0.0651664977765297
+        ],
+        "size": 0.17403104991469515
+      },
+      {
+        "object": "box_7_0",
+        "shape": "box",
+        "material": "lambert_yellow",
+        "centre_gl": [
+          -2.6901000888531406,
+          0.5057795399086331
+        ],
+        "size": 0.21284248752679924
+      },
+      {
+        "object": "box_7_1",
+        "shape": "box",
+        "material": "gold_r0.10",
+        "centre_gl": [
+          -2.196718819519175,
+          0.48112067688481713
+        ],
+        "size": 0.18211448813934375
+      },
+      {
+        "object": "cylinder_7_2",
+        "shape": "cylinder",
+        "material": "plastic_white",
+        "centre_gl": [
+          -1.7130723193925652,
+          0.5489547698869109
+        ],
+        "size": 0.22914060080770243
+      },
+      {
+        "object": "cylinder_7_3",
+        "shape": "cylinder",
+        "material": "plastic_teal",
+        "centre_gl": [
+          -1.2794305295154167,
+          0.5460790141479207
+        ],
+        "size": 0.23509604021199057
+      },
+      {
+        "object": "sphere_7_4",
+        "shape": "sphere",
+        "material": "glass_r0.20",
+        "centre_gl": [
+          -0.7390868495050535,
+          0.507984072804668
+        ],
+        "size": 0.21191326486412101
+      },
+      {
+        "object": "sphere_7_5",
+        "shape": "sphere",
+        "material": "plastic_black_ior2.0",
+        "centre_gl": [
+          -0.20605756281016457,
+          0.5740362181271353
+        ],
+        "size": 0.180964225944251
+      },
+      {
+        "object": "box_7_6",
+        "shape": "box",
+        "material": "lambert_blue",
+        "centre_gl": [
+          0.20741251398574295,
+          0.5363213180009798
+        ],
+        "size": 0.17642872059495324
+      },
+      {
+        "object": "box_7_7",
+        "shape": "box",
+        "material": "mixed_metallic0.50",
+        "centre_gl": [
+          0.6925559168027144,
+          0.513461429007694
+        ],
+        "size": 0.1780064070871071
+      },
+      {
+        "object": "cylinder_7_8",
+        "shape": "cylinder",
+        "material": "mixed_transmission0.50",
+        "centre_gl": [
+          1.228908870298685,
+          0.4715546161605906
+        ],
+        "size": 0.210555238963194
+      },
+      {
+        "object": "cylinder_7_9",
+        "shape": "cylinder",
+        "material": "copper_r0.30",
+        "centre_gl": [
+          1.7957865887107671,
+          0.4532690255494339
+        ],
+        "size": 0.17402822786723246
+      },
+      {
+        "object": "box_7_10",
+        "shape": "box",
+        "material": "lambert_blue",
+        "centre_gl": [
+          2.197004168005582,
+          0.522676621227688
+        ],
+        "size": 0.23592620740726378
+      },
+      {
+        "object": "ico_7_11",
+        "shape": "ico",
+        "material": "lambert_green",
+        "centre_gl": [
+          2.6924375514541126,
+          0.47623616917096784
+        ],
+        "size": 0.23656561772502233
+      }
+    ]
+  },
+  "gltf_export_options": {
+    "export_format": "GLB",
+    "export_yup": true,
+    "export_cameras": true,
+    "export_apply": true,
+    "export_normals": true,
+    "export_materials": "EXPORT",
+    "export_animations": false,
+    "export_morph": false,
+    "export_skins": false,
+    "export_extras": false,
+    "export_texcoords": true,
+    "export_attributes": false,
+    "use_selection": false,
+    "use_visible": false,
+    "use_renderable": false,
+    "use_active_collection": false,
+    "use_active_scene": true,
+    "export_draco_mesh_compression_enable": false,
+    "export_lights": true,
+    "export_tangents": true,
+    "export_import_convert_lighting_mode": "SPEC",
+    "export_image_format": "AUTO"
+  },
+  "gltf_extensions_used": [
+    "KHR_materials_clearcoat",
+    "KHR_materials_transmission",
+    "KHR_materials_emissive_strength",
+    "KHR_materials_specular",
+    "KHR_materials_ior",
+    "KHR_lights_punctual"
+  ],
+  "material_records": {
+    "lambert_red": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.7,
+          0.15,
+          0.1,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.699999988079071,
+          0.15000000596046448,
+          0.10000000149011612,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "lambert_red",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.699999988079071,
+            0.15000000596046448,
+            0.10000000149011612,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "lambert_green": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.15,
+          0.55,
+          0.15,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.15000000596046448,
+          0.550000011920929,
+          0.15000000596046448,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "lambert_green",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.15000000596046448,
+            0.550000011920929,
+            0.15000000596046448,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "lambert_blue": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.15,
+          0.25,
+          0.7,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.15000000596046448,
+          0.25,
+          0.699999988079071,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "lambert_blue",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.15000000596046448,
+            0.25,
+            0.699999988079071,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "lambert_yellow": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.8,
+          0.7,
+          0.15,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.800000011920929,
+          0.699999988079071,
+          0.15000000596046448,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "lambert_yellow",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.800000011920929,
+            0.699999988079071,
+            0.15000000596046448,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "plastic_white": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.8,
+          0.8,
+          0.8,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.4,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.800000011920929,
+          0.800000011920929,
+          0.800000011920929,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.4000000059604645,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "plastic_white",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.4000000059604645
+        }
+      },
+      "gltf_textures": {}
+    },
+    "plastic_orange": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.9,
+          0.35,
+          0.05,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.25,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.8999999761581421,
+          0.3499999940395355,
+          0.05000000074505806,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.25,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "plastic_orange",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.8999999761581421,
+            0.3499999940395355,
+            0.05000000074505806,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.25
+        }
+      },
+      "gltf_textures": {}
+    },
+    "plastic_teal": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.05,
+          0.5,
+          0.5,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.6,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.05000000074505806,
+          0.5,
+          0.5,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.6000000238418579,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "plastic_teal",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.05000000074505806,
+            0.5,
+            0.5,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.6000000238418579
+        }
+      },
+      "gltf_textures": {}
+    },
+    "gold_r0.10": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          1.0,
+          0.78,
+          0.34,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.1,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          1.0,
+          0.7799999713897705,
+          0.3400000035762787,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.10000000149011612,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "metal Fresnel: Blender uses F82-tint Schlick with Specular Tint as the F82 colour; with white tint this reduces to plain Schlick with F0 = base colour, as in glTF"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "gold_r0.10",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            0.7799999713897705,
+            0.3400000035762787,
+            1
+          ],
+          "roughnessFactor": 0.10000000149011612
+        }
+      },
+      "gltf_textures": {}
+    },
+    "copper_r0.30": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.95,
+          0.64,
+          0.54,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.3,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.949999988079071,
+          0.6399999856948853,
+          0.5400000214576721,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.30000001192092896,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "metal Fresnel: Blender uses F82-tint Schlick with Specular Tint as the F82 colour; with white tint this reduces to plain Schlick with F0 = base colour, as in glTF"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "copper_r0.30",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.949999988079071,
+            0.6399999856948853,
+            0.5400000214576721,
+            1
+          ],
+          "roughnessFactor": 0.30000001192092896
+        }
+      },
+      "gltf_textures": {}
+    },
+    "steel_r0.60": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.56,
+          0.57,
+          0.58,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.6,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.5600000023841858,
+          0.5699999928474426,
+          0.5799999833106995,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.6000000238418579,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "metal Fresnel: Blender uses F82-tint Schlick with Specular Tint as the F82 colour; with white tint this reduces to plain Schlick with F0 = base colour, as in glTF"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "steel_r0.60",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.5600000023841858,
+            0.5699999928474426,
+            0.5799999833106995,
+            1
+          ],
+          "roughnessFactor": 0.6000000238418579
+        }
+      },
+      "gltf_textures": {}
+    },
+    "glass_r0.00": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.0,
+        "IOR": 1.45,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 1.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.0,
+        "IOR": 1.4500000476837158,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 1.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "solid refracting body: exported as KHR_materials_transmission without KHR_materials_volume (glTF reads that as thin-walled); Cycles refracts into a closed solid (Thin Wall off)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_transmission": {
+            "transmissionFactor": 1
+          },
+          "KHR_materials_ior": {
+            "ior": 1.4500000476837158
+          }
+        },
+        "name": "glass_r0.00",
+        "pbrMetallicRoughness": {
+          "metallicFactor": 0,
+          "roughnessFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "glass_r0.20": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.8,
+          0.95,
+          0.9,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.2,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 1.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.800000011920929,
+          0.949999988079071,
+          0.8999999761581421,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.20000000298023224,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 1.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "solid refracting body: exported as KHR_materials_transmission without KHR_materials_volume (glTF reads that as thin-walled); Cycles refracts into a closed solid (Thin Wall off)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_transmission": {
+            "transmissionFactor": 1
+          }
+        },
+        "name": "glass_r0.20",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.800000011920929,
+            0.949999988079071,
+            0.8999999761581421,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.20000000298023224
+        }
+      },
+      "gltf_textures": {}
+    },
+    "coat_red": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.6,
+          0.05,
+          0.05,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.7,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 1.0,
+        "Coat Roughness": 0.05,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.6000000238418579,
+          0.05000000074505806,
+          0.05000000074505806,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.699999988079071,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 1.0,
+        "Coat Roughness": 0.05000000074505806,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Coat IOR 1.5 not written (KHR_materials_clearcoat has a fixed IOR 1.5, equal here)",
+        "Coat Tint white: no glTF field, matches the implicit untinted clearcoat"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_clearcoat": {
+            "clearcoatFactor": 1,
+            "clearcoatRoughnessFactor": 0.05000000074505806
+          }
+        },
+        "name": "coat_red",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.6000000238418579,
+            0.05000000074505806,
+            0.05000000074505806,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.699999988079071
+        }
+      },
+      "gltf_textures": {}
+    },
+    "coat_blue": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.05,
+          0.1,
+          0.5,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.5,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.6,
+        "Coat Roughness": 0.2,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.05000000074505806,
+          0.10000000149011612,
+          0.5,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.5,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.6000000238418579,
+        "Coat Roughness": 0.20000000298023224,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Coat IOR 1.5 not written (KHR_materials_clearcoat has a fixed IOR 1.5, equal here)",
+        "Coat Tint white: no glTF field, matches the implicit untinted clearcoat"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_clearcoat": {
+            "clearcoatFactor": 0.6000000238418579,
+            "clearcoatRoughnessFactor": 0.20000000298023224
+          }
+        },
+        "name": "coat_blue",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.05000000074505806,
+            0.10000000149011612,
+            0.5,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.5
+        }
+      },
+      "gltf_textures": {}
+    },
+    "coat_metal": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.9,
+          0.9,
+          0.95,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.4,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 1.0,
+        "Coat Roughness": 0.02,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.8999999761581421,
+          0.8999999761581421,
+          0.949999988079071,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.4000000059604645,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 1.0,
+        "Coat Roughness": 0.019999999552965164,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Coat IOR 1.5 not written (KHR_materials_clearcoat has a fixed IOR 1.5, equal here)",
+        "Coat Tint white: no glTF field, matches the implicit untinted clearcoat",
+        "metal Fresnel: Blender uses F82-tint Schlick with Specular Tint as the F82 colour; with white tint this reduces to plain Schlick with F0 = base colour, as in glTF"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_clearcoat": {
+            "clearcoatFactor": 1,
+            "clearcoatRoughnessFactor": 0.019999999552965164
+          }
+        },
+        "name": "coat_metal",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.8999999761581421,
+            0.8999999761581421,
+            0.949999988079071,
+            1
+          ],
+          "roughnessFactor": 0.4000000059604645
+        }
+      },
+      "gltf_textures": {}
+    },
+    "mixed_metallic0.50": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.9,
+          0.6,
+          0.2,
+          1.0
+        ],
+        "Metallic": 0.5,
+        "Roughness": 0.3,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.8999999761581421,
+          0.6000000238418579,
+          0.20000000298023224,
+          1.0
+        ],
+        "Metallic": 0.5,
+        "Roughness": 0.30000001192092896,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "metal Fresnel: Blender uses F82-tint Schlick with Specular Tint as the F82 colour; with white tint this reduces to plain Schlick with F0 = base colour, as in glTF"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "mixed_metallic0.50",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.8999999761581421,
+            0.6000000238418579,
+            0.20000000298023224,
+            1
+          ],
+          "metallicFactor": 0.5,
+          "roughnessFactor": 0.30000001192092896
+        }
+      },
+      "gltf_textures": {}
+    },
+    "mixed_transmission0.50": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.9,
+          0.9,
+          0.9,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.1,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.5,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.8999999761581421,
+          0.8999999761581421,
+          0.8999999761581421,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.10000000149011612,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.5,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "solid refracting body: exported as KHR_materials_transmission without KHR_materials_volume (glTF reads that as thin-walled); Cycles refracts into a closed solid (Thin Wall off)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_transmission": {
+            "transmissionFactor": 0.5
+          }
+        },
+        "name": "mixed_transmission0.50",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.8999999761581421,
+            0.8999999761581421,
+            0.8999999761581421,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.10000000149011612
+        }
+      },
+      "gltf_textures": {}
+    },
+    "plastic_black_ior2.0": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.03,
+          0.03,
+          0.03,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.05,
+        "IOR": 2.0,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.029999999329447746,
+          0.029999999329447746,
+          0.029999999329447746,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.05000000074505806,
+        "IOR": 2.0,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "IOR 2 dropped: the exporter writes KHR_materials_ior only together with KHR_materials_transmission / _volume / _specular (ior.py), so a glTF reader assumes 1.5"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "plastic_black_ior2.0",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.029999999329447746,
+            0.029999999329447746,
+            0.029999999329447746,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.05000000074505806
+        }
+      },
+      "gltf_textures": {}
+    },
+    "Walls": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.7,
+          0.7,
+          0.7,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.699999988079071,
+          0.699999988079071,
+          0.699999988079071,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "Walls",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.699999988079071,
+            0.699999988079071,
+            0.699999988079071,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "Floor": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.35,
+          0.33,
+          0.3,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.5,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.3499999940395355,
+          0.33000001311302185,
+          0.30000001192092896,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.5,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "Floor",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.3499999940395355,
+            0.33000001311302185,
+            0.30000001192092896,
+            1
+          ],
+          "metallicFactor": 0,
+          "roughnessFactor": 0.5
+        }
+      },
+      "gltf_textures": {}
+    },
+    "CeilingPanel": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "FRONT_BACK",
+      "inputs_set": {
+        "Base Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          1.0,
+          0.95,
+          0.85,
+          1.0
+        ],
+        "Emission Strength": 3.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          1.0,
+          0.949999988079071,
+          0.8500000238418579,
+          1.0
+        ],
+        "Emission Strength": 3.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "emissiveFactor": [
+          1,
+          0.949999988079071,
+          0.8500000238418579
+        ],
+        "extensions": {
+          "KHR_materials_emissive_strength": {
+            "emissiveStrength": 3
+          },
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "CeilingPanel",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    }
+  },
+  "light_records": {
+    "PointLight": {
+      "blender_type": "POINT",
+      "energy": 250.0,
+      "energy_unit": "W",
+      "color": [
+        1.0,
+        0.85,
+        0.7
+      ],
+      "shadow_soft_size": 0.0,
+      "position_gl": [
+        2.2,
+        2.4,
+        1.0
+      ],
+      "direction_gl": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "use_temperature": false,
+      "exposure": 0.0,
+      "normalize": true,
+      "node_tree": "default 5.2 light tree: Emission (Color (1,1,1,1), Strength 1) -> Light Output; Cycles emission = energy x color x 1",
+      "use_custom_distance": false,
+      "use_soft_falloff": false,
+      "cycles": {
+        "use_multiple_importance_sampling": true,
+        "max_bounces": 1024,
+        "is_caustics_light": false
+      },
+      "gltf_light": {
+        "color": [
+          1,
+          0.8500000238418579,
+          0.699999988079071
+        ],
+        "intensity": 13587.853266470565,
+        "type": "point",
+        "name": "PointLight"
+      },
+      "gltf_node": {
+        "name": "PointLight",
+        "translation": [
+          2.200000047683716,
+          2.4000000953674316,
+          1
+        ],
+        "rotation": [
+          -0.7071068286895752,
+          0,
+          0,
+          0.7071068286895752
+        ]
+      },
+      "gltf_node_direction_minus_z": [
+        0.0,
+        -1.0000001,
+        0.0
+      ],
+      "expected_intensity_formula": "candela = P[W] / (4 pi) * 683",
+      "expected_intensity": 13587.853266470565,
+      "exported_matches_formula": true
+    }
+  },
+  "gltf_model_notes": [
+    "Cycles Principled dielectric Fresnel is the exact dielectric Fresnel of IOR (scaled via Specular IOR Level / tinted via Specular Tint at normal incidence); glTF KHR_materials_specular/ior use Schlick with F0 = ((ior-1)/(ior+1))^2. Distribution is GGX in Cycles here (not multiscatter), matching glTF.",
+    "doubleSided: every material has use_backface_culling = False, so the exporter writes doubleSided: true; Cycles shades both sides of every face regardless.",
+    "Thin Wall (5.2 Principled input) is False everywhere; glTF transmission without KHR_materials_volume is thin-walled by spec, so a reader must treat these objects as solid refractors to match Cycles."
+  ],
+  "light_unit_conversion": {
+    "mode": "export_import_convert_lighting_mode = 'SPEC' (UI name 'Standard', the default: __init__.py:198-207)",
+    "constant": "PBR_WATTS_TO_LUMENS = 683 (blender/com/conversion.py:10)",
+    "point_spot_candela": "I[cd] = P[W] / (4 pi) * 683 * 2**exposure (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:133 energy (light with a node tree, as here; :148 for a light without one), :171 /4pi, :173 *683, :179 exposure); a spot uses the same formula as a point (cone size does not enter); normalize=False would additionally multiply by light.area() (:149)",
+    "sun_lux": "E[lux] = S[W/m^2] * 683 * 2**exposure (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:137 strength = Emission-node Strength (= energy during our export, see node_tree_quirk; :148 energy for a light without a node tree), :165-166 no 4pi, :173 *683, :179 exposure)",
+    "colour": "glTF color = light.color (x Emission-node Color if the light has a node tree, x temperature colour if use_temperature) (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:47-90)",
+    "node_tree_quirk": "Blender 5.2 gives every new light a node tree (Emission Strength 1 -> Light Output) and Cycles always uses it. When such an Emission node exists the exporter takes a SUN's intensity from the node's Strength socket and ignores light.energy (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:102-103, :136-137): a 3 W/m^2 sun would be written as 1 * 683 = 683 lux. Point/spot lights look for a Light Falloff node instead (:103-122); there is none, so they fall back to light.energy (:124-135, energy at :133, logs a warning). Workaround used here (export_glb): during the export only, each SUN's Emission Strength is set to light.energy (node Strength 1 x energy), then restored to 1 before rendering, so the glTF intensity is energy * 683.",
+    "outerConeAngle": "spot_size / 2 (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:47)",
+    "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
+    "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
+    "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
+    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+  },
+  "render_time_s": 39.72,
+  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
+  "mean_rgb": [
+    0.7774221401967584,
+    0.6503422469819858,
+    0.568730477524698
+  ],
+  "cycles_settings": {
+    "engine": "CYCLES",
+    "cycles": {
+      "device": "GPU",
+      "samples": 2048,
+      "use_adaptive_sampling": false,
+      "use_denoising": false,
+      "seed": 0,
+      "use_animated_seed": false,
+      "time_limit": 0.0,
+      "use_layer_samples": "IGNORE",
+      "max_bounces": 8,
+      "diffuse_bounces": 8,
+      "glossy_bounces": 8,
+      "transmission_bounces": 8,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 0.0,
+      "blur_glossy": 0.0,
+      "light_sampling_threshold": 0.0,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "pixel_filter_type": "BOX",
+      "filter_width": 1.0,
+      "use_pixel_jitter": false,
+      "film_exposure": 1.0,
+      "use_fast_gi": false,
+      "use_guiding": false,
+      "use_light_tree": true,
+      "direct_light_sampling_type": "MULTIPLE_IMPORTANCE_SAMPLING",
+      "sampling_pattern": "AUTOMATIC",
+      "texture_limit_render": "OFF"
+    },
+    "render": {
+      "resolution_x": 960,
+      "resolution_y": 540,
+      "resolution_percentage": 100,
+      "pixel_aspect_x": 1.0,
+      "pixel_aspect_y": 1.0,
+      "film_transparent": false,
+      "use_motion_blur": false,
+      "use_compositing": false,
+      "use_sequencer": false,
+      "dither_intensity": 0.0,
+      "use_simplify": false,
+      "use_texture_cache": false,
+      "use_border": false
+    },
+    "compositing_node_group": null,
+    "view": {
+      "view_transform": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "use_curve_mapping": false
+    },
+    "display_device": "sRGB",
+    "image_settings": {
+      "media_type": "IMAGE",
+      "file_format": "OPEN_EXR",
+      "color_depth": "32",
+      "exr_codec": "ZIP",
+      "color_mode": "RGB"
+    },
+    "world": {
+      "background_strength": 0.0,
+      "background_color_linked": false,
+      "background_color": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "materials": {
+      "CeilingPanel": {
+        "emission_sampling": "FRONT_BACK",
+        "distribution": "GGX"
+      },
+      "coat_blue": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "coat_metal": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "coat_red": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "copper_r0.30": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "Floor": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "glass_r0.00": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "glass_r0.20": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "gold_r0.10": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "lambert_blue": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "lambert_green": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "lambert_red": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "lambert_yellow": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "mixed_metallic0.50": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "mixed_transmission0.50": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "plastic_black_ior2.0": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "plastic_orange": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "plastic_teal": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "plastic_white": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "steel_r0.60": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "Walls": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      }
+    },
+    "objects_terminator_offsets": {
+      "Floor": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "Ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "BackWall": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "FrontWall": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "LeftWall": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "RightWall": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "CeilingPanel": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_0_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_0_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_0_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_0_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_0_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_0_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_0_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_0_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_0_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_0_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_0_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_0_11": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_1_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_1_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_1_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_1_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_1_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_1_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_1_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_1_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_1_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_1_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_1_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_1_11": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_2_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_2_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_2_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_2_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_2_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_2_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_2_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_2_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_2_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_2_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_2_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_2_11": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_3_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_3_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_3_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_3_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_3_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_3_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_3_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_3_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_3_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_3_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_3_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_3_11": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_4_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_4_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_4_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_4_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_4_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_4_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_4_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_4_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_4_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_4_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_4_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_4_11": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_5_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_5_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_5_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_5_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_5_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_5_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_5_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_5_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_5_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_5_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_5_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_5_11": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_6_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_6_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_6_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_6_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_6_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_6_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_6_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_6_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_6_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_6_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_6_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_6_11": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_7_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_7_1": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_7_2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_7_3": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_7_4": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sphere_7_5": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_7_6": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_7_7": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_7_8": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cylinder_7_9": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "box_7_10": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ico_7_11": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "lights": {
+      "PointLight": {
+        "type": "POINT",
+        "energy": 250.0,
+        "color": [
+          1.0,
+          0.8500000238418579,
+          0.699999988079071
+        ],
+        "shadow_soft_size": 0.0,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": false,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          2.200000047683716,
+          -1.0,
+          2.4000000953674316
+        ],
+        "direction_gl": [
+          0.0,
+          -1.0,
+          -0.0
+        ]
+      }
+    },
+    "camera": {
+      "sensor_fit": "VERTICAL",
+      "lens": 20.784608840942383,
+      "sensor_height": 24.0,
+      "angle_y": 1.0471975803375244,
+      "angle_x": 1.4274487495422363
+    }
+  },
+  "graphs": {
+    "format": 1,
+    "blender_version": "5.2.3 LTS",
+    "materials": {
+      "Floor": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.3499999940395355,
+          0.33000001311302185,
+          0.30000001192092896,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.3499999940395355,
+                  0.33000001311302185,
+                  0.30000001192092896,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.5,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "Walls": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.699999988079071,
+          0.699999988079071,
+          0.699999988079071,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.699999988079071,
+                  0.699999988079071,
+                  0.699999988079071,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "CeilingPanel": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "FRONT_BACK",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  1.0,
+                  0.949999988079071,
+                  0.8500000238418579,
+                  1.0
+                ],
+                "Emission Strength": 3.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "plastic_black_ior2.0": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.029999999329447746,
+          0.029999999329447746,
+          0.029999999329447746,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.029999999329447746,
+                  0.029999999329447746,
+                  0.029999999329447746,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.05000000074505806,
+                "IOR": 2.0,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "lambert_yellow": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.800000011920929,
+          0.699999988079071,
+          0.15000000596046448,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.800000011920929,
+                  0.699999988079071,
+                  0.15000000596046448,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "plastic_orange": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.8999999761581421,
+          0.3499999940395355,
+          0.05000000074505806,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.8999999761581421,
+                  0.3499999940395355,
+                  0.05000000074505806,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.25,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "lambert_blue": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.15000000596046448,
+          0.25,
+          0.699999988079071,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.15000000596046448,
+                  0.25,
+                  0.699999988079071,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "coat_red": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.6000000238418579,
+          0.05000000074505806,
+          0.05000000074505806,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.6000000238418579,
+                  0.05000000074505806,
+                  0.05000000074505806,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.699999988079071,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 1.0,
+                "Coat Roughness": 0.05000000074505806,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "lambert_green": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.15000000596046448,
+          0.550000011920929,
+          0.15000000596046448,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.15000000596046448,
+                  0.550000011920929,
+                  0.15000000596046448,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "lambert_red": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.699999988079071,
+          0.15000000596046448,
+          0.10000000149011612,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.699999988079071,
+                  0.15000000596046448,
+                  0.10000000149011612,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "plastic_white": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.800000011920929,
+          0.800000011920929,
+          0.800000011920929,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.800000011920929,
+                  0.800000011920929,
+                  0.800000011920929,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.4000000059604645,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "mixed_metallic0.50": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.8999999761581421,
+          0.6000000238418579,
+          0.20000000298023224,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.8999999761581421,
+                  0.6000000238418579,
+                  0.20000000298023224,
+                  1.0
+                ],
+                "Metallic": 0.5,
+                "Roughness": 0.30000001192092896,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "plastic_teal": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.05000000074505806,
+          0.5,
+          0.5,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.05000000074505806,
+                  0.5,
+                  0.5,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.6000000238418579,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "glass_r0.20": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.800000011920929,
+          0.949999988079071,
+          0.8999999761581421,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.800000011920929,
+                  0.949999988079071,
+                  0.8999999761581421,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.20000000298023224,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 1.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "glass_r0.00": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.0,
+                "IOR": 1.4500000476837158,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 1.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "steel_r0.60": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.5600000023841858,
+          0.5699999928474426,
+          0.5799999833106995,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.5600000023841858,
+                  0.5699999928474426,
+                  0.5799999833106995,
+                  1.0
+                ],
+                "Metallic": 1.0,
+                "Roughness": 0.6000000238418579,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "coat_metal": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.8999999761581421,
+          0.8999999761581421,
+          0.949999988079071,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.8999999761581421,
+                  0.8999999761581421,
+                  0.949999988079071,
+                  1.0
+                ],
+                "Metallic": 1.0,
+                "Roughness": 0.4000000059604645,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 1.0,
+                "Coat Roughness": 0.019999999552965164,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "copper_r0.30": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.949999988079071,
+          0.6399999856948853,
+          0.5400000214576721,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.949999988079071,
+                  0.6399999856948853,
+                  0.5400000214576721,
+                  1.0
+                ],
+                "Metallic": 1.0,
+                "Roughness": 0.30000001192092896,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "mixed_transmission0.50": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.8999999761581421,
+          0.8999999761581421,
+          0.8999999761581421,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.8999999761581421,
+                  0.8999999761581421,
+                  0.8999999761581421,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.10000000149011612,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.5,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "gold_r0.10": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          1.0,
+          0.7799999713897705,
+          0.3400000035762787,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  1.0,
+                  0.7799999713897705,
+                  0.3400000035762787,
+                  1.0
+                ],
+                "Metallic": 1.0,
+                "Roughness": 0.10000000149011612,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "coat_blue": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.05000000074505806,
+          0.10000000149011612,
+          0.5,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.05000000074505806,
+                  0.10000000149011612,
+                  0.5,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 0.5,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.004999999888241291,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.6000000238418579,
+                "Coat Roughness": 0.20000000298023224,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      }
+    },
+    "world": {
+      "use_nodes": true,
+      "color": [
+        0.05000000074505806,
+        0.05000000074505806,
+        0.05000000074505806
+      ],
+      "cycles": {
+        "name": "",
+        "is_caustics_light": false,
+        "sampling_method": "AUTOMATIC",
+        "sample_map_resolution": 1024,
+        "max_bounces": 1024,
+        "volume_sampling": "EQUIANGULAR",
+        "volume_interpolation": "LINEAR",
+        "volume_step_size": 1.0,
+        "use_shadows": true
+      },
+      "graph": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputWorld",
+            "name": "World Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeBackground",
+            "name": "Background",
+            "props": {},
+            "inputs": {
+              "Color": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "Strength": 0.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Background",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      }
+    },
+    "lights": {
+      "PointLight": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      }
+    }
+  }
+}

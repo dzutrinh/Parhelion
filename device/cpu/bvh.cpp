@@ -1,0 +1,243 @@
+#include "device/cpu/bvh.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace helios {
+
+using kernel::float3;
+
+namespace {
+
+constexpr int kBins = 16;
+constexpr uint32_t kLeafSize = 4;
+constexpr int kMaxDepth = 64;
+
+float3 xform_point(const kernel::KInstance& in, float3 p)
+{
+    return float3{simd::dot(in.xform[0].xyz, p) + in.xform[0].w,
+                  simd::dot(in.xform[1].xyz, p) + in.xform[1].w,
+                  simd::dot(in.xform[2].xyz, p) + in.xform[2].w};
+}
+
+float area(float3 lo, float3 hi)
+{
+    float3 d = simd::max(hi - lo, float3{0, 0, 0});
+    return d.x * d.y + d.y * d.z + d.z * d.x;
+}
+
+} // namespace
+
+void CpuBvh::build(const PackedScene& ps)
+{
+    tris_.clear();
+    nodes_.clear();
+    for (uint32_t i = 0; i < ps.instances.size(); i++) {
+        const kernel::KInstance& in = ps.instances[i];
+        const kernel::KMesh& m = ps.meshes[in.mesh];
+        uint32_t mask = (m.flags & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : K_MASK_OPAQUE;
+        if (m.flags & K_MESH_HAS_VOLUME_BOUND) // shadow rays find these with the closest-hit loop
+            mask = K_MASK_VOLUME | ((m.flags & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : 0u);
+        for (uint32_t t = 0; t < m.num_triangles; t++) {
+            uint32_t tri = m.first_triangle + t;
+            float3 p[3];
+            for (int k = 0; k < 3; k++)
+                p[k] = xform_point(in, ps.positions[ps.indices[tri * 3 + k] + m.first_vertex].xyz);
+            tris_.push_back(Tri{p[0], p[1] - p[0], p[2] - p[0], i, t, mask});
+        }
+    }
+    if (tris_.empty())
+        return;
+
+    std::vector<float3> centroids(tris_.size());
+    for (size_t i = 0; i < tris_.size(); i++) {
+        const Tri& t = tris_[i];
+        centroids[i] = t.p0 + (t.e1 + t.e2) * (1.0f / 3.0f);
+    }
+    nodes_.reserve(tris_.size() * 2);
+    nodes_.push_back(Node{{}, {}, 0, uint32_t(tris_.size())});
+    subdivide(0, centroids, 0);
+}
+
+void CpuBvh::subdivide(uint32_t ni, std::vector<float3>& centroids, int depth)
+{
+    Node& n = nodes_[ni];
+    float3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    float3 clo = lo, chi = hi;
+    for (uint32_t i = n.first; i < n.first + n.count; i++) {
+        const Tri& t = tris_[i];
+        float3 p1 = t.p0 + t.e1, p2 = t.p0 + t.e2;
+        lo = simd::min(lo, simd::min(t.p0, simd::min(p1, p2)));
+        hi = simd::max(hi, simd::max(t.p0, simd::max(p1, p2)));
+        clo = simd::min(clo, centroids[i]);
+        chi = simd::max(chi, centroids[i]);
+    }
+    n.lo = lo;
+    n.hi = hi;
+    if (n.count <= kLeafSize || depth >= kMaxDepth)
+        return;
+
+    // Binned SAH over the widest centroid axis.
+    float3 ext = chi - clo;
+    int axis = ext.x > ext.y ? (ext.x > ext.z ? 0 : 2) : (ext.y > ext.z ? 1 : 2);
+    if (!(ext[axis] > 0.0f))
+        return;
+
+    struct Bin {
+        float3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        uint32_t count = 0;
+    } bins[kBins];
+    float scale = float(kBins) / ext[axis];
+    auto bin_of = [&](uint32_t i) {
+        return std::min(int((centroids[i][axis] - clo[axis]) * scale), kBins - 1);
+    };
+    for (uint32_t i = n.first; i < n.first + n.count; i++) {
+        Bin& b = bins[bin_of(i)];
+        const Tri& t = tris_[i];
+        float3 p1 = t.p0 + t.e1, p2 = t.p0 + t.e2;
+        b.lo = simd::min(b.lo, simd::min(t.p0, simd::min(p1, p2)));
+        b.hi = simd::max(b.hi, simd::max(t.p0, simd::max(p1, p2)));
+        b.count++;
+    }
+    float left_area[kBins - 1], right_area[kBins - 1];
+    uint32_t left_count[kBins - 1], right_count[kBins - 1];
+    {
+        float3 l = bins[0].lo, h = bins[0].hi;
+        uint32_t c = 0;
+        for (int i = 0; i < kBins - 1; i++) {
+            l = simd::min(l, bins[i].lo);
+            h = simd::max(h, bins[i].hi);
+            c += bins[i].count;
+            left_area[i] = c ? area(l, h) : 0.0f;
+            left_count[i] = c;
+        }
+        l = bins[kBins - 1].lo;
+        h = bins[kBins - 1].hi;
+        c = 0;
+        for (int i = kBins - 1; i > 0; i--) {
+            l = simd::min(l, bins[i].lo);
+            h = simd::max(h, bins[i].hi);
+            c += bins[i].count;
+            right_area[i - 1] = c ? area(l, h) : 0.0f;
+            right_count[i - 1] = c;
+        }
+    }
+    int best = -1;
+    float best_cost = float(n.count) * area(lo, hi); // cost of leaving it a leaf
+    for (int i = 0; i < kBins - 1; i++) {
+        if (left_count[i] == 0 || right_count[i] == 0)
+            continue;
+        float cost = 0.125f * area(lo, hi) + left_count[i] * left_area[i] + right_count[i] * right_area[i];
+        if (cost < best_cost) {
+            best_cost = cost;
+            best = i;
+        }
+    }
+    if (best < 0)
+        return;
+
+    uint32_t mid = n.first;
+    for (uint32_t i = n.first; i < n.first + n.count; i++) {
+        if (bin_of(i) <= best) {
+            std::swap(tris_[i], tris_[mid]);
+            std::swap(centroids[i], centroids[mid]);
+            mid++;
+        }
+    }
+    uint32_t first = n.first, count = n.count;
+    uint32_t left = uint32_t(nodes_.size());
+    nodes_.push_back(Node{{}, {}, first, mid - first});
+    nodes_.push_back(Node{{}, {}, mid, first + count - mid});
+    nodes_[ni].first = left; // `n` may dangle after push_back
+    nodes_[ni].count = 0;
+    subdivide(left, centroids, depth + 1);
+    subdivide(left + 1, centroids, depth + 1);
+}
+
+template <bool AnyHit>
+bool CpuBvh::traverse(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::Hit* hit, uint32_t instance) const
+{
+    if (nodes_.empty())
+        return false;
+    float3 inv{1.0f / rd.x, 1.0f / rd.y, 1.0f / rd.z};
+    bool found = false;
+
+    auto box = [&](const Node& n, float t_far) {
+        float3 t0 = (n.lo - ro) * inv, t1 = (n.hi - ro) * inv;
+        float3 tn = simd::min(t0, t1), tf = simd::max(t0, t1);
+        float a = std::max(std::max(tn.x, tn.y), std::max(tn.z, 0.0f));
+        float b = std::min(std::min(tf.x, tf.y), std::min(tf.z, t_far));
+        return a <= b ? a : 1e30f;
+    };
+
+    uint32_t stack[128];
+    int sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+        const Node& n = nodes_[stack[--sp]];
+        if (box(n, tmax) >= 1e30f)
+            continue;
+        if (n.count > 0) {
+            for (uint32_t i = n.first; i < n.first + n.count; i++) {
+                const Tri& t = tris_[i];
+                if ((t.mask & mask) == 0u || (instance != UINT32_MAX && t.instance != instance))
+                    continue;
+                float3 pv = simd::cross(rd, t.e2);
+                float det = simd::dot(t.e1, pv);
+                if (std::fabs(det) < 1e-20f)
+                    continue;
+                float id = 1.0f / det;
+                float3 tv = ro - t.p0;
+                float u = simd::dot(tv, pv) * id;
+                if (u < 0.0f || u > 1.0f)
+                    continue;
+                float3 qv = simd::cross(tv, t.e1);
+                float v = simd::dot(rd, qv) * id;
+                if (v < 0.0f || u + v > 1.0f)
+                    continue;
+                float d = simd::dot(t.e2, qv) * id;
+                if (d <= 0.0f || d >= tmax)
+                    continue;
+                if constexpr (AnyHit)
+                    return true;
+                tmax = d;
+                hit->t = d;
+                hit->instance = t.instance;
+                hit->prim = t.prim;
+                hit->u = u;
+                hit->v = v;
+                found = true;
+            }
+            continue;
+        }
+        // Push the far child first so the near one is visited first.
+        float da = box(nodes_[n.first], tmax), db = box(nodes_[n.first + 1], tmax);
+        uint32_t a = n.first, b = n.first + 1;
+        if (da > db) {
+            std::swap(a, b);
+            std::swap(da, db);
+        }
+        if (db < 1e30f)
+            stack[sp++] = b;
+        if (da < 1e30f)
+            stack[sp++] = a;
+    }
+    return found;
+}
+
+bool CpuBvh::intersect(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::Hit& hit) const
+{
+    return traverse<false>(ro, rd, tmax, mask, &hit);
+}
+
+bool CpuBvh::intersect_instance(float3 ro, float3 rd, float tmax, uint32_t instance, kernel::Hit& hit) const
+{
+    return traverse<false>(ro, rd, tmax, K_MASK_ALL, &hit, instance);
+}
+
+bool CpuBvh::occluded(float3 ro, float3 rd, float tmax, uint32_t mask) const
+{
+    return traverse<true>(ro, rd, tmax, mask, nullptr);
+}
+
+} // namespace helios
