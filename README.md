@@ -1,9 +1,6 @@
 # Parhelion
 
-A Cycles-class path tracer for Apple Silicon, written for Metal only.
-Parhelion is a working title. The plan is in [docs/PLAN.md](docs/PLAN.md).
-The project was previously called Helios and was renamed Parhelion on
-11 December 2026; older notes and commits may still use the old name.
+A Cycles-class physically-based path tracer for Apple Silicon, with the goal is providing a faster and accuracy drop-in renderer for Blender when running on Apple Silicon platforms. The renderer is written for Metal only. Parhelion is a working-in-progress project. The plan is in [docs/PLAN.md](docs/PLAN.md). The project was previously called Helios and was renamed Parhelion on 11 December 2026; older notes and commits may still use the old name.
 
 ![The M4 production still](docs/images/production.png)
 
@@ -77,6 +74,31 @@ Needs an Apple Silicon Mac, Command Line Tools, CMake, Ninja and SDL3
 cmake -S . -B build -G Ninja
 cmake --build build
 ```
+
+The Blender add-on (`blender/parhelion`, Blender 5.3) installs with one
+command, with Blender closed:
+
+```bash
+tools/install_addon.sh
+```
+
+It finds the newest Blender 5.3 or later and the renderer (this
+checkout's `build/parhelion`, `$PARHELION_BINARY`, or `parhelion` on the
+PATH or in Homebrew), installs and enables the add-on, and records the
+renderer's path in it, so a rebuilt renderer is used without
+reinstalling. `--blender` and `--renderer` override what it finds;
+`--bundle` copies the renderer into the add-on instead.
+
+To make a zip to install elsewhere (Edit > Preferences > Get
+Extensions > Install from Disk), with the renderer inside:
+
+```bash
+tools/package_addon.sh
+```
+
+It writes `build/addon/parhelion-<version>.zip`. Pass `--no-binary` to
+leave the renderer out (then set its path in the add-on's preferences or
+`$PARHELION_BINARY`).
 
 ## Run
 
@@ -250,6 +272,7 @@ device/   cpu/ reference device and BVH, metal/ GPU device
 scene/    scene model, packing for the kernel, JSON and glTF loading
 film/     PNG and EXR output, EXR input, display views, denoisers
 app/      viewer, command-line renderer, shared options
+blender/  parhelion/: the Blender add-on (render engine, viewport, exporter)
 tools/    device probe, image diff, BSDF table generator, Blender reference-scene script, benchmarks
 tests/    CPU vs. GPU test; scenes/ holds the Cycles references, scenes/blend/ the .blend files
 cmake/    flattens kernel/ into one MSL string at build time
