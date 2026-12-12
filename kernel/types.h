@@ -2,8 +2,8 @@
 // device/device.h asserts the sizes. Use float4 and uint only, and keep each
 // struct a multiple of 16 bytes.
 
-#ifndef HELIOS_KERNEL_TYPES_H
-#define HELIOS_KERNEL_TYPES_H
+#ifndef PARHELION_KERNEL_TYPES_H
+#define PARHELION_KERNEL_TYPES_H
 
 #include "compat.h"
 #include "features.h"
@@ -16,6 +16,14 @@ K_NAMESPACE_BEGIN
 #define K_MESH_HAS_TANGENTS 4u
 #define K_MESH_HAS_ALPHA 8u // some triangle's material can be transparent
 #define K_MESH_HAS_VOLUME_BOUND 16u // some triangle's material is volume-only (no surface)
+// Curves (M6 step 5, K_FEAT2_HAIR). The mesh's "vertices" are control points
+// (xyz, w = radius; each curve's first and last repeated, as Metal's
+// Catmull-Rom basis wants) and its "triangles" are curve segments, whose
+// three indices are the segment's first key (absolute), its curve (index
+// into KernelScene::curves) and the segment's number in the curve.
+#define K_MESH_CURVES 32u
+#define K_MESH_CURVE_RIBBON 64u // Cycles' Rounded Ribbons (else 3D curves)
+#define K_MESH_CURVE_LINEAR 128u // linear segments (Cycles' poly curves)
 
 // KMaterial::flags
 #define K_MATF_ALPHA_BLEND 1u // alpha is fractional coverage (glTF BLEND)
@@ -27,6 +35,9 @@ K_NAMESPACE_BEGIN
 #define K_MATF_CLOSURE_LIST 32u // Principled lobes go into the closure list (--closure-list)
 #define K_MATF_SVM_LIGHT 128u // graph emission or alpha varies: light samples run the graph
 #define K_MATF_SVM_ALPHA 256u // graph alpha varies: shadow rays run the graph
+#define K_MATF_SVM_CLOSURE 512u
+#define K_MATF_THIN_GLASS 2048u // thin walls with transmission: shadow rays cross smooth ones (Cycles 5.3)
+#define K_MATF_VOL_CONST 1024u // volume graph with no spatial variation: homogeneous (Cycles: no SD_HETEROGENEOUS_VOLUME) // graph is a closure tree (K_FEAT_SVM_CLOSURE): see svm/closure.h
 
 // KTexture::flags (wrap modes per axis, glTF sampler)
 #define K_TEX_WRAP_S_CLAMP 1u
@@ -40,6 +51,7 @@ K_NAMESPACE_BEGIN
 #define K_LIGHT_POINT 1
 #define K_LIGHT_SPOT 2
 #define K_LIGHT_SUN 3
+#define K_LIGHT_AREA 4 // M5 step 8 (K_FEAT2_LIGHTS)
 
 // Ray masks: instances of meshes with transparent materials get their own
 // bit so shadow rays can test opaque geometry with one any-hit query.
@@ -88,6 +100,14 @@ struct KObjectInfo {
     float pad0, pad1;
 };
 
+// One curve (hair strand) of a K_MESH_CURVES mesh.
+struct KCurve {
+    uint first_key; // absolute index of its first key in KernelScene::positions
+    uint num_keys;
+    float length;   // object space (Curves Info Length)
+    float random;   // Curves Info Random
+};
+
 // One placed copy of a mesh. Rows of a 3x4 affine matrix.
 struct KInstance {
     float4 xform[3];   // object -> world
@@ -127,20 +147,20 @@ struct KMaterial {
     float thin_film_ior;
     float anisotropic;          // [0, 1]
     float anisotropic_rotation; // turns, around the shading normal
-    // Car-paint flakes (HELIOS extension, kernel/shading.h): Voronoi cells
+    // Car-paint flakes (PARHELION extension, kernel/shading.h): Voronoi cells
     // of size 1 / flake_scale in object space; a cell whose random value is
     // below the density is a metal flake with its own normal.
     float4 flake_color;    // rgb = flake F0, w = density (fraction of cells)
     float flake_scale;     // 0: no flakes
     float flake_spread;    // normal randomisation
     float flake_roughness;
-    float flake_pad;
+    float diffuse_roughness; // Principled Diffuse Roughness (Oren-Nayar; K_FEAT_CL_EXTRA)
     // Random-walk subsurface (kernel/subsurface.h).
     float4 subsurface;           // rgb = radius * scale (scene units), w = subsurface weight
     float subsurface_anisotropy;
     float subsurface_ior;        // Random Walk (Skin) only
     uint subsurface_method;      // K_SSS_METHOD_*
-    float subsurface_pad;
+    float thin_wall;             // Principled Thin Walled: 0 or 1 (K_FEAT_CL_EXTRA)
     // Volume (Cycles' Principled Volume, kernel/volume.h). Per unit
     // density: sigma_s = vol_scatter.rgb, sigma_t = vol_extinction.rgb.
     float4 vol_scatter;    // rgb per density, w = density
@@ -148,8 +168,8 @@ struct KMaterial {
     float4 vol_emission;   // rgb emission (not scaled by density), w = majorant (max sigma_t)
     int vol_grid;          // KGrid index scaling the density, or -1
     uint svm_offset; // shader bytecode in KernelScene::svm (K_MATF_SVM), else K_NO_SVM
-    uint vol_pad1;
-    uint vol_pad2;
+    uint vol_svm;      // the medium's node graph (K_FEAT2_VOLUME), else K_NO_SVM: then the constants above
+    uint vol_instance; // the object a vol_svm medium belongs to (object coordinates)
 };
 
 // A dense density grid (heterogeneous volumes): values at integer index
@@ -159,8 +179,19 @@ struct KGrid {
     uint4 dims;         // x, y, z sizes; w = first value in KernelScene::grid_data
 };
 
+// Majorant grid of a medium (volume stage B, kernel/volume.h): cells over
+// the world bounds of its objects, each with the max and min of the
+// max-channel extinction (and emission) inside. Indexed by material.
+struct KVolMajorant {
+    float4 lo;    // xyz: world min corner; w: majorant outside the grid (or everywhere if res is 0)
+    float4 scale; // xyz: cells per unit length; w: minorant outside the grid
+    uint4 res;    // xyz: cells per axis (0: no grid); w: first cell in KernelScene::vol_cells
+};
+
 #define K_SSS_METHOD_RANDOM_WALK 0u
 #define K_SSS_METHOD_SKIN 1u
+#define K_SSS_METHOD_BURLEY 2u // Christensen-Burley (SSS node; K_FEAT_BURLEY)
+#define K_SSS_METHOD_LEGACY 3u // Random Walk (Legacy): radius / 4pi, Christensen remap
 
 // One glTF texture: an image in KernelScene::texels plus wrap modes.
 // Texels are RGBA8, row 0 = top (glTF v = 0).
@@ -181,12 +212,32 @@ struct KTexture {
 //             e1.w = cos(half angle), e2.x = smoothstep width in cos units.
 //   SUN:      e1.xyz = unit direction towards the sun; emission.rgb =
 //             irradiance on a surface facing it (W/m^2).
+// Lights from the manifest (M5 step 8, K_FEAT2_LIGHTS) also have a frame:
+// emission.w = 1 + the index of a KInstance holding the light object's
+// transform (object coordinates of its node graph), with pad1 = the graph's
+// material (K_NO_SVM: none) and pad2 = K_LF_* flags; emission.w = 0: none
+// (glTF lights). Then:
+//   POINT, SPOT: e2.y = radius (0: a point); K_LF_SPHERE (Cycles'
+//             is_sphere, i.e. Soft Falloff off) or a disk facing the point.
+//   SUN:      e1.w = half the angular diameter (0: delta); e2.x = 1 - cos,
+//             e2.y = 1 / (pi sin^2) (radiance per irradiance), e2.z = cone pdf.
+//   AREA:     p0 = centre; e1.xyz = axis u * length u, e2.xyz = axis v *
+//             length v, oriented so cross(u, v) is the emitting side;
+//             e1.w = tan(spread / 2) (or K_AREA_NO_SPREAD), e2.w = the spread
+//             normalisation; emission.rgb = radiance (W / (pi * area) with
+//             Normalize); K_LF_ELLIPSE for disk and ellipse shapes.
 struct KLight {
     float4 p0;
     float4 e1;
     float4 e2;
     float4 emission;
 };
+
+#define K_LF_SPHERE 1u    // point/spot: sphere (else a disk facing the shading point)
+#define K_LF_ELLIPSE 2u   // area: disk or ellipse (else rectangle or square)
+#define K_LF_NO_CAMERA 4u // not seen by camera rays (Cycles' SHADER_EXCLUDE_CAMERA)
+#define K_LF_NO_MIS 8u    // not hit by other rays (use_multiple_importance_sampling off)
+#define K_AREA_NO_SPREAD 3.0e38f
 
 // Light tree (kernel/light_tree.h). Node 0 is the root. Emitter i is
 // KernelScene::lights[i]; a leaf's emitters are consecutive.
@@ -222,11 +273,13 @@ struct KLightTreeEmitter {
     uint pad[3];
 };
 
+// Thin lens (Cycles' depth of field) in the w components, filled by the
+// device from RenderSettings (fill_lens_params); camera code leaves them 0.
 struct Camera {
-    float4 origin;
-    float4 forward; // unit
-    float4 right;   // scaled by tan(fov/2) * aspect
-    float4 up;      // scaled by tan(fov/2)
+    float4 origin;  // w: aperture radius (Cycles' aperturesize); 0 = pinhole
+    float4 forward; // unit; w: focus distance along forward
+    float4 right;   // scaled by tan(fov/2) * aspect; w: aperture blades (0 = round)
+    float4 up;      // scaled by tan(fov/2); w: blade rotation (radians)
 };
 
 struct KernelParams {
@@ -249,12 +302,30 @@ struct KernelParams {
     uint adaptive;           // 1: adaptive sampling; pixels come from the active list
     uint has_volumes;        // some material has K_MATF_VOLUME
     uint max_volume_bounces; // Cycles semantics (kernel/volume.h)
-    uint pad0;
-    uint pad1;
+    // Cycles' caustics controls (docs/PLAN.md 3.11), read under K_FEAT_CAUSTICS.
+    uint caustics;           // K_CAUSTICS_NO_* bits; 0 = both kinds on (Cycles' default)
+    float filter_glossy;     // 1 / Filter Glossy; 0 = off
+    float clamp_direct;      // Clamp Direct; 0 = off
+    float clamp_indirect;    // Clamp Indirect; 0 = off
+    uint sobol_length;       // Sobol sampler: samples per pixel's run (power of two); 0 = PCG sampler
+    float lens_inv_ratio;    // 1 / aperture ratio (anamorphic bokeh)
+    uint world_material;     // the world's node graph (K_FEAT2_WORLD), else K_NO_WORLD: the map is the radiance
+    uint num_lamps;          // lights rays can hit (KernelScene::lamps; K_FEAT2_LIGHTS)
+    uint light_tree_nee;     // 1: surface NEE picks lights with the tree too (--light-tree); else only media
+                             // segments do (num_light_nodes > 0 with volumes) and surfaces use light_cdf
+    uint filter;             // 1: pixel offsets from the filter table (K_LUT_FILTER); 0: 1 px box
+    uint bounce_limits;      // K_FEAT2_BOUNCES: Cycles' diffuse | glossy << 10 | transmission << 20 bounce limits
 };
+
+#define K_NO_WORLD 0xFFFFFFFFu
+
+#define K_CAUSTICS_NO_REFLECTIVE 1u // Reflective Caustics off
+#define K_CAUSTICS_NO_REFRACTIVE 2u // Refractive Caustics off
 
 #define K_VIEW_STANDARD 0u
 #define K_VIEW_AGX 1u
+#define K_VIEW_LUT 2u // a LUT Blender baked for the scene's view settings (lut_lo, lut_hi)
+#define K_VIEW_FILMIC 3u // Hejl and Burgess-Dawson's filmic curve (Tungsten's "filmic" tonemap; not in Blender)
 
 struct DisplayParams {
     uint width; // render size, not drawable size
@@ -264,8 +335,8 @@ struct DisplayParams {
     float4 agx_in[3]; // rows: linear Rec.709 -> linear FilmLight E-Gamut
     uint lut_size;    // AgX 3D LUT edge length
     uint edr;         // 1: Standard view is not clipped at 1 (extended range)
-    uint pad0;
-    uint pad1;
+    float lut_lo;     // K_VIEW_LUT: input log2(c + 2^lut_lo), mapped from [lut_lo, lut_hi] to [0, 1]
+    float lut_hi;
 };
 
 K_NAMESPACE_END

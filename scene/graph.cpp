@@ -12,7 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace helios {
+namespace parhelion {
 
 namespace fs = std::filesystem;
 using json::Value;
@@ -79,6 +79,26 @@ bool parse_scene_graphs(const Value& graphs, const fs::path& base_dir, SceneGrap
     }
     out.meshes = graphs["meshes"];
     out.objects = graphs["objects"];
+    out.scene_time = graphs["scene_time"];
+    out.light_objects = graphs["light_objects"];
+    for (const auto& [name, g] : graphs["lights"].members()) {
+        try {
+            out.lights[name] = parse_graph(g);
+        } catch (const std::exception& e) {
+            if (err)
+                *err = "light '" + name + "': " + e.what();
+            return false;
+        }
+    }
+    if (const Value& w = graphs["world"]; w.is_object() && w["use_nodes"].boolean(false) && w["graph"].is_object()) {
+        try {
+            out.world.push_back(parse_graph(w["graph"]));
+        } catch (const std::exception& e) {
+            if (err)
+                *err = std::string("world: ") + e.what();
+            return false;
+        }
+    }
     for (const auto& [name, rec] : graphs["materials"].members()) {
         out.pass_index[name] = float(rec["pass_index"].num(0.0));
         if (!rec["graph"].is_object())
@@ -597,4 +617,4 @@ std::string material_differences(const Scene& sc, const Material& a_in, const Ma
     return s.str();
 }
 
-} // namespace helios
+} // namespace parhelion

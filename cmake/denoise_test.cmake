@@ -4,7 +4,7 @@
 #   MODE=runs:    --denoiser ${DENOISER} must succeed and keep the mean
 #                 within MAX_MEAN.
 #   MODE=plugin:  the plugin ${PLUGIN} through `plugin:` and through `cmd:`
-#                 (helios-denoise on EXR files) must give the same image.
+#                 (parhelion-denoise on EXR files) must give the same image.
 # Exit code 77 (skipped) if OIDN is not installed.
 
 set(DIR ${CMAKE_CURRENT_BINARY_DIR}/denoise_${MODE})
@@ -12,18 +12,18 @@ file(MAKE_DIRECTORY ${DIR})
 set(REF ${SCENES}/cornell_cycles.exr)
 
 function(render out)
-  execute_process(COMMAND ${HELIOS} --manifest ${SCENES}/cornell.json --spp 16 ${ARGN} --exr ${out}
+  execute_process(COMMAND ${PARHELION} --manifest ${SCENES}/cornell.json --spp 16 ${ARGN} --exr ${out}
                   RESULT_VARIABLE rc OUTPUT_VARIABLE so ERROR_VARIABLE se)
   if(NOT rc EQUAL 0)
     if(se MATCHES "no libOpenImageDenoise")
       message("OIDN not found: skipped")
       cmake_language(EXIT 77)
     endif()
-    message(FATAL_ERROR "helios ${ARGN} failed: ${se}")
+    message(FATAL_ERROR "parhelion ${ARGN} failed: ${se}")
   endif()
 endfunction()
 
-# Prints helios-diff's output; sets <prefix>_rmse and <prefix>_mean (%).
+# Prints parhelion-diff's output; sets <prefix>_rmse and <prefix>_mean (%).
 function(diff a b prefix)
   execute_process(COMMAND ${DIFF} ${a} ${b} OUTPUT_VARIABLE o RESULT_VARIABLE rc)
   message("${a}:\n${o}")

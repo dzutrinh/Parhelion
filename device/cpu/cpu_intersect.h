@@ -9,7 +9,7 @@
 #define KG_PARAMS const KernelScene& sc
 #define KG_ARGS sc
 
-namespace helios::kernel {
+namespace parhelion::kernel {
 
 inline bool intersect_closest(KG_PARAMS, float3 ro, float3 rd, float tmax, uint mask, Hit& hit)
 {
@@ -28,4 +28,4 @@ inline bool intersect_any(KG_PARAMS, float3 ro, float3 rd, float tmax, uint mask
     return static_cast<const CpuBvh*>(sc.bvh)->occluded(ro, rd, tmax, mask);
 }
 
-} // namespace helios::kernel
+} // namespace parhelion::kernel

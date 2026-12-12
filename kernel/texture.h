@@ -3,8 +3,8 @@
 // Matches Cycles' Linear interpolation without mipmaps (its texture cache is
 // off in the reference renders).
 
-#ifndef HELIOS_KERNEL_TEXTURE_H
-#define HELIOS_KERNEL_TEXTURE_H
+#ifndef PARHELION_KERNEL_TEXTURE_H
+#define PARHELION_KERNEL_TEXTURE_H
 
 #include "scene_data.h"
 

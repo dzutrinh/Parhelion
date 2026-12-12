@@ -37,17 +37,20 @@
 //   ro_pdf   ray origin, prev_pdf
 //   rd_rng   ray direction, rng state (bits)
 //   tp_info  throughput, bounce | transparent << 12 | flags << 24 (bits)
-//   rad      radiance so far
+//   rad      radiance so far, min_ray_pdf (Filter Glossy)
 //   mis      mis_origin
 //   hit      t, u, v, instance (bits); hit_prim: primitive, ~0 for a miss
-//   sh_o / sh_d / sh_c   shadow ray: origin + tmax, direction + budget,
+//   sh_o / sh_d / sh_c   shadow ray: origin + tmax, direction + budget | indirect << 31,
 //                        contribution + ratio-tracking seed
-//   vol      volume stack (2 words), vbounce | vbounds << 16 (volumes only)
+//   vol      volume stack (2 words), vbounce | vbounds << 16, K_PATH_VOL_DONE (volumes only)
 //   sh_vol   shadow ray's volume stack (volumes only)
+//   ctx      dP, dD (bits), depths, lp | tofs (K_FEAT2_CTX only: Light Path, differentials;
+//            lp in the low 8 bits, tofs with its low 8 mantissa bits dropped above)
+//   lamp     flags >> K_PATH_LAMP_SHIFT (K_FEAT2_LIGHTS only), which tp_info has no room for
 //   while K_PATH_SSS_WALK is set (subsurface walk, SssWalk), hit holds
 //   P + opposite_distance, hit_prim bounce | have_opposite_interface << 16,
 //   and sss0 / sss1 / sss2 N + anisotropy, sigma_t + instance (bits),
-//   alpha. The walk's position, direction and throughput are ro, rd and
+//   alpha + disk (bits). The walk's position, direction and throughput are ro, rd and
 //   the throughput (kernel/integrator.h).
 //
 // Why a stage for the walk: walk lengths have a long tail (kernel/
@@ -55,8 +58,8 @@
 // longest walk while its other lanes idle. Rounds with compaction between
 // them keep the groups full.
 
-#ifndef HELIOS_KERNEL_WAVEFRONT_H
-#define HELIOS_KERNEL_WAVEFRONT_H
+#ifndef PARHELION_KERNEL_WAVEFRONT_H
+#define PARHELION_KERNEL_WAVEFRONT_H
 
 #include "integrator.h"
 
@@ -113,6 +116,8 @@ struct WfState {
     device float4* sss0;
     device float4* sss1;
     device float4* sss2;
+    device uint4* ctx; // K_FEAT2_CTX only
+    device uint* lamp; // K_FEAT2_LIGHTS only: 1 + the light the ray just went through (K_PATH_LAMP_SHIFT)
 };
 
 // Subsurface rounds per iteration and each round's bounce budget. The
@@ -149,13 +154,18 @@ inline PathState wf_load(WfState w, uint p)
     ps.prev_pdf = a.w;
     ps.rd = b.xyz;
     ps.rng.state = as_type<uint>(b.w);
+    ps.sobol = 0u; // wf_load_or_init sets it
     ps.throughput = c.xyz;
     uint info = as_type<uint>(c.w);
     ps.bounce = info & 0xFFFu;
     ps.transparent = (info >> 12u) & 0xFFFu;
     ps.flags = info >> 24u;
+    if (K_HAS2(K_FEAT2_LIGHTS))
+        ps.flags |= w.lamp[p] << K_PATH_LAMP_SHIFT;
     ps.feat_tp = K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u ? w.feat[p].xyz : one3();
-    ps.radiance = wf_field(w, 3u, p)->xyz;
+    float4 rad = *wf_field(w, 3u, p);
+    ps.radiance = rad.xyz;
+    ps.min_ray_pdf = rad.w;
     float4 m = *wf_field(w, 4u, p);
     ps.mis_origin = m.xyz;
     ps.mis_n = as_type<uint>(m.w);
@@ -169,6 +179,20 @@ inline PathState wf_load(WfState w, uint p)
         ps.vs1 = v.y;
         ps.vbounce = v.z & 0xFFFFu;
         ps.vbounds = v.z >> 16u;
+        ps.flags |= v.w & K_PATH_VOL_DONE;
+    }
+    ps.depths = 0u;
+    ps.lp = K_LP_CAMERA;
+    ps.dP = 0.0f;
+    ps.dD = 0.0f;
+    ps.tofs = 0.0f;
+    if (K_HAS2(K_FEAT2_CTX)) {
+        uint4 c = w.ctx[p];
+        ps.dP = as_type<float>(c.x);
+        ps.dD = as_type<float>(c.y);
+        ps.depths = c.z;
+        ps.lp = c.w & 0xFFu;
+        ps.tofs = as_type<float>(c.w & ~0xFFu);
     }
     return ps;
 }
@@ -179,18 +203,24 @@ inline void wf_store(WfState w, uint p, PathState ps)
     *wf_field(w, 0u, p) = float4(ps.ro, ps.prev_pdf);
     *wf_field(w, 1u, p) = float4(ps.rd, as_type<float>(ps.rng.state));
     *wf_field(w, 2u, p) = float4(ps.throughput, as_type<float>(info));
-    *wf_field(w, 3u, p) = float4(ps.radiance, 0.0f);
+    *wf_field(w, 3u, p) = float4(ps.radiance, ps.min_ray_pdf);
     *wf_field(w, 4u, p) = float4(ps.mis_origin, as_type<float>(ps.mis_n));
     if (K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u)
         w.feat[p] = float4(ps.feat_tp, 0.0f);
     if (K_HAS(K_FEAT_VOLUME))
-        w.vol[p] = uint4(ps.vs0, ps.vs1, min(ps.vbounce, 0xFFFFu) | (min(ps.vbounds, 0xFFFFu) << 16u), 0u);
+        w.vol[p] = uint4(ps.vs0, ps.vs1, min(ps.vbounce, 0xFFFFu) | (min(ps.vbounds, 0xFFFFu) << 16u),
+                         ps.flags & K_PATH_VOL_DONE);
+    if (K_HAS2(K_FEAT2_LIGHTS))
+        w.lamp[p] = ps.flags >> K_PATH_LAMP_SHIFT;
+    if (K_HAS2(K_FEAT2_CTX))
+        w.ctx[p] = uint4(as_type<uint>(ps.dP), as_type<uint>(ps.dD), ps.depths,
+                         (as_type<uint>(ps.tofs) & ~0xFFu) | ps.lp);
 }
 
 inline void wf_store_shadow(WfState w, uint p, ShadowRay sh)
 {
     w.sh_o[p] = float4(sh.o, sh.tmax);
-    w.sh_d[p] = float4(sh.dir, as_type<float>(sh.budget));
+    w.sh_d[p] = float4(sh.dir, as_type<float>(sh.budget | (sh.indirect << 31u)));
     w.sh_c[p] = float4(sh.contrib, as_type<float>(sh.seed));
     if (K_HAS(K_FEAT_VOLUME))
         w.sh_vol[p] = uint4(sh.vs0, sh.vs1, 0u, 0u);
@@ -205,7 +235,9 @@ inline ShadowRay wf_load_shadow(WfState w, uint p)
     sh.o = o.xyz;
     sh.tmax = o.w;
     sh.dir = d.xyz;
-    sh.budget = as_type<uint>(d.w);
+    uint bi = as_type<uint>(d.w);
+    sh.budget = bi & 0x7FFFFFFFu;
+    sh.indirect = bi >> 31u;
     sh.contrib = c.xyz;
     sh.seed = as_type<uint>(c.w);
     sh.vs0 = K_VOL_STACK_EMPTY;
@@ -259,7 +291,7 @@ inline void wf_store_walk(WfState w, uint p, SssWalk s)
     w.hit_prim[p] = s.bounce | (s.have_opposite_interface << 16u);
     w.sss0[p] = float4(s.N, s.anisotropy);
     w.sss1[p] = float4(s.sigma_t, as_type<float>(s.instance));
-    w.sss2[p] = float4(s.alpha, 0.0f);
+    w.sss2[p] = float4(s.alpha, as_type<float>(s.disk));
 }
 
 inline bool wf_store_walk_start(WfState w, uint p, PathState ps, bool alive, SssWalk s)
@@ -285,7 +317,9 @@ inline SssWalk wf_load_walk(WfState w, uint p)
     s.anisotropy = c.w;
     s.sigma_t = d.xyz;
     s.instance = as_type<uint>(d.w);
-    s.alpha = w.sss2[p].xyz;
+    float4 e = w.sss2[p];
+    s.alpha = e.xyz;
+    s.disk = as_type<uint>(e.w);
     return s;
 }
 
@@ -336,13 +370,19 @@ inline uint wf_pixel(constant WavefrontParams& wp, device const uint* active, ui
     return wp.adaptive != 0u ? active[j] : j;
 }
 
-inline PathState wf_load_or_init(thread KernelParams& kp, constant WfState& w, constant WavefrontParams& wp,
-                                 device const uint* active, uint p)
+inline PathState wf_load_or_init(thread KernelParams& kp, const device float* lut, constant WfState& w,
+                                 constant WavefrontParams& wp, device const uint* active, uint p)
 {
-    if (wp.first == 0u)
+    if (wp.first == 0u && kp.sobol_length == 0u)
         return wf_load(w, p);
     uint pix = wf_pixel(wp, active, p % wp.num_pixels);
-    return path_init(kp, pix % kp.width, pix / kp.width, kp.sample_offset + p / wp.num_pixels);
+    uint sample = kp.sample_offset + p / wp.num_pixels;
+    if (wp.first == 0u) {
+        PathState ps = wf_load(w, p);
+        ps.sobol = path_sobol_index(kp, pix % kp.width, pix / kp.width, sample);
+        return ps;
+    }
+    return path_init(kp, lut, pix % kp.width, pix / kp.width, sample);
 }
 
 

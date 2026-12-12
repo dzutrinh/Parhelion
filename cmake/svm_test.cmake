@@ -7,10 +7,10 @@ if(NOT DEFINED MAX_ABS)
 endif()
 foreach(src svm auto)
   execute_process(
-    COMMAND ${HELIOS} --manifest ${SCENES}/${SCENE}.json --materials ${src} --spp 16 --exr ${PREFIX}_${src}.exr
+    COMMAND ${PARHELION} --manifest ${SCENES}/${SCENE}.json --materials ${src} --spp 16 --exr ${PREFIX}_${src}.exr
     RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
   if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "helios --materials ${src} failed on ${SCENE}: ${err}")
+    message(FATAL_ERROR "parhelion --materials ${src} failed on ${SCENE}: ${err}")
   endif()
   if(src STREQUAL "svm")
     string(REGEX MATCH "materials: [^\n]*" line "${err}")

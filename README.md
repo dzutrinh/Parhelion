@@ -1,7 +1,9 @@
-# HELIOS
+# PARHELION
 
 A Cycles-class path tracer for Apple Silicon, written for Metal only.
-HELIOS is a working title. The plan is in [docs/PLAN.md](docs/PLAN.md).
+PARHELION is a working title. The plan is in [docs/PLAN.md](docs/PLAN.md).
+The project was previously called HELIOS and was renamed PARHELION on
+11 December 2026; older notes and commits may still use the old name.
 
 ![The M4 production still](docs/images/production.png)
 
@@ -28,14 +30,14 @@ HELIOS is a working title. The plan is in [docs/PLAN.md](docs/PLAN.md).
 - [ ] Hair curves and hair BSDFs
 - [ ] Motion blur
 
-On the reference scenes in `tests/scenes/`, HELIOS is 1.05x (thin film)
+On the reference scenes in `tests/scenes/`, PARHELION is 1.05x (thin film)
 to 5x faster than Cycles, 3x on the M4 production still
 (docs/benchmarks.md), and matches it within noise (docs/PLAN.md
 section 10).
 
 ## Gallery
 
-Reference scenes from `tests/scenes/`, rendered by HELIOS with adaptive
+Reference scenes from `tests/scenes/`, rendered by PARHELION with adaptive
 sampling and Open Image Denoise (the command is under Run).
 
 | | |
@@ -80,16 +82,18 @@ cmake --build build
 
 | Program | What it does |
 |---|---|
-| `build/helios-view [scene.glb] [--edr]` | Interactive viewer. Drag to orbit, wheel to dolly, `R` restart, `S` save `render.png`, `+`/`-` exposure, `V` AgX/Standard view, `E` EDR on/off, Esc quit |
-| `build/helios [scene.glb]` | Command-line render to PNG and/or EXR |
-| `build/helios --batch a.json b.glb ... --out-dir dir [--png]` | Renders each manifest or glTF file to `dir/<name>.exr` (and `.png`) |
-| `build/helios-diff a.exr b.exr [--block N] [--max-mean X] [--max-block X] [--heatmap d.png]` | Compares two renders (image and block means; see docs/PLAN.md 5.1); exits non-zero past the limits. `--layer`/`--ref-layer` compare pass layers, with `--max-abs`, `--gltf-to-blender` and `--ignore-above` (tools/exrdiff.cpp) |
-| `build/helios-denoise in.exr out.exr [--denoiser NAME]` | Denoises an EXR written with `--passes denoise` (or `--color/--albedo/--normal/--output` files) |
-| `build/helios-probe` | Prints GPU capabilities (ray tracing, Metal 4, MetalFX) |
-| `build/helios-tables [out.inc]` | Recomputes the BSDF lookup tables in `scene/bsdf_tables.inc` (about 2.5 min) |
+| `build/parhelion-view [scene.glb] [--edr]` | Interactive viewer. Drag to orbit, wheel to dolly, `R` restart, `S` save `render.png`, `+`/`-` exposure, `V` AgX/Standard view, `E` EDR on/off, Esc quit |
+| `build/parhelion [scene.glb]` | Command-line render to PNG and/or EXR |
+| `build/parhelion scene.blend [--reexport]` | Renders a `.blend` with its own Cycles settings: headless Blender exports it (`tools/blend_to_parhelion.py`, with a progress bar) into `~/Library/Caches/parhelion/blend/`, reused while the file is unchanged. Unsupported settings (depth of field, pixel filters, per-type bounce limits, VDB volumes, hair) are reported as warnings. `PARHELION_BLENDER` / `PARHELION_CACHE` override the paths (app/blend.h) |
+| `build/parhelion --batch a.json b.glb ... --out-dir dir [--png]` | Renders each manifest or glTF file to `dir/<name>.exr` (and `.png`) |
+| `build/parhelion-diff a.exr b.exr [--block N] [--max-mean X] [--max-block X] [--heatmap d.png]` | Compares two renders (image and block means; see docs/PLAN.md 5.1); exits non-zero past the limits. `--layer`/`--ref-layer` compare pass layers, with `--max-abs`, `--gltf-to-blender` and `--ignore-above` (tools/exrdiff.cpp) |
+| `... --json report.json` (or `--json -`) | `parhelion` and `parhelion-diff` also write their numbers as one JSON object: settings, timings, samples, GPU errors and outputs for a render; means, block error and pass/fail for a diff. `-` puts it alone on standard output and the usual text on standard error |
+| `build/parhelion-denoise in.exr out.exr [--denoiser NAME]` | Denoises an EXR written with `--passes denoise` (or `--color/--albedo/--normal/--output` files) |
+| `build/parhelion-probe` | Prints GPU capabilities (ray tracing, Metal 4, MetalFX) |
+| `build/parhelion-tables [out.inc]` | Recomputes the BSDF lookup tables in `scene/bsdf_tables.inc` (about 2.5 min) |
 | `ctest --test-dir build` | CPU-vs-GPU and integrator agreement, Cycles reference, pass, adaptive and denoiser tests |
 
-Scene options, shared by `helios` and `helios-view`:
+Scene options, shared by `parhelion` and `parhelion-view`:
 
 | Option | Meaning |
 |---|---|
@@ -101,27 +105,27 @@ Scene options, shared by `helios` and `helios-view`:
 | `--volume-bounces N` | Volume scattering bounces, as Cycles' Volume bounces (0 = single scattering; default 0, or the manifest's) |
 | `--adaptive-threshold x`, `--adaptive-min-samples N` | Adaptive sampling with Cycles' noise estimate (0.01 is Cycles' default; minimum 0 = automatic) |
 | `--light-tree` | Picks lights for next-event estimation with a light tree instead of by power (slower per sample; docs/PLAN.md 3.6) |
-| `--view agx\|standard`, `--exposure x` | Display view for the window and PNGs (default AgX); EXR is always linear |
-| `--agx-lut file.cube` | AgX LUT; by default read from the installed Blender (or `$HELIOS_AGX_LUT`) |
+| `--view agx\|standard\|filmic`, `--exposure x` | Display view for the window and PNGs (default AgX, or the scene's view); `filmic` is Hejl and Burgess-Dawson's curve, as Tungsten's renders use; EXR is always linear |
+| `--agx-lut file.cube` | AgX LUT; by default read from the installed Blender (or `$PARHELION_AGX_LUT`) |
 | `--materials auto\|graph\|svm\|gltf\|compare` | Where materials come from when the manifest has node graphs: `auto` (default) takes a material's graph through the fixed Principled path when it can, else compiles it to bytecode, else uses glTF; `graph` fails on a graph neither can render; `svm` tries bytecode first; `compare` keeps glTF and prints how each graph material differs |
 | `--closure-list` | Shade every material through the kernel's closure list instead of the fixed Principled lobes. Same image (within float rounding), slower; it tests the list that node closures use |
 | `--distribution ggx\|multiggx` | Microfacet model for every material (default: the manifest's, else Multiscatter GGX as in Blender) |
 | `--integrator auto\|wavefront\|mega` | Metal integrator; `auto` picks the wavefront for scenes with several material classes |
-| `--device metal\|cpu`, `--out x.png`, `--exr x.exr` | `helios` only |
-| `--passes depth,position,normal,denoise\|all` | `helios` only: extra EXR layers (Depth, Position, Normal, Denoising Albedo, Denoising Normal), as Cycles names them |
-| `--denoiser oidn[:lib]\|metalfx\|plugin:lib.dylib\|cmd:command` | `helios` only: denoises the image; the EXR keeps the input as "Noisy Image" |
+| `--device metal\|cpu`, `--out x.png`, `--exr x.exr` | `parhelion` only |
+| `--passes depth,position,normal,denoise\|all` | `parhelion` only: extra EXR layers (Depth, Position, Normal, Denoising Albedo, Denoising Normal), as Cycles names them |
+| `--denoiser oidn[:lib]\|metalfx\|plugin:lib.dylib\|cmd:command` | `parhelion` only: denoises the image; the EXR keeps the input as "Noisy Image" |
 
 Environment variables for measurement (docs/benchmarks.md):
 
 | Variable | Effect |
 |---|---|
-| `HELIOS_VERBOSE=1` | Prints pipeline specialisation times and thread limits |
-| `HELIOS_GENERIC=1` | Uses kernels compiled for all features instead of the scene's |
-| `HELIOS_WF_PROFILE=1` | Prints wavefront GPU time per stage (slower) |
-| `HELIOS_WF_SORT=1` | Sorts paths by material class before shading |
-| `HELIOS_WF_POOL=N` | Wavefront paths in flight (default 2097152) |
-| `HELIOS_WF_LAYOUT=aos` | Array-of-structures path state |
-| `HELIOS_WF_FUSED=1` | Traces and shades in one wavefront kernel |
+| `PARHELION_VERBOSE=1` | Prints pipeline specialisation times and thread limits |
+| `PARHELION_GENERIC=1` | Uses kernels compiled for all features instead of the scene's |
+| `PARHELION_WF_PROFILE=1` | Prints wavefront GPU time per stage (slower) |
+| `PARHELION_WF_SORT=1` | Sorts paths by material class before shading |
+| `PARHELION_WF_POOL=N` | Wavefront paths in flight (default 2097152) |
+| `PARHELION_WF_LAYOUT=aos` | Array-of-structures path state |
+| `PARHELION_WF_FUSED=1` | Traces and shades in one wavefront kernel |
 
 Materials come from glTF (`KHR_materials_*` for transmission, IOR,
 specular, clearcoat, sheen, iridescence, anisotropy, emissive strength).
@@ -129,10 +133,10 @@ Inputs glTF cannot carry come from a manifest's `material_records`, the
 format `tools/make_reference_scenes.py` writes:
 - Blender Principled inputs by name (`inputs_set`), e.g. "Subsurface
   Weight", "Subsurface Radius", "Thin Film Thickness", "Coat Tint";
-- `helios_flakes`: car-paint flakes (`scale`, `density`, `spread`,
+- `parhelion_flakes`: car-paint flakes (`scale`, `density`, `spread`,
   `roughness`, `color`), built in Blender from Voronoi nodes
   (`add_flakes`);
-- `helios_volume`: a Principled Volume (`color`, `density`,
+- `parhelion_volume`: a Principled Volume (`color`, `density`,
   `absorption_color`, `anisotropy`, `emission_color`,
   `emission_strength`), with `no_surface` for media with no surface
   shader, and an optional `grid` (raw float32 file, `dims`,
@@ -154,31 +158,53 @@ supported, such as the flake paints' Voronoi, still use glTF and
     --python tools/export_scene.py -- --manifest tests/scenes/cornell.json
 ```
 
-Denoisers (`--denoiser`, `helios-denoise`):
-- `oidn`: Open Image Denoise, loaded at run time from `$HELIOS_OIDN`, else
+Denoisers (`--denoiser`, `parhelion-denoise`):
+- `oidn`: Open Image Denoise, loaded at run time from `$PARHELION_OIDN`, else
   the installed Blender's library, else Homebrew; `oidn:/path/lib.dylib`
   picks one.
 - `metalfx`: Apple's MetalFX denoiser; previews only (docs/PLAN.md 3.8).
-- `plugin:lib.dylib`: a library exporting `helios_denoise_v1`
-  (film/helios_denoise.h).
+- `plugin:lib.dylib`: a library exporting `parhelion_denoise_v1`
+  (film/parhelion_denoise.h).
 - `cmd:command`: a shell command run on EXR files, with `{color}`,
   `{albedo}`, `{normal}` and `{output}` replaced by their paths.
 
 A production render, end to end:
 
 ```bash
-build/helios --manifest tests/scenes/production.json --adaptive-threshold 0.01 \
+build/parhelion --manifest tests/scenes/production.json --adaptive-threshold 0.01 \
     --denoiser oidn --passes all --exr production.exr --out production.png
 ```
 
 `tools/bench.py [--cycles]` measures speed on the reference scenes, with
 Cycles' steady-state rate from headless Blender.
 
+`tools/pbrt_to_blend.py` converts a pbrt-v4 scene into a `.blend` that
+Cycles and PARHELION both render (what is approximate or skipped is
+printed as `@@WARN`; docs/PLAN.md 5.2):
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 \
+    --python tools/pbrt_to_blend.py -- scene.pbrt out/scene.blend
+build/parhelion out/scene.blend --spp 64
+```
+
+`tools/analysis.py` measures noise and bias from seed pairs: variance,
+squared bias and firefly share against a reference, per block or named
+region, optionally with fireflies clamped; `pairs` renders seed pairs for
+several builds and compares them. It needs numpy and OpenImageIO, which
+Blender's Python has:
+
+```bash
+PY=/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13
+$PY -I tools/analysis.py pairs tests/scenes/volume_grid.json --build new=build/parhelion \
+    --build old=../old/build/parhelion --out-dir /tmp/pairs --spp 64
+```
+
 Example, reproducing a Cycles reference and comparing:
 
 ```bash
-build/helios --manifest tests/scenes/cornell.json --exr cornell.exr
-build/helios-diff cornell.exr tests/scenes/cornell_cycles.exr --heatmap diff.png
+build/parhelion --manifest tests/scenes/cornell.json --exr cornell.exr
+build/parhelion-diff cornell.exr tests/scenes/cornell_cycles.exr --heatmap diff.png
 ```
 
 Reference scenes are regenerated with headless Blender 5.2:

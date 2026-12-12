@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-namespace helios::json {
+namespace parhelion::json {
 
 class Value {
 public:
@@ -47,4 +47,4 @@ private:
     std::map<std::string, Value, std::less<>> object_;
 };
 
-} // namespace helios::json
+} // namespace parhelion::json

@@ -1,5 +1,5 @@
 // Light selection with the light tree (built by scene/light_tree.cpp),
-// ported from Cycles 5.2 (light/tree.h; surfaces only). Conty Estevez and
+// ported from Cycles 5.2 (light/tree.h). Conty Estevez and
 // Kulla's importance with Cycles' changes: no splitting, and each step
 // averages the probabilities from an upper and a lower bound of the
 // importance. Sun lights sit in a distant subtree.
@@ -7,10 +7,14 @@
 // ltree_sample picks a light for a shading point (P, N); ltree_pdf gives
 // the probability it would have picked a given one (for MIS on emission
 // hits). The environment is chosen before the tree, with
-// KernelParams::env_select_prob.
+// KernelParams::env_select_prob. With `seg` (Cycles' in_volume_segment), P
+// is the start of a ray segment, N its unit direction and t its length: the
+// importance of a light for the whole segment (Eq. 4 of the paper: the
+// angle the segment subtends over the distance to its line), for direct
+// light in media.
 
-#ifndef HELIOS_KERNEL_LIGHT_TREE_H
-#define HELIOS_KERNEL_LIGHT_TREE_H
+#ifndef PARHELION_KERNEL_LIGHT_TREE_H
+#define PARHELION_KERNEL_LIGHT_TREE_H
 
 #include "bsdf.h"
 #include "scene_data.h"
@@ -39,18 +43,22 @@ K_INLINE float3 ltree_normalize_len(float3 v, K_OUT(float) len)
 // as precomputed cosines (`trig`, `flags`: KLightTreeNode).
 K_INLINE void ltree_importance(float3 N, bool has_transmission, float3 ptc, float cos_theta_u, float3 axis,
                                float4 trig, uint flags, float max_distance, float min_distance, float energy,
-                               K_OUT(float) max_importance, K_OUT(float) min_importance)
+                               bool seg, float theta_d, K_OUT(float) max_importance, K_OUT(float) min_importance)
 {
     max_importance = 0.0f;
     min_importance = 0.0f;
     float sin_theta_u = ltree_sin_from_cos(cos_theta_u);
 
-    float cos_theta_i = has_transmission ? fabs(dot(ptc, N)) : dot(ptc, N);
-    float sin_theta_i = ltree_sin_from_cos(cos_theta_i);
-    float cos_min_incidence = cos_theta_i >= cos_theta_u ? 1.0f : cos_theta_i * cos_theta_u + sin_theta_i * sin_theta_u;
-    if (!has_transmission && cos_min_incidence < 0.0f)
-        return;
-    float cos_max_incidence = max(cos_theta_i * cos_theta_u - sin_theta_i * sin_theta_u, 0.0f);
+    // cos(theta_i'), omitted for a segment.
+    float cos_min_incidence = 1.0f, cos_max_incidence = 1.0f;
+    if (!seg) {
+        float cos_theta_i = has_transmission ? fabs(dot(ptc, N)) : dot(ptc, N);
+        float sin_theta_i = ltree_sin_from_cos(cos_theta_i);
+        cos_min_incidence = cos_theta_i >= cos_theta_u ? 1.0f : cos_theta_i * cos_theta_u + sin_theta_i * sin_theta_u;
+        if (!has_transmission && cos_min_incidence < 0.0f)
+            return;
+        cos_max_incidence = max(cos_theta_i * cos_theta_u - sin_theta_i * sin_theta_u, 0.0f);
+    }
 
     float cos_theta, sin_theta;
     if (equal3(axis, -ptc)) {
@@ -71,6 +79,10 @@ K_INLINE void ltree_importance(float3 N, bool has_transmission, float3 ptc, floa
         cos_min_outgoing = cos_theta_minus_theta_u * cos_theta_o + s * sin_theta_o;
     } else {
         return; // invisible
+    }
+    if (seg) {
+        max_importance = fabs(energy * cos_min_outgoing * theta_d / min_distance);
+        return; // Cycles has no lower bound for a segment yet
     }
     max_importance = fabs(cos_min_incidence * energy * cos_min_outgoing / sqr(min_distance));
 
@@ -94,11 +106,44 @@ K_INLINE float ltree_smoothstep01(float x)
     return x * x * (3.0f - 2.0f * x);
 }
 
+// Segment helpers (Cycles' compute_v and the theta_d of
+// light_tree_node_importance): the direction from `centroid` to the segment
+// P + D [0, t] that makes the smallest angle with the cone axis, and the
+// angle the segment subtends from `centroid` (d: distance to the line).
+K_INLINE float3 ltree_seg_v(float3 centroid, float3 P, float3 D, float3 axis, float t)
+{
+    float3 v0 = normalize(P - centroid);
+    float3 v1 = normalize(P + D * min(t, 1e12f) - centroid);
+    float3 c = cross(v0, v1);
+    float cl = length(c);
+    float dot_v1_a = dot(v1, axis);
+    float dot_o0_a = dot(v0, axis);
+    if (!(cl > 1e-7f))
+        return dot_o0_a > dot_v1_a ? v0 : v1;
+    float3 o2 = c * (1.0f / cl);
+    float3 o1 = cross(o2, v0);
+    float dot_o1_a = dot(o1, axis);
+    float inv_len = 1.0f / sqrt(max(sqr(dot_o0_a) + sqr(dot_o1_a), 1e-30f));
+    float cos_phi0 = dot_o0_a * inv_len;
+    return (dot_o1_a < 0.0f || dot(v0, v1) > cos_phi0) ? (dot_o0_a > dot_v1_a ? v0 : v1)
+                                                       : v0 * cos_phi0 + o1 * (dot_o1_a * inv_len);
+}
+
+K_INLINE float ltree_seg_theta_d(float closest_t, float d, float t)
+{
+    if (t >= 3.0e38f)
+        return atan2(closest_t, d) + 0.5f * K_PI;
+    float r = d > 0.0f ? (t - closest_t) / d : 0.0f;
+    return atan2(t, d - closest_t * r);
+}
+
 // Importance bounds of emitter `idx` (is_emitter) or tree node `idx` (a
-// node with one emitter is evaluated as that emitter).
-K_INLINE void ltree_importance_at(KernelScene sc, bool is_emitter, uint idx, float3 P, float3 N,
+// node with one emitter is evaluated as that emitter). seg: P, N = D and t
+// describe a ray segment (see the top).
+K_INLINE void ltree_importance_at(KernelScene sc, bool is_emitter, uint idx, float3 P, float3 N, float t, bool seg,
                                   bool has_transmission, K_OUT(float) max_importance, K_OUT(float) min_importance)
 {
+    float theta_d = 1.0f;
     max_importance = 0.0f;
     min_importance = 0.0f;
     if (!is_emitter) {
@@ -125,15 +170,29 @@ K_INLINE void ltree_importance_at(KernelScene sc, bool is_emitter, uint idx, flo
             ptc = -axis;
             cos_theta_u = n.trig.z; // cos(theta_o + theta_e)
             dmin = 1.0f;
+            // For distant lights the integral of Eq. 4 is the ray length
+            // (1 for an endless ray, as Cycles).
+            theta_d = t >= 3.0e38f ? 1.0f : t;
         } else {
             float3 bmin = n.bbox_min.xyz, bmax = n.bbox_max.xyz;
             float3 centroid = (bmin + bmax) * 0.5f;
             float3 extent = bmax - centroid;
-            visible = dot(N, centroid - P) + dot(abs3(N), abs3(extent)) > 0.0f;
-            ptc = ltree_normalize_len(centroid - P, dmin);
-            // Cosine of the angle the bounding sphere of the box subtends.
-            float d2 = dmin * dmin, r2 = dot(extent, extent);
-            cos_theta_u = d2 <= r2 ? -1.0f : sqrt(max(1.0f - r2 / d2, 0.0f));
+            float r2 = dot(extent, extent);
+            if (seg) {
+                float closest_t = dot(centroid - P, N);
+                float3 closest = P + N * kclamp(closest_t, 0.0f, t);
+                dmin = length(centroid - P - N * closest_t);
+                theta_d = ltree_seg_theta_d(closest_t, dmin, t);
+                ptc = -ltree_seg_v(centroid, P, N, axis, t);
+                float dc2 = dot(centroid - closest, centroid - closest);
+                cos_theta_u = dc2 <= r2 ? -1.0f : sqrt(max(1.0f - r2 / dc2, 0.0f));
+            } else {
+                visible = dot(N, centroid - P) + dot(abs3(N), abs3(extent)) > 0.0f;
+                ptc = ltree_normalize_len(centroid - P, dmin);
+                // Cosine of the angle the bounding sphere of the box subtends.
+                float d2 = dmin * dmin;
+                cos_theta_u = d2 <= r2 ? -1.0f : sqrt(max(1.0f - r2 / d2, 0.0f));
+            }
             dmin = max(0.5f * sqrt(r2), dmin);
         }
         dmax = dmin;
@@ -144,7 +203,31 @@ K_INLINE void ltree_importance_at(KernelScene sc, bool is_emitter, uint idx, flo
         trig = e.trig;
         flags = e.flags;
         energy = e.energy;
-        if (type == K_LIGHT_TRIANGLE) {
+        if (seg && type != K_LIGHT_SUN) {
+            // Cycles' emitter importance for a segment: distances from the
+            // point of the segment closest to the centroid, the direction
+            // from compute_v, no spot blend (the cone bounds it).
+            float3 c = e.centroid.xyz;
+            float closest_t = dot(c - P, N);
+            float3 Pc = P + N * kclamp(closest_t, 0.0f, t);
+            theta_d = ltree_seg_theta_d(closest_t, length(c - P - N * closest_t), t);
+            dmin = length(c - Pc);
+            dmax = dmin;
+            cos_theta_u = 1.0f;
+            if (type == K_LIGHT_TRIANGLE) {
+                float r = e.centroid.w;
+                cos_theta_u = dmin <= r ? -1.0f : sqrt(max(1.0f - r * r / (dmin * dmin), 0.0f));
+            } else if (type == K_LIGHT_POINT || type == K_LIGHT_AREA) {
+                axis = normalize(P - c); // a disk facing the segment's start
+            }
+            ptc = -ltree_seg_v(c, P, N, axis, t);
+        } else if (seg) {
+            cos_theta_u = e.trig.z; // sun: cos(theta_e)
+            dmax = 1.0f / cos_theta_u;
+            dmin = 1.0f;
+            ptc = -axis;
+            theta_d = t >= 3.0e38f ? 1.0f : t;
+        } else if (type == K_LIGHT_TRIANGLE) {
             // Bounding sphere (centroid, radius).
             float3 to_c = e.centroid.xyz - P;
             float r = e.centroid.w;
@@ -164,8 +247,10 @@ K_INLINE void ltree_importance_at(KernelScene sc, bool is_emitter, uint idx, flo
             ptc = ltree_normalize_len(e.centroid.xyz - P, dmin);
             dmax = dmin;
             cos_theta_u = 1.0f;
-            if (type == K_LIGHT_POINT) {
-                axis = -ptc; // a disk facing P (trig is for theta_o = 0)
+            if (type == K_LIGHT_POINT || type == K_LIGHT_AREA) {
+                // A disk facing P (trig is for theta_o = 0); area lights
+                // (M5 step 8) are treated as points here, as an estimate.
+                axis = -ptc;
             } else {
                 // Spot blend, as in the light's attenuation (integrator.h).
                 float c = dot(axis, -ptc) - e.spot_cos;
@@ -173,9 +258,9 @@ K_INLINE void ltree_importance_at(KernelScene sc, bool is_emitter, uint idx, flo
             }
         }
     }
-    if (!(visible || has_transmission))
+    if (!(visible || has_transmission || seg))
         return;
-    ltree_importance(N, has_transmission, ptc, cos_theta_u, axis, trig, flags, dmax, dmin, energy,
+    ltree_importance(N, has_transmission, ptc, cos_theta_u, axis, trig, flags, dmax, dmin, energy, seg, theta_d,
                      max_importance, min_importance);
 }
 
@@ -199,11 +284,11 @@ K_INLINE LtreeRef ltree_ref(KernelScene sc, uint node)
 
 // Item k of a node: emitter first + k of a leaf, or child k (0 left,
 // 1 right) of an inner node.
-K_INLINE void ltree_item_importance(KernelScene sc, LtreeRef n, uint k, float3 P, float3 N, bool has_transmission,
-                                    K_OUT(float) max_importance, K_OUT(float) min_importance)
+K_INLINE void ltree_item_importance(KernelScene sc, LtreeRef n, uint k, float3 P, float3 N, float t, bool seg,
+                                    bool has_transmission, K_OUT(float) max_importance, K_OUT(float) min_importance)
 {
     uint idx = n.leaf ? n.first + k : (k == 0u ? n.first : n.right);
-    ltree_importance_at(sc, n.leaf, idx, P, N, has_transmission, max_importance, min_importance);
+    ltree_importance_at(sc, n.leaf, idx, P, N, t, seg, has_transmission, max_importance, min_importance);
 }
 
 // Weighted reservoir step (Cycles' sample_reservoir). `selected` starts at
@@ -237,8 +322,8 @@ K_INLINE void ltree_reservoir(int current, float weight, K_OUT(int) selected, K_
 // upper bounds, else by the lower bounds, each with a weighted reservoir in
 // one pass; the fallback needs a second. Returns -1 if no item matters;
 // multiplies pdf by the choice's probability.
-K_INLINE int ltree_choose(KernelScene sc, LtreeRef n, float3 P, float3 N, bool has_transmission, K_OUT(float) u,
-                          K_OUT(float) pdf)
+K_INLINE int ltree_choose(KernelScene sc, LtreeRef n, float3 P, float3 N, float t, bool seg, bool has_transmission,
+                          K_OUT(float) u, K_OUT(float) pdf)
 {
     uint count = n.count;
     bool sample_max = u > 0.5f;
@@ -262,7 +347,7 @@ K_INLINE int ltree_choose(KernelScene sc, LtreeRef n, float3 P, float3 N, bool h
         }
         uint k = s < count ? s : s - count;
         float imp_max, imp_min;
-        ltree_item_importance(sc, n, k, P, N, has_transmission, imp_max, imp_min);
+        ltree_item_importance(sc, n, k, P, N, t, seg, has_transmission, imp_max, imp_min);
         if (s < count)
             has_importance |= (imp_max > 0.0f ? 1u : 0u) << k;
         float w_res = uniform ? (imp_max > 0.0f ? 1.0f : 0.0f) : (sample_max ? imp_max : imp_min);
@@ -285,15 +370,15 @@ K_INLINE int ltree_choose(KernelScene sc, LtreeRef n, float3 P, float3 N, bool h
 }
 
 // Probability that ltree_choose picks item `target` of node n.
-K_INLINE float ltree_item_probability(KernelScene sc, LtreeRef n, uint target, float3 P, float3 N,
-                                      bool has_transmission)
+K_INLINE float ltree_item_probability(KernelScene sc, LtreeRef n, uint target, float3 P, float3 N, float t,
+                                      bool seg, bool has_transmission)
 {
     uint count = n.count;
     float t_max = 0.0f, t_min = 0.0f, total_max = 0.0f, total_min = 0.0f;
     uint num_has = 0u;
     for (uint k = 0u; k < count; k++) {
         float mx, mn;
-        ltree_item_importance(sc, n, k, P, N, has_transmission, mx, mn);
+        ltree_item_importance(sc, n, k, P, N, t, seg, has_transmission, mx, mn);
         num_has += mx > 0.0f ? 1u : 0u;
         if (k == target) {
             t_max = mx;
@@ -310,14 +395,14 @@ K_INLINE float ltree_item_probability(KernelScene sc, LtreeRef n, uint target, f
 // Picks a light for shading point P with normal N (facing the incoming
 // ray); `has_transmission`: the BSDF also transmits. Returns false if no
 // light can contribute.
-K_INLINE bool ltree_sample(KernelScene sc, float u, float3 P, float3 N, bool has_transmission, K_OUT(uint) light,
-                           K_OUT(float) pdf)
+K_INLINE bool ltree_sample(KernelScene sc, float u, float3 P, float3 N, float t, bool seg, bool has_transmission,
+                           K_OUT(uint) light, K_OUT(float) pdf)
 {
     pdf = 1.0f;
     uint node = 0u;
     for (uint depth = 0u; depth < 64u; depth++) {
         LtreeRef n = ltree_ref(sc, node);
-        int k = ltree_choose(sc, n, P, N, has_transmission, u, pdf);
+        int k = ltree_choose(sc, n, P, N, t, seg, has_transmission, u, pdf);
         if (k < 0)
             return false;
         if (n.leaf) {
@@ -329,8 +414,9 @@ K_INLINE bool ltree_sample(KernelScene sc, float u, float3 P, float3 N, bool has
     return false;
 }
 
-// Probability that ltree_sample(P, N, has_transmission) picks light `target`.
-K_INLINE float ltree_pdf(KernelScene sc, float3 P, float3 N, bool has_transmission, uint target)
+// Probability that ltree_sample(P, N, t, seg, has_transmission) picks light
+// `target`.
+K_INLINE float ltree_pdf(KernelScene sc, float3 P, float3 N, float t, bool seg, bool has_transmission, uint target)
 {
     uint trail = sc.light_emitters[target].bit_trail;
     float pdf = 1.0f;
@@ -340,7 +426,7 @@ K_INLINE float ltree_pdf(KernelScene sc, float3 P, float3 N, bool has_transmissi
         bool leaf = n.leaf;
         uint k = leaf ? target - n.first : (trail & 1u);
         trail >>= 1u;
-        pdf *= ltree_item_probability(sc, n, k, P, N, has_transmission);
+        pdf *= ltree_item_probability(sc, n, k, P, N, t, seg, has_transmission);
         if (leaf || pdf == 0.0f)
             return pdf;
         node = k == 0u ? n.first : n.right;

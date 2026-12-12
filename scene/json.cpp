@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <stdexcept>
 
-namespace helios::json {
+namespace parhelion::json {
 
 const Value& Value::null()
 {
@@ -232,4 +232,4 @@ Value Value::parse(std::string_view text)
     return Parser(text).parse_document();
 }
 
-} // namespace helios::json
+} // namespace parhelion::json

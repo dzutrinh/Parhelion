@@ -41,7 +41,7 @@
     "width": 1.0
   },
   "seed": 0,
-  "materials": "Principled BSDF (GGX) as in rtiow_cover; Principled Volume medium inside a glass sphere (helios_volume)",
+  "materials": "Principled BSDF (GGX) as in rtiow_cover; Principled Volume medium inside a glass sphere (parhelion_volume)",
   "blender_version": "5.2.3 LTS",
   "source": "Ray Tracing: The Next Week, final scene (CC0)",
   "textures": {
@@ -958,7 +958,7 @@
       "unrepresentable_in_gltf": [
         "solid refracting body: exported as KHR_materials_transmission without KHR_materials_volume (glTF reads that as thin-walled); Cycles refracts into a closed solid (Thin Wall off)"
       ],
-      "helios_volume": {
+      "parhelion_volume": {
         "no_surface": false,
         "color": [
           0.2,
@@ -1509,7 +1509,7 @@
     "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
     "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
     "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
-    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
   },
   "graphs": {
     "format": 1,

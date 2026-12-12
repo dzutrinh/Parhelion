@@ -42,7 +42,7 @@
   },
   "seed": 0,
   "materials": "Blender glTF importer: Principled BSDF; glass with Volume Absorption (KHR_materials_volume); emissive meshes for pbrt area lights",
-  "blender_version": "5.2.3 LTS",
+  "blender_version": "5.3.1",
   "source": "4060.b Spaceship by thecali (CC0), via Bitterli's rendering resources and github.com/ErfanMo77/gltf-research-scenes",
   "demo_changes": [
     "world: constant 0.3 grey (the pbrt infinite light)"
@@ -95,11 +95,11 @@
     "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
     "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
     "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
-    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
   },
   "graphs": {
     "format": 1,
-    "blender_version": "5.2.3 LTS",
+    "blender_version": "5.3.1",
     "materials": {
       "Backdrop": {
         "use_nodes": true,
@@ -192,6 +192,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -328,6 +330,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -464,6 +468,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 1.0,
                 "Coat Roughness": 0.6324555277824402,
                 "Coat IOR": 1.5,
@@ -600,6 +606,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -736,6 +744,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -872,6 +882,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 1.0,
                 "Coat Roughness": 0.6324555277824402,
                 "Coat IOR": 1.5,
@@ -1008,6 +1020,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 1.0,
                 "Coat Roughness": 0.4472135901451111,
                 "Coat IOR": 1.5,
@@ -1144,6 +1158,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 1.0,
                 "Coat Roughness": 0.6324555277824402,
                 "Coat IOR": 1.5,
@@ -1280,6 +1296,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1416,6 +1434,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1552,6 +1572,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 1.0,
                 "Coat Roughness": 0.6324555277824402,
                 "Coat IOR": 1.5,
@@ -1688,6 +1710,8 @@
                   0.0
                 ],
                 "Transmission Weight": 1.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1845,6 +1869,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 1.0,
                 "Coat Roughness": 0.6324555277824402,
                 "Coat IOR": 1.5,
@@ -1981,6 +2007,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -2117,6 +2145,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -4769,6 +4799,10 @@
         ]
       }
     },
+    "scene_time": {
+      "frame": 1.0,
+      "seconds": 0.041666666666666664
+    },
     "world": {
       "use_nodes": true,
       "color": [
@@ -4825,8 +4859,16 @@
         ],
         "output": 0
       }
-    }
+    },
+    "light_objects": []
   },
+  "render_time_s": 156.33,
+  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
+  "mean_rgb": [
+    0.08995084159958454,
+    0.08668540331661456,
+    0.0932093138839968
+  ],
   "cycles_settings": {
     "engine": "CYCLES",
     "cycles": {
@@ -5430,12 +5472,5 @@
       "angle_y": 0.6280288100242615,
       "angle_x": 0.9066123962402344
     }
-  },
-  "render_time_s": 156.33,
-  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
-  "mean_rgb": [
-    0.08995084159958454,
-    0.08668540331661456,
-    0.0932093138839968
-  ]
+  }
 }

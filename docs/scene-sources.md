@@ -1,8 +1,8 @@
-# Demo scenes for HELIOS (Cycles-matching path tracer): where to get them
+# Demo scenes for PARHELION (Cycles-matching path tracer): where to get them
 
 Researched 10 Dec 2026. Nothing was downloaded. File sizes come from HTTP `Content-Length` (HEAD requests), server directory listings, the GitHub API, or the size stated on the page. MB means 10^6 bytes unless marked MiB.
 
-HELIOS context (from `docs/PLAN.md`): done through M4 (Principled BSDF, image textures, normal maps, alpha, all light types, HDRI, light tree, homogeneous and heterogeneous volumes, random-walk SSS, thin film, sheen). M5 is in progress (full Cycles node set including procedural textures, Bump, sized lights, world and volume graphs). Not yet supported: true displacement or subdivision, hair curves, motion blur (M6), and anything that needs Geometry Nodes or particles evaluated before export. Particles and GN are fine if `make_reference_scenes.py` exports evaluated (realised) geometry.
+PARHELION context (from `docs/PLAN.md`): done through M4 (Principled BSDF, image textures, normal maps, alpha, all light types, HDRI, light tree, homogeneous and heterogeneous volumes, random-walk SSS, thin film, sheen). M5 is in progress (full Cycles node set including procedural textures, Bump, sized lights, world and volume graphs). Not yet supported: true displacement or subdivision, hair curves, motion blur (M6), and anything that needs Geometry Nodes or particles evaluated before export. Particles and GN are fine if `make_reference_scenes.py` exports evaluated (realised) geometry.
 
 Conversion effort scale used below:
 - **Trivial**: open the `.blend` in 5.2, check materials, export.
@@ -48,7 +48,7 @@ To pin it down we need the source of the image: where it was seen, or a reverse-
 
 | Scene (Bitterli name) | Author / licence | Bitterli sizes (T / M3 / pbrt-v4) | Blend Swap original (engine, size, licence now shown) | Features to test | Effort | Recommendation |
 |---|---|---|---|---|---|---|
-| Cornell Box (`cornell-box`) | Bitterli, CC0 | 3.4 / 3.4 / 3.4 MB | none | diffuse, area light | Low (glTF) | Already covered by HELIOS's own Cornell box. Use only for cross-checking |
+| Cornell Box (`cornell-box`) | Bitterli, CC0 | 3.4 / 3.4 / 3.4 MB | none | diffuse, area light | Low (glTF) | Already covered by PARHELION's own Cornell box. Use only for cross-checking |
 | Veach MIS / Bidir / Ajar | Bitterli, CC0 | 2.0 / 3.6 / 9.1 MB (Tungsten) | none | MIS, glossy, indirect-only lighting (Ajar) | Low (glTF) | **Download** veach-mis and veach-ajar: classic stress tests |
 | Material Test Ball (`material-testball`) | Bitterli, CC0 | 6.8 / 7.6 / 16.6 MB | none | env map, a single material | Low | Optional |
 | Glass of Water | aXel, CC0 | 10.4 / 11.4 / 9.9 MB | blend/10186: 2.6x Cycles, 5.25 MB, CC0 | nested dielectrics, caustics | Low | **Download**: hard dielectric case |
@@ -64,7 +64,7 @@ To pin it down we need the source of the image: where it was seen, or a reverse-
 | Modern Living Room (`living-room-3`) | Wig42, CC BY 3.0 | 22.0 / 24.1 / 37.5 MB | not in the glTF set | interior | Medium (mitsuba-blender) | Optional |
 | Bedroom | SlykDrako, CC0 | 33.6 / 34.9 / 55.9 MB | Blend Swap 17385 (old id) | interior | Medium (mitsuba-blender; not in the glTF set) | Optional |
 | Little Lamp (`lamp`) | UP3D, CC0 | 18.3 / 21.0 / 18.3 MB | blend/6885: Cycles, 3.36 MB (Blend Swap shows CC-BY 4.0) | coated plastic, bulb glass, emissive | Low | Good small product shot |
-| Pontiac GTO 67 (`car2`) | thecali, CC0 | 24.6 / 27.6 / 56.6 MB | blend/13575: 2.7x **Cycles**, 5.93 MB, CC0 | car paint, chrome, glass, env map | Trivial / Low | **Download**: tests HELIOS car-paint flakes and clearcoat |
+| Pontiac GTO 67 (`car2`) | thecali, CC0 | 24.6 / 27.6 / 56.6 MB | blend/13575: 2.7x **Cycles**, 5.93 MB, CC0 | car paint, chrome, glass, env map | Trivial / Low | **Download**: tests PARHELION car-paint flakes and clearcoat |
 | Old vintage car (`car`) | piopis, CC0 | 15.6 / 17.8 / 24.7 MB | blend/14205: 2.7x Cycles, 1.61 MB, CC0 | clearcoat, chrome | Trivial / Low | Good |
 | Victorian House (`house`) | MrChimp2313, CC0 | 22.0 / 47.8 / 24.4 MB | blend/12687: 2.7x BI, 8.18 MB | exterior, glass, sun | Low (glTF) | Optional |
 | Dragon | Delatronic, CC BY 3.0 | 13.4 / 15.0 / 13.7 MB | blend/15891: 2.7x Cycles, 1.75 MB | dense mesh, BVH | Low | Optional |
@@ -90,7 +90,7 @@ To pin it down we need the source of the image: where it was seen, or a reverse-
 | kroken / watercolor | Angelo Ferretti, **CC-BY-ND 2.0** | 3.2 GB / 3.0 GB | complex interiors | High | Skip (ND licence, size) |
 | landscape | Laubwerk, CC-BY 4.0 | 1.4 GB | 23k plant instances (3.1 B triangles instanced) | High | Skip for now |
 | lte-orb | Yasutoshi Mori, CC-BY 2.0 | 243 MB | material orb | High; Blender material-preview scenes are similar | Optional |
-| disney-cloud / explosion / bunny-cloud / smoke-plume | Disney CC-BY-SA 3.0 / OpenVDB samples | 48 / 51 / 99 / 128 MB | NanoVDB volumes | Medium: the original OpenVDB `.vdb` files import into Blender directly. Get the full-resolution Disney cloud from Disney's site rather than the pbrt quarter-resolution NanoVDB | **Good for HELIOS's heterogeneous volumes**: Blender's own VDB import makes this low effort |
+| disney-cloud / explosion / bunny-cloud / smoke-plume | Disney CC-BY-SA 3.0 / OpenVDB samples | 48 / 51 / 99 / 128 MB | NanoVDB volumes | Medium: the original OpenVDB `.vdb` files import into Blender directly. Get the full-resolution Disney cloud from Disney's site rather than the pbrt quarter-resolution NanoVDB | **Good for PARHELION's heterogeneous volumes**: Blender's own VDB import makes this low effort |
 | hair, bunny-fur | Cem Yuksel; Poly Haven env | 99 / 121 MB | curves | n/a | Defer to M6 |
 | transparent-machines / zero-day | beeple (own terms) | 357 / 437 MB | glass, many emitters | glTF set has transparent-machines (needs `EXT_mesh_gpu_instancing`) | Optional; check beeple's licence |
 | sportscar | Yasutoshi Mori, CC-BY 2.0 | 229 MB | measured BRDFs | High (measured BRDFs are not Principled) | Skip. McGuire has a 3.6 MB OBJ "Sports Car", CC BY 4.0 |
@@ -106,7 +106,7 @@ To pin it down we need the source of the image: where it was seen, or a reverse-
 
 This is not a flat file listing. It is a tree of 14 artist and category folders, each with item pages giving licence, date, MIME type, size and a download link. 128 non-Grease-Pencil pages were crawled. The Grease Pencil samples folder (98 links: 2D drawings and animations) is irrelevant to a path tracer and was skipped. Video-only and image-only items are omitted below. Blender versions are inferred from the publication date unless the page states one. Every file is a pre-2.8 to 3.x `.blend` and will need checking in 5.2.
 
-| Item (path under /archive/gallery/) | File | Size | Licence | Date / Blender | Content and features | HELIOS fit today | Recommendation |
+| Item (path under /archive/gallery/) | File | Size | Licence | Date / Blender | Content and features | PARHELION fit today | Recommendation |
 |---|---|---|---|---|---|---|---|
 | andy-goralczyk/tiny-mountain/tiny-mountain-blender-file | tiny-mountain-….blend | 112.7 MB | CC-BY | Mar 2017 (2.78) | stylised mountain diorama, Blender Cloud textures | Likely uses displacement or procedural textures; unverified | Maybe; inspect first |
 | andy-goralczyk/sci-fi-armour-suit/sci-fi-armor-concept-blender-file | scifi-armor-suit-….zip | 62.3 MB | CC-BY | Jul 2016 (2.77) | hard-surface model, textures, HDRI, render setup | **Good**: image textures and HDRI, Principled-era shading | **Download** |
@@ -163,16 +163,16 @@ The page itself sits behind a Cloudflare JS challenge (HTTP 403 to WebFetch and 
 
 **Cycles demos (`/demo/cycles/`)**
 
-| File | Size | Credit / licence | Features | HELIOS fit | Recommendation |
+| File | Size | Credit / licence | Features | PARHELION fit | Recommendation |
 |---|---|---|---|---|---|
 | lone-monk_cycles_and_exposure-node_demo.blend | 33.5 MB (re-uploaded Oct 2026) | Carlo Bergonzini (Monorender); CC-BY (verify) | archviz exterior, sun and sky, textures | **Good** | **Download** |
 | flat-archiviz.blend | 368.0 MB | Blender 2.93-era archviz demo; licence: verify | interior archviz | Good; large | Download later |
 | loft.blend | 561.1 MB | 2.93-era archviz demo; licence: verify | interior | Good; very large | Later |
-| monster_under_the_bed_sss_demo_by_metin_seven.blend | 78.1 MB | Metin Seven, after Blake Stevenson's concept; CC-BY | random-walk SSS, stylised | **Good SSS test** (HELIOS has random-walk SSS) | **Download** (or use benchmark `monster`) |
+| monster_under_the_bed_sss_demo_by_metin_seven.blend | 78.1 MB | Metin Seven, after Blake Stevenson's concept; CC-BY | random-walk SSS, stylised | **Good SSS test** (PARHELION has random-walk SSS) | **Download** (or use benchmark `monster`) |
 
 **Cycles benchmark scenes (`/release/BlenderBenchmark2.0/scenes/`).** These are the de-facto Cycles test set. All are `.tar.bz2` of `.blend` files and Cycles-native. Licences are from Blender Open Data; verify.
 
-| File | Size | Credit / licence | Features | HELIOS fit | Recommendation |
+| File | Size | Credit / licence | Features | PARHELION fit | Recommendation |
 |---|---|---|---|---|---|
 | bmw27.tar.bz2 | 3.6 MB | Mike Pan, CC0 (verify) | car paint, glass, studio | **Excellent** first target | **Download** |
 | classroom.tar.bz2 | 68.4 MB | Christophe Seux, CC0 | interior, sun, textures | **Excellent** (also in gltf-research-scenes as `classroom2`, exported from 5.3) | **Download** |
@@ -193,7 +193,7 @@ The page itself sits behind a Cloudflare JS challenge (HTTP 403 to WebFetch and 
 
 ---
 
-## 3. Recommended download list (ordered by value to HELIOS now)
+## 3. Recommended download list (ordered by value to PARHELION now)
 
 Each item needs the user's approval before download.
 
@@ -241,9 +241,9 @@ Not downloaded: the island ("Tropical scene", Blend Swap 29301, Blender 2.9x Cyc
 |---|---|---|
 | spaceship | 1280x720, 2048 | Matches Cycles (`cycles_demo_spaceship`, block limit 0.008 for caustic noise). World: constant 0.3 grey, the pbrt infinite light. |
 | coffee_maker | 800x1000, 2048 | Matches Cycles (`cycles_demo_coffee_maker`). World: black. |
-| bmw27 | 960x540, 1024 | Converted; HELIOS renders 3 of 23 materials until M5 steps 4-8 (Anisotropic, Glass, Mix Shader, Displacement, image textures through nodes). |
+| bmw27 | 960x540, 1024 | Converted; PARHELION renders 3 of 23 materials until M5 steps 4-8 (Anisotropic, Glass, Mix Shader, Displacement, image textures through nodes). |
 | classroom | 960x540, 1024 | Converted; 1 of 38 materials until M5 steps 4-8. Uses Cycles clamping (5.5 / 3.0) and Filter Glossy 1.2 in the original, both replaced by the reference settings. |
 
-The glass in both glTF scenes carries `KHR_materials_volume` with no attenuation; HELIOS ignores the extension, which changes nothing here (the imported Volume Absorption has density 0).
+The glass in both glTF scenes carries `KHR_materials_volume` with no attenuation; PARHELION ignores the extension, which changes nothing here (the imported Volume Absorption has density 0).
 
-Converting Spaceship found a HELIOS bug: on Metal, rays leaving a point near the origin on a huge triangle (Spaceship's 61 m floor) could hit that triangle again, darkening sky-lit floors by about 4%. Fixed with a ray-origin offset that also scales with the triangle's vertex coordinates (`Surface::p_err`, kernel/geometry.h).
+Converting Spaceship found a PARHELION bug: on Metal, rays leaving a point near the origin on a huge triangle (Spaceship's 61 m floor) could hit that triangle again, darkening sky-lit floors by about 4%. Fixed with a ray-origin offset that also scales with the triangle's vertex coordinates (`Surface::p_err`, kernel/geometry.h).

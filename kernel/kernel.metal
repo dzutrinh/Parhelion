@@ -304,7 +304,7 @@ kernel void k_wf_intersect(uint i [[thread_position_in_grid]],
         float3 ro, rd;
         if (wp.first != 0u) {
             KernelParams lp = kp;
-            PathState ps = wf_load_or_init(lp, w, wp, active_list, p);
+            PathState ps = wf_load_or_init(lp, sc.lut, w, wp, active_list, p);
             ro = ps.ro;
             rd = ps.rd;
         } else {
@@ -423,7 +423,7 @@ kernel void k_wf_shade(uint i [[thread_position_in_grid]],
     if (active) {
         KernelScene sc = scene;
         KernelParams lp = kp;
-        PathState ps = wf_load_or_init(lp, w, wp, active_list, p);
+        PathState ps = wf_load_or_init(lp, sc.lut, w, wp, active_list, p);
         Hit h = wf_load_hit(w, p);
         ShadowRay sh;
         PassSample po;
@@ -461,7 +461,7 @@ kernel void k_wf_trace_shade(uint i [[thread_position_in_grid]],
     if (active) {
         KernelScene sc = scene;
         KernelParams lp = kp;
-        PathState ps = wf_load_or_init(lp, w, wp, active_list, p);
+        PathState ps = wf_load_or_init(lp, sc.lut, w, wp, active_list, p);
         Hit h;
         bool found;
         if (K_HAS(K_FEAT_SSS) && (ps.flags & K_PATH_SSS_EXIT) != 0u) {

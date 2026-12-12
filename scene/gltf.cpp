@@ -15,7 +15,7 @@
 #include <set>
 #include <stdexcept>
 
-namespace helios {
+namespace parhelion {
 
 namespace {
 
@@ -691,10 +691,17 @@ bool load_environment(const std::string& path, float strength, Environment& env,
     env.width = img.width;
     env.height = img.height;
     env.pixels = std::move(img.pixels);
+    // A pixel with a non-finite channel (a half-float EXR's sun above 65504
+    // reads as infinity) is black, as Cycles' image loading makes it;
+    // otherwise it would turn the importance map, and every pixel lit by
+    // it, into NaN.
+    for (float3& p : env.pixels)
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+            p = float3{0.0f, 0.0f, 0.0f};
     if (strength != 1.0f)
         for (float3& p : env.pixels)
             p *= strength;
     return true;
 }
 
-} // namespace helios
+} // namespace parhelion

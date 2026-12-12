@@ -16,8 +16,8 @@
 // Layout: K_PASS_SLOTS float4 per pixel (film_passes buffer), sums over
 // samples except slot 3 (sample 0 only).
 
-#ifndef HELIOS_KERNEL_PASSES_H
-#define HELIOS_KERNEL_PASSES_H
+#ifndef PARHELION_KERNEL_PASSES_H
+#define PARHELION_KERNEL_PASSES_H
 
 #include "bsdf.h"
 
@@ -142,7 +142,10 @@ K_INLINE bool pass_denoise_surface(Camera cam, Bsdf b, K_THREAD_REF(ClosureList)
         for (uint k = 0u; k < L.n; k++) {
             Closure c = L.cl[k];
             Lobe l = lobe_from_closure(c);
-            if (c.type == K_CL_LAMBERT || c.type == K_CL_SHEEN) {
+            if (c.type == K_CL_LAMBERT || c.type == K_CL_SHEEN ||
+                (K_HAS(K_FEAT_CL_EXTRA) && (c.type == K_CL_TRANSLUCENT || c.type == K_CL_OREN_NAYAR ||
+                                            c.type == K_CL_ROUGH_TRANSLUCENT || c.type == K_CL_DIFFUSE_TOON ||
+                                            c.type == K_CL_VELVET))) {
                 l.alpha = 1.0f;
                 l.alpha_y = 1.0f;
             }

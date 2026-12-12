@@ -8,10 +8,11 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <iterator>
 #include <stdexcept>
 
-namespace helios {
+namespace parhelion {
 
 using kernel::float4;
 
@@ -23,18 +24,22 @@ static_assert(sizeof(kBsdfTables) / sizeof(float) == K_LUT_GENERATED_SIZE, "rege
 
 // Cycles' sheen LTC table (Apache-2.0), appended at K_LUT_SHEEN_LTC.
 #include "scene/sheen_ltc_table.inc"
-static_assert(K_LUT_SHEEN_LTC + sizeof(kSheenLtcTable) / sizeof(float) == K_LUT_SIZE, "kernel/lut.h layout");
+static_assert(K_LUT_SHEEN_LTC + sizeof(kSheenLtcTable) / sizeof(float) == K_LUT_FILTER, "kernel/lut.h layout");
+static_assert(K_LUT_FILTER + K_LUT_FILTER_SIZE == K_LUT_SIZE, "kernel/lut.h layout");
 
 void PackedScene::fill_params(kernel::KernelParams& kp) const
 {
     kp.num_lights = uint32_t(lights.size());
-    kp.num_instances = uint32_t(instances.size());
+    kp.num_instances = num_geometry_instances;
+    kp.num_lamps = uint32_t(lamps.size());
     kp.env_width = env_width;
     kp.env_height = env_height;
     kp.num_light_nodes = num_light_nodes;
+    kp.light_tree_nee = light_tree_nee ? 1u : 0u;
     kp.env_select_prob = env_select_prob;
     kp.has_alpha = has_alpha ? 1u : 0u;
     kp.has_volumes = has_volumes ? 1u : 0u;
+    kp.world_material = world_material;
 }
 
 static float4 f4(float3 v, float w = 0.0f) { return float4{v.x, v.y, v.z, w}; }
@@ -53,13 +58,78 @@ static void pack_instance(const Instance& in, kernel::KInstance& out)
     out.light_offset = K_NO_LIGHT;
 }
 
+// A curves mesh (M6 step 5; kernel/types.h K_MESH_CURVES): each curve's keys
+// with its first and last repeated (Metal's Catmull-Rom control points),
+// one "triangle" per segment holding its first key, curve and number.
+static void pack_curves(const Scene& scene, const Mesh& m, PackedScene& ps)
+{
+    if (m.curve_material.size() != m.curve_first.size())
+        throw std::runtime_error("curves '" + m.name + "': material count differs from curves");
+    kernel::KMesh km{};
+    km.first_vertex = uint32_t(ps.positions.size());
+    km.first_triangle = uint32_t(ps.tri_material.size());
+    km.flags = K_MESH_CURVES | (m.curve_ribbon ? K_MESH_CURVE_RIBBON : 0u) | (m.curve_linear ? K_MESH_CURVE_LINEAR : 0u);
+    auto push = [&](float4 k) {
+        ps.positions.push_back(k);
+        ps.normals.push_back(float4{0, 0, 0, 0});
+        ps.uvs.push_back(kernel::float2{0, 0});
+        ps.tangents.push_back(float4{0, 0, 0, 0});
+    };
+    for (size_t c = 0; c < m.curve_first.size(); c++) {
+        uint32_t b = m.curve_first[c];
+        uint32_t e = c + 1 < m.curve_first.size() ? m.curve_first[c + 1] : uint32_t(m.curve_keys.size());
+        if (e > m.curve_keys.size() || b > e)
+            throw std::runtime_error("curves '" + m.name + "': bad curve offsets");
+        uint32_t mat = m.curve_material[c];
+        if (mat >= scene.materials.size())
+            throw std::runtime_error("curves '" + m.name + "': material out of range");
+        if (e - b < 2)
+            continue;
+        if (scene.materials[mat].can_be_transparent() || scene.materials[mat].has_thin_glass())
+            km.flags |= K_MESH_HAS_ALPHA;
+        push(m.curve_keys[b]);
+        kernel::KCurve kc{};
+        kc.first_key = uint32_t(ps.positions.size());
+        kc.num_keys = e - b;
+        kc.random = m.curve_random.empty() ? 0.0f : m.curve_random[c];
+        for (uint32_t k = b; k < e; k++) {
+            push(m.curve_keys[k]);
+            if (k > b)
+                kc.length += simd::length(m.curve_keys[k].xyz - m.curve_keys[k - 1].xyz);
+        }
+        push(m.curve_keys[e - 1]);
+        // Curves Info Intercept per key, by length along the curve (uvs.x).
+        {
+            float acc = 0.0f;
+            uint32_t base = kc.first_key;
+            for (uint32_t k = 0; k < kc.num_keys; k++) {
+                if (k > 0)
+                    acc += simd::length(m.curve_keys[b + k].xyz - m.curve_keys[b + k - 1].xyz);
+                ps.uvs[base + k].x = kc.length > 0.0f ? acc / kc.length : 0.0f;
+            }
+            ps.uvs[base - 1] = ps.uvs[base];
+            ps.uvs[base + kc.num_keys] = ps.uvs[base + kc.num_keys - 1];
+        }
+        uint32_t ci = uint32_t(ps.curves.size());
+        ps.curves.push_back(kc);
+        for (uint32_t s = 0; s + 1 < kc.num_keys; s++) {
+            ps.indices.push_back(kc.first_key + s);
+            ps.indices.push_back(ci);
+            ps.indices.push_back(s);
+            ps.tri_material.push_back(mat);
+        }
+    }
+    km.num_triangles = uint32_t(ps.tri_material.size()) - km.first_triangle;
+    ps.meshes.push_back(km);
+}
+
 // Node-graph mesh data: texture space and the attributes the graphs read
 // (Scene::attribute_names), kernel/svm/svm.h.
 static void pack_mesh_attributes(const Scene& scene, PackedScene& ps)
 {
     bool any_svm = false;
     for (const Material& m : scene.materials)
-        any_svm = any_svm || !m.svm.empty();
+        any_svm = any_svm || !m.svm.empty() || !m.svm_volume.empty();
     if (!any_svm)
         return;
     auto id_of = [&](const std::string& name) -> uint32_t {
@@ -163,13 +233,35 @@ static void pack_environment(const Environment& env, PackedScene& ps)
     build_cdf(row_sum.data(), h, ps.env_marginal.data());
 }
 
+// A program just appended to ps.svm at `start` (M5 step 9): its op
+// positions, made absolute (they count from the first op word, after the
+// constant count and the constants).
+static void add_svm_program(PackedScene& ps, uint32_t start, const std::vector<uint32_t>& prog,
+                            const std::vector<uint32_t>& ops, uint32_t stack)
+{
+    PackedScene::SvmProgram p;
+    p.start = start;
+    p.stack = stack;
+    uint32_t code = start + 1u + prog[0];
+    p.ops.reserve(ops.size());
+    for (uint32_t o : ops)
+        p.ops.push_back(code + o);
+    ps.svm_programs.push_back(std::move(p));
+}
+
 PackedScene pack_scene(const Scene& scene, bool light_tree)
 {
     PackedScene ps;
+    uint32_t vol_graph_features = 0; // K_FEAT_SVM_* of the media's node graphs
     ps.lut.assign(kBsdfTables, kBsdfTables + K_LUT_GENERATED_SIZE);
     ps.lut.insert(ps.lut.end(), std::begin(kSheenLtcTable), std::end(kSheenLtcTable));
+    ps.lut.resize(K_LUT_SIZE, 0.0f); // the pixel filter table: written by the device (device.h)
 
     for (const Mesh& m : scene.meshes) {
+        if (m.is_curves()) {
+            pack_curves(scene, m, ps);
+            continue;
+        }
         if (m.indices.size() % 3 != 0 || m.tri_material.size() != m.indices.size() / 3)
             throw std::runtime_error("mesh '" + m.name + "': bad index or material count");
         if (!m.normals.empty() && m.normals.size() != m.positions.size())
@@ -187,7 +279,10 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
         km.flags = (m.normals.empty() ? 0u : K_MESH_HAS_NORMALS) | (m.uvs.empty() ? 0u : K_MESH_HAS_UVS) |
                    (m.tangents.empty() ? 0u : K_MESH_HAS_TANGENTS);
         for (uint32_t mat : m.tri_material) {
-            if (mat < scene.materials.size() && scene.materials[mat].can_be_transparent())
+            // Thin walls too: Cycles 5.3 lets shadow rays through smooth thin
+            // glass (material_transmittance_at, K_MATF_THIN_GLASS).
+            if (mat < scene.materials.size() &&
+                (scene.materials[mat].can_be_transparent() || scene.materials[mat].has_thin_glass()))
                 km.flags |= K_MESH_HAS_ALPHA;
             if (mat < scene.materials.size() && scene.materials[mat].volume_only)
                 km.flags |= K_MESH_HAS_VOLUME_BOUND;
@@ -287,8 +382,14 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
         km.subsurface = f4(m.subsurface_radius * m.subsurface_scale, m.subsurface_weight);
         km.subsurface_anisotropy = m.subsurface_anisotropy;
         km.subsurface_ior = m.subsurface_ior;
-        km.subsurface_method = m.subsurface_skin ? K_SSS_METHOD_SKIN : K_SSS_METHOD_RANDOM_WALK;
-        km.subsurface_pad = 0.0f;
+        km.subsurface_method = m.subsurface_burley ? K_SSS_METHOD_BURLEY
+                               : m.subsurface_legacy ? K_SSS_METHOD_LEGACY
+                               : m.subsurface_skin  ? K_SSS_METHOD_SKIN
+                                                    : K_SSS_METHOD_RANDOM_WALK;
+        km.thin_wall = m.thin_wall ? 1.0f : 0.0f;
+        if (m.has_thin_glass())
+            km.flags |= K_MATF_THIN_GLASS;
+        km.diffuse_roughness = m.diffuse_roughness;
         km.svm_offset = K_NO_SVM;
         if (!m.svm.empty()) {
             km.svm_offset = uint32_t(ps.svm.size());
@@ -297,9 +398,25 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
                 km.flags |= K_MATF_SVM_LIGHT;
             if (m.svm_alpha)
                 km.flags |= K_MATF_SVM_ALPHA;
+            if (m.svm_closure)
+                km.flags |= K_MATF_SVM_CLOSURE;
             ps.svm.insert(ps.svm.end(), m.svm.begin(), m.svm.end());
+            add_svm_program(ps, km.svm_offset, m.svm, m.svm_ops, m.svm_stack);
         }
         km.vol_grid = -1;
+        km.vol_svm = K_NO_SVM;
+        km.vol_instance = 0;
+        if (m.has_volume && !m.svm_volume.empty()) {
+            // A medium with a node graph (M5 step 7): its majorant is found
+            // below, once the instances are packed.
+            km.vol_svm = uint32_t(ps.svm.size());
+            ps.svm.insert(ps.svm.end(), m.svm_volume.begin(), m.svm_volume.end());
+            add_svm_program(ps, km.vol_svm, m.svm_volume, m.svm_volume_ops, m.svm_volume_stack);
+            if (!m.svm_volume_varying)
+                km.flags |= K_MATF_VOL_CONST;
+            ps.features2 |= K_FEAT2_VOLUME;
+            vol_graph_features |= m.svm_volume_features;
+        }
         if (m.has_volume) {
             // Cycles svm_node_principled_volume.
             const float3 zero{0.0f, 0.0f, 0.0f};
@@ -342,6 +459,7 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
     }
 
     // Instances, and every emissive triangle of every instance as a light.
+    std::vector<std::vector<uint32_t>> vol_users(ps.materials.size()); // instances of each medium
     for (const Instance& in : scene.instances) {
         if (in.mesh >= scene.meshes.size())
             throw std::runtime_error("instance refers to a missing mesh");
@@ -358,9 +476,15 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
         ps.object_info.push_back(oi);
         if ((ps.meshes[in.mesh].flags & K_MESH_HAS_ALPHA) != 0u)
             ps.has_alpha = true;
-        for (uint32_t mat : scene.meshes[in.mesh].tri_material)
+        if ((ps.meshes[in.mesh].flags & K_MESH_CURVES) != 0u)
+            ps.features2 |= K_FEAT2_HAIR;
+        for (uint32_t mat : scene.meshes[in.mesh].tri_material) {
             if (scene.materials[mat].has_volume || scene.materials[mat].volume_only)
                 ps.has_volumes = true;
+            if ((ps.materials[mat].flags & K_MATF_VOLUME) != 0u &&
+                (vol_users[mat].empty() || vol_users[mat].back() != inst_index))
+                vol_users[mat].push_back(inst_index);
+        }
 
         const Mesh& m = scene.meshes[in.mesh];
         for (size_t t = 0; t < m.tri_material.size(); t++) {
@@ -386,14 +510,83 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
             ps.lights.push_back(l);
         }
     }
-    // Punctual lights.
+    ps.num_geometry_instances = uint32_t(ps.instances.size());
+    // Punctual lights, and lights from the manifest (M5 step 8: with a
+    // size, spread or node graph; kernel/types.h KLight).
+    bool sized_lights = false;
     for (const Light& lt : scene.lights) {
         float lum = kernel::luminance(lt.intensity);
         if (!(lum > 0.0f))
             continue;
         kernel::KLight l{};
         float3 d = simd::normalize(lt.direction);
+        if (lt.from_manifest) {
+            Instance fin;
+            fin.xform = lt.xform;
+            kernel::KInstance fr{};
+            pack_instance(fin, fr);
+            fr.mesh = 0;
+            uint32_t flags = 0;
+            if (lt.sphere)
+                flags |= K_LF_SPHERE;
+            if (lt.ellipse)
+                flags |= K_LF_ELLIPSE;
+            if (!lt.camera)
+                flags |= K_LF_NO_CAMERA;
+            if (!lt.mis)
+                flags |= K_LF_NO_MIS;
+            fr.pad1 = lt.material >= 0 ? uint32_t(lt.material) : K_NO_SVM;
+            fr.pad2 = flags;
+            uint32_t fi = uint32_t(ps.instances.size());
+            ps.instances.push_back(fr);
+            ps.object_info.push_back(kernel::KObjectInfo{});
+            switch (lt.type) {
+            case Light::Type::point:
+            case Light::Type::spot:
+                l.p0 = f4(lt.position, std::bit_cast<float>(int(lt.type == Light::Type::point ? K_LIGHT_POINT
+                                                                                                  : K_LIGHT_SPOT)));
+                if (lt.type == Light::Type::spot)
+                    l.e1 = f4(d, lt.spot_cos_outer);
+                l.e2 = float4{lt.type == Light::Type::spot ? lt.spot_smooth : 0.0f, lt.radius, 0, 0};
+                break;
+            case Light::Type::sun: {
+                float h = lt.half_angle;
+                float omc = h > 0.02f ? 1.0f - std::cos(h) : 0.5f * h * h;
+                float s = std::sin(h);
+                l.p0 = float4{0, 0, 0, std::bit_cast<float>(int(K_LIGHT_SUN))};
+                l.e1 = f4(-d, h);
+                if (h > 0.0f)
+                    l.e2 = float4{omc, 1.0f / (float(M_PI) * s * s), 1.0f / (2.0f * float(M_PI) * omc), 0.0f};
+                break;
+            }
+            case Light::Type::area: {
+                // e1 x e2 along the emitting side (kernel/lights.h).
+                float3 u = lt.axis_u * lt.size_u, v = lt.axis_v * lt.size_v;
+                if (simd::dot(simd::cross(u, v), d) < 0.0f)
+                    v = -v;
+                float h = 0.5f * lt.spread;
+                float tan_h = K_AREA_NO_SPREAD, norm = 0.0f;
+                if (lt.spread < float(M_PI) - 1e-6f) {
+                    tan_h = std::tan(h);
+                    // Spread keeps the light's power: the attenuation
+                    // (tan h - tan a) * norm integrates against cos to pi.
+                    float den = h > 0.05f ? tan_h - h : h * h * h * (1.0f / 3.0f + h * h * (2.0f / 15.0f));
+                    norm = den > 0.0f ? 1.0f / den : 0.0f;
+                }
+                l.p0 = f4(lt.position, std::bit_cast<float>(int(K_LIGHT_AREA)));
+                l.e1 = f4(u, tan_h);
+                l.e2 = f4(v, norm);
+                break;
+            }
+            }
+            l.emission = f4(lt.intensity, std::bit_cast<float>(fi + 1u));
+            ps.lights.push_back(l);
+            sized_lights = true;
+            continue;
+        }
         switch (lt.type) {
+        case Light::Type::area:
+            continue; // only from the manifest
         case Light::Type::point:
             l.p0 = f4(lt.position, std::bit_cast<float>(int(K_LIGHT_POINT)));
             break;
@@ -411,14 +604,20 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
         ps.lights.push_back(l);
     }
 
-    // Light tree (reorders the lights) or power CDF, then each emissive
-    // triangle's light index for MIS on emission hits.
-    if (light_tree && !ps.lights.empty()) {
+    // Light tree (reorders the lights) and/or power CDF, then each emissive
+    // triangle's light index for MIS on emission hits. Media always get the
+    // tree: it picks lights for a whole ray segment (Cycles'
+    // light_sample_from_volume_segment), which the power CDF cannot; their
+    // surfaces keep the CDF unless --light-tree.
+    bool media_tree = ps.has_volumes && ps.lights.size() > 1;
+    if ((light_tree || media_tree) && !ps.lights.empty()) {
         LightTree tree = build_light_tree(ps.lights);
         ps.light_nodes = std::move(tree.nodes);
         ps.light_emitters = std::move(tree.emitters);
         ps.num_light_nodes = uint32_t(ps.light_nodes.size());
-    } else if (!ps.lights.empty()) {
+        ps.light_tree_nee = light_tree;
+    }
+    if (!light_tree && !ps.lights.empty()) {
         // Selection weights only change noise, not the expected value;
         // these approximate each light's emitted power.
         Bounds wb = scene.world_bounds();
@@ -430,6 +629,10 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
             case K_LIGHT_TRIANGLE: weight.push_back(lum * l.emission.w); break;
             case K_LIGHT_POINT: weight.push_back(lum * 4.0f * float(M_PI)); break;
             case K_LIGHT_SPOT: weight.push_back(lum * 2.0f * float(M_PI) * (1.0f - l.e1.w)); break;
+            case K_LIGHT_AREA: // radiance: power pi L A (one-sided)
+                weight.push_back(lum * float(M_PI) * simd::length(float3{l.e1.x, l.e1.y, l.e1.z}) *
+                                 simd::length(float3{l.e2.x, l.e2.y, l.e2.z}));
+                break;
             default: weight.push_back(lum * float(M_PI) * scene_radius * scene_radius); break;
             }
         }
@@ -438,8 +641,11 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
     }
     for (uint32_t li = 0; li < ps.lights.size(); li++) {
         const kernel::KLight& l = ps.lights[li];
-        if (std::bit_cast<int>(l.p0.w) != K_LIGHT_TRIANGLE)
+        if (std::bit_cast<int>(l.p0.w) != K_LIGHT_TRIANGLE) {
+            if (std::bit_cast<uint32_t>(l.emission.w) != 0u)
+                ps.lamps.push_back(li); // rays can hit it, or its graph is evaluated on hits
             continue;
+        }
         kernel::KInstance& ki = ps.instances[std::bit_cast<uint32_t>(l.e1.w)];
         if (ki.light_offset == K_NO_LIGHT) {
             ki.light_offset = uint32_t(ps.tri_lights.size());
@@ -448,18 +654,60 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
         ps.tri_lights[ki.light_offset + std::bit_cast<uint32_t>(l.e2.w)] = li;
     }
 
-    pack_environment(scene.environment, ps);
+    if (scene.world_material >= 0 && size_t(scene.world_material) < ps.materials.size() &&
+        (ps.materials[size_t(scene.world_material)].flags & K_MATF_SVM) != 0u && !scene.environment.empty()) {
+        // The world's graph: radiance per ray in the kernel, importance from a
+        // baked map (Cycles' background light). Camera and Window
+        // coordinates bake as seen from the scene's default camera.
+        ps.world_material = uint32_t(scene.world_material);
+        Environment map;
+        map.width = scene.environment.width;
+        map.height = scene.environment.height;
+        map.pixels = bake_world(ps, ps.world_material, OrbitCamera::for_scene(scene).to_kernel(map.width, map.height),
+                                map.width, map.height);
+        pack_environment(map, ps);
+        if (ps.env_width == 0) { // black importance: keep a uniform map so misses still evaluate the graph
+            std::fill(map.pixels.begin(), map.pixels.end(), float3{1, 1, 1});
+            pack_environment(map, ps);
+        }
+        ps.features2 |= K_FEAT2_WORLD;
+    } else {
+        pack_environment(scene.environment, ps);
+    }
 
     bool has_env = ps.env_width > 0;
     bool has_lights = !ps.lights.empty();
     ps.env_select_prob = has_env ? (has_lights ? 0.5f : 1.0f) : 0.0f;
+    if (sized_lights)
+        ps.features2 |= K_FEAT2_LIGHTS;
+    // Light graphs: no shade class; reached from every pipeline.
+    std::vector<bool> light_graph(ps.materials.size(), false);
+    for (const Light& lt : scene.lights)
+        if (lt.from_manifest && lt.material >= 0 && size_t(lt.material) < light_graph.size())
+            light_graph[size_t(lt.material)] = true;
+    uint32_t light_graph_features = 0;
     // Material feature sets and their dense class indices.
     std::vector<uint32_t> classes;
     for (size_t i = 0; i < ps.materials.size(); i++) {
         kernel::KMaterial& m = ps.materials[i];
         m.features = material_features(m);
-        if ((m.flags & K_MATF_SVM) != 0u && i < scene.materials.size())
+        if ((m.flags & K_MATF_SVM) != 0u && i < scene.materials.size()) {
             m.features |= scene.materials[i].svm_features;
+            ps.features2 |= scene.materials[i].svm_features2;
+        }
+        if (m.vol_svm != K_NO_SVM && i < scene.materials.size())
+            m.features |= scene.materials[i].svm_volume_features; // reached wherever the medium is tracked
+        if (light_graph[i]) {
+            m.shade_class = 0;
+            light_graph_features |= m.features;
+            continue;
+        }
+        if (i == ps.world_material) {
+            // Not a surface: no shade class; every pipeline may evaluate it
+            // (misses and environment light samples), via light_features.
+            m.shade_class = 0;
+            continue;
+        }
         auto it = std::find(classes.begin(), classes.end(), m.features);
         m.shade_class = uint32_t(it - classes.begin());
         if (it == classes.end())
@@ -470,6 +718,36 @@ PackedScene pack_scene(const Scene& scene, bool light_tree)
     ps.features = scene_features(ps);
     // Any vertex may lie inside a medium: every pipeline needs the volume code.
     ps.light_features = ps.features & (K_FEAT_ENV | K_FEAT_PUNCTUAL | K_FEAT_LIGHT_TREE | K_FEAT_VOLUME);
+    if (ps.world_material != K_NO_WORLD)
+        ps.light_features |= ps.materials[ps.world_material].features;
+    // Any pipeline may track through a graph medium.
+    ps.light_features |= vol_graph_features | light_graph_features;
+    // Majorants: per medium, and its majorant grid (volume stage B).
+    ps.vol_majorants.assign(ps.materials.size(), kernel::KVolMajorant{});
+    ps.vol_cells.clear();
+    for (size_t i = 0; i < ps.materials.size(); i++) {
+        kernel::KMaterial& m = ps.materials[i];
+        if ((m.flags & K_MATF_VOLUME) == 0u)
+            continue;
+        const std::vector<uint32_t>& users = vol_users[i];
+        if (m.vol_svm != K_NO_SVM) {
+            if (users.empty()) {
+                m.vol_emission.w = 0.0f;
+                continue;
+            }
+            if (users.size() > 1)
+                std::fprintf(stderr, "material '%s': a volume graph on %zu objects uses the first one's object "
+                                     "coordinates\n", scene.materials[i].name.c_str(), users.size());
+            m.vol_instance = users[0];
+        }
+        std::vector<int32_t> graph_grids;
+        if (m.vol_svm != K_NO_SVM)
+            for (const auto& [name, gi] : scene.materials[i].volume_grids)
+                if (gi >= 0 && size_t(gi) < ps.grids.size() &&
+                    std::find(graph_grids.begin(), graph_grids.end(), gi) == graph_grids.end())
+                    graph_grids.push_back(gi);
+        m.vol_emission.w = volume_majorant_grid(ps, uint32_t(i), users, graph_grids);
+    }
     for (const kernel::KMaterial& m : ps.materials)
         if (m.emission.x > 0.0f || m.emission.y > 0.0f || m.emission.z > 0.0f)
             ps.light_features |= m.features & (K_FEAT_TEX_EMISSION | K_FEAT_ALPHA | K_FEAT_TEX_BASE | K_FEAT_SVM_ANY);
@@ -505,8 +783,12 @@ uint32_t material_features(const kernel::KMaterial& m)
             f |= K_FEAT_SHEEN;
         if (m.flake_scale > 0.0f)
             f |= K_FEAT_FLAKES | K_FEAT_METAL | K_FEAT_SPECULAR;
-        if (std::clamp(m.subsurface.w, 0.0f, 1.0f) > 1e-5f)
+        if (std::clamp(m.subsurface.w, 0.0f, 1.0f) > 1e-5f) {
             f |= K_FEAT_SSS;
+            // Burley's diffuse fallback goes in the closure list.
+            if (m.subsurface_method == K_SSS_METHOD_BURLEY)
+                f |= K_FEAT_BURLEY | K_FEAT_CLOSURE_LIST;
+        }
         if (m.tex_base_color != K_NO_TEXTURE)
             f |= K_FEAT_TEX_BASE;
         if (m.tex_metal_rough != K_NO_TEXTURE)
@@ -523,6 +805,10 @@ uint32_t material_features(const kernel::KMaterial& m)
             f |= K_FEAT_CLOSURE_LIST;
         if ((m.flags & K_MATF_SVM) != 0u)
             f |= K_FEAT_SVM;
+        if ((m.flags & K_MATF_SVM_CLOSURE) != 0u)
+            f |= K_FEAT_SVM_CLOSURE | K_FEAT_CLOSURE_LIST;
+        if (m.diffuse_roughness > 0.0f || m.thin_wall != 0.0f)
+            f |= K_FEAT_CL_EXTRA | K_FEAT_CLOSURE_LIST;
     }
     return f;
 }
@@ -543,4 +829,4 @@ uint32_t scene_features(const PackedScene& ps)
     return f;
 }
 
-} // namespace helios
+} // namespace parhelion

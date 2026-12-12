@@ -12,8 +12,8 @@
 //      caller's sRGB encoding completes Blender's sRGB display transform.
 // The LUT itself is read from the installed Blender (film/view.h).
 
-#ifndef HELIOS_KERNEL_DISPLAY_H
-#define HELIOS_KERNEL_DISPLAY_H
+#ifndef PARHELION_KERNEL_DISPLAY_H
+#define PARHELION_KERNEL_DISPLAY_H
 
 #include "types.h"
 
@@ -65,6 +65,12 @@ K_INLINE float3 lut3d_tetrahedral(const K_GLOBAL float4* lut, uint n, float3 c)
     return out;
 }
 
+K_INLINE float display_srgb_decode(float v)
+{
+    v = kclamp(v, 0.0f, 1.0f);
+    return v <= 0.04045f ? v / 12.92f : pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
 K_INLINE float agx_log2_alloc(float x)
 {
     // OpenColorIO's log op clamps to the smallest normal float first.
@@ -82,8 +88,28 @@ K_INLINE float3 view_transform(DisplayParams dp, const K_GLOBAL float4* lut, flo
         float3 v = lut3d_tetrahedral(lut, dp.lut_size, l);
         return make_float3(pow(max(v.x, 0.0f), 2.4f), pow(max(v.y, 0.0f), 2.4f), pow(max(v.z, 0.0f), 2.4f));
     }
+    if (dp.view == K_VIEW_LUT && dp.lut_size >= 2u) {
+        // Blender's own view transform, look, gamma and curves, baked by
+        // tools/blend_to_parhelion.py; the output is sRGB-encoded.
+        float off = exp2(dp.lut_lo), span = dp.lut_hi - dp.lut_lo;
+        float3 l = make_float3((log2(max(c.x, 0.0f) + off) - dp.lut_lo) / span,
+                               (log2(max(c.y, 0.0f) + off) - dp.lut_lo) / span,
+                               (log2(max(c.z, 0.0f) + off) - dp.lut_lo) / span);
+        if (!isfinite(l.x) || !isfinite(l.y) || !isfinite(l.z))
+            return make_float3(1.0f, 0.0f, 1.0f);
+        float3 v = lut3d_tetrahedral(lut, dp.lut_size, l);
+        return make_float3(display_srgb_decode(v.x), display_srgb_decode(v.y), display_srgb_decode(v.z));
+    }
     if (!isfinite(c.x) || !isfinite(c.y) || !isfinite(c.z))
         return make_float3(1.0f, 0.0f, 1.0f); // make bad pixels obvious
+    if (dp.view == K_VIEW_FILMIC) {
+        // Jim Hejl and Richard Burgess-Dawson's filmic curve (as in Tungsten):
+        // a toe, a shoulder that rolls highlights off, and the display
+        // encoding built in, so it is decoded here like the LUT views.
+        float3 x = make_float3(max(c.x - 0.004f, 0.0f), max(c.y - 0.004f, 0.0f), max(c.z - 0.004f, 0.0f));
+        float3 v = (x * (6.2f * x + 0.5f)) / (x * (6.2f * x + 1.7f) + 0.06f);
+        return make_float3(display_srgb_decode(v.x), display_srgb_decode(v.y), display_srgb_decode(v.z));
+    }
     float hi = dp.edr != 0u ? 1.0e30f : 1.0f;
     return make_float3(kclamp(c.x, 0.0f, hi), kclamp(c.y, 0.0f, hi), kclamp(c.z, 0.0f, hi));
 }

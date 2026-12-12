@@ -1,8 +1,8 @@
-# What pbrt-v4 could bring to HELIOS
+# What pbrt-v4 could bring to PARHELION
 
 Technical review, 10-Dec-2026. Sources: pbrt-v4 `master` read through
 raw.githubusercontent.com / the GitHub API (not cloned, nothing saved),
-HELIOS `docs/PLAN.md`, `README.md` and `kernel/`, and the Cycles 5.2 kernel
+PARHELION `docs/PLAN.md`, `README.md` and `kernel/`, and the Cycles 5.2 kernel
 bundled with Blender (`/Applications/Blender.app/.../cycles/source/kernel`)
 to check what Cycles itself does.
 
@@ -10,10 +10,10 @@ Licence note: pbrt-v4 is Apache-2.0 (header in every source file). Under
 D11/D17 any port needs the owner's permission, as Cycles ports did. Where
 Cycles has the same technique, D17 says port Cycles' version (it is also
 what the references are rendered with); pbrt is then a second reference and
-a test oracle. Nothing below was copied into the HELIOS repo.
+a test oracle. Nothing below was copied into the PARHELION repo.
 
-"Cycles conflict" means: would the change move HELIOS's *expected* image
-away from Cycles (breaking the `helios-diff` mean/block tests)? Changes that
+"Cycles conflict" means: would the change move PARHELION's *expected* image
+away from Cycles (breaking the `parhelion-diff` mean/block tests)? Changes that
 alter only noise (samplers, light selection, sampling strategies, MIS) do
 not conflict, because the tests compare averages.
 
@@ -21,7 +21,7 @@ not conflict, because the tests compare averages.
 
 ## Ranked summary
 
-| # | Technique | pbrt-v4 location | HELIOS today | Benefit | Metal cost / risk | Cycles conflict | Priority |
+| # | Technique | pbrt-v4 location | PARHELION today | Benefit | Metal cost / risk | Cycles conflict | Priority |
 |---|---|---|---|---|---|---|---|
 | 1 | Owen-scrambled Sobol with Morton/blue-noise pixel ordering (ZSobol, padded Sobol), fixed per-bounce dimension layout | `samplers.h` `ZSobolSampler::GetSampleIndex`, `PaddedSobolSampler`; `util/lowdiscrepancy.h` `SobolSample`, `FastOwenScrambler`; `wavefront/samples.cpp` `GenerateRaySamples` | PCG white noise (`kernel/rng.h`, "replaced by a blue-noise Sobol sampler later") | Lower error at equal spp (largest on direct light and the first bounces), blue-noise error distribution, adaptive sampling stops earlier, less path state | Low: integer ALU only, CPU/GPU stay bit-exact | None (Cycles 5.2 uses Sobol-Burley + Morton blue noise, `sample/pattern.h`) | **High** |
 | 2 | Pixel filter importance sampling | `filters.h` `FilterSampler`, `Filter::Sample`; `filters.cpp` | Box filter, width 1 (`path_init`) | Needed to match any default Blender scene (Blackman-Harris 1.5 px); smoother AA | Trivial (1D table) | None if Cycles' separable table is used; pbrt's 2D weighted version differs slightly | **High** |
@@ -79,7 +79,7 @@ queues), 7 (thin lens), 8 (volume MIS).
   function of (pixel, sample index, dimension); no sampler state travels
   with the path.
 
-### What HELIOS has
+### What PARHELION has
 `kernel/rng.h`: a PCG hash seeded by (px, py, sample, seed), then a
 sequential LCG/PCG stream: independent white noise. The state is carried in
 the wavefront path state (`rd_rng`). PLAN 3.6 promises "blue-noise-scrambled
@@ -98,7 +98,7 @@ ZSobol (the source comment cites the psychopath.io write-up of it).
   AA, direct lighting, the first BSDF bounce); deeper bounces tend towards
   white-noise behaviour. Blue-noise error looks cleaner and denoises better
   (OIDN, MetalFX).
-- Adaptive sampling (Cycles' estimator, already in HELIOS) converges
+- Adaptive sampling (Cycles' estimator, already in PARHELION) converges
   earlier with lower variance per pixel.
 - The wavefront state loses the RNG word (the H3 result was that writing
   less state is the real win).
@@ -133,7 +133,7 @@ for structure. Skip PMJ02BN (Cycles dropped PMJ; large tables).
 - `BVHLightSampler`: infinite lights picked first with probability
   `nInfinite / (nInfinite + 1)`; then a binary traversal picking a child by
   `CompactLightBounds::Importance(p, n, allBounds)`; `PMF()` replays the
-  path from a per-light **bit trail** (HELIOS already has `bit_trail`).
+  path from a per-light **bit trail** (PARHELION already has `bit_trail`).
 - Node layout: `LightBVHNode` is `alignas(32)`, with `CompactLightBounds`
   holding 16-bit quantised bounds relative to the scene light bounds, an
   `OctahedralVector` for the axis, 15-bit quantised `cosTheta_o` and
@@ -143,7 +143,7 @@ for structure. Skip PMJ02BN (Cycles dropped PMJ; large tables).
 - ReSTIR is not in pbrt-v4. `util/sampling.h` has a
   `WeightedReservoirSampler`, used for BSSRDF probe hits, not for lights.
 
-**HELIOS**: power CDF (`light_cdf`, binary search) by default; optional
+**PARHELION**: power CDF (`light_cdf`, binary search) by default; optional
 light tree ported from Cycles (`kernel/light_tree.h`, triangles bounded by
 spheres, min/max importance averaging). Measured 3.4x slower per sample on
 `many_lights` and no equal-time gain (PLAN 3.6).
@@ -175,7 +175,7 @@ the cheapest way to make it pay).
 - `DiffuseAreaLight` (`lights.h`) supports textured emission (`image`),
   `twoSided`, alpha.
 
-**HELIOS**: emissive triangles sampled uniformly by area
+**PARHELION**: emissive triangles sampled uniformly by area
 (`sample_light`, `K_LS_AREA`). Fine for small, distant emitters; noisy
 for large, close ones (ceiling panels, windows, the Cornell light near the
 ceiling).
@@ -203,7 +203,7 @@ step 8 (rectangle, disk and ellipse area lights).
   parameterisation, with `WindowedPiecewiseConstant2D` /
   `SummedAreaTable` to sample only the window visible through a portal.
 
-**HELIOS**: equirect marginal/conditional CDF (`kernel/env.h`), env chosen
+**PARHELION**: equirect marginal/conditional CDF (`kernel/env.h`), env chosen
 with `env_select_prob` before the light CDF.
 
 **Recommendation**:
@@ -227,7 +227,7 @@ with `env_select_prob` before the light CDF.
 spectra, named measured spectra (metal IORs, illuminants, camera
 sensors); `TerminateSecondary()` for dispersion.
 
-**HELIOS**: linear Rec.709 RGB (D10); spectral is a stated non-goal.
+**PARHELION**: linear Rec.709 RGB (D10); spectral is a stated non-goal.
 
 **Cycles conflict**: yes. Cycles 5.2 is RGB; it has no dispersion (only a
 note in `closure/bsdf_microfacet.h`). Spectral uplifting changes the
@@ -251,7 +251,7 @@ evaluation): random walks between the interfaces with `maxDepth`,
 `CoatedDiffuseBxDF` and `CoatedConductorBxDF` instantiate it. `f()` and
 `PDF()` are stochastic estimates (the pdf is mixed with a uniform term).
 
-HELIOS: Cycles' albedo-scaled layering of coat, sheen, specular and
+PARHELION: Cycles' albedo-scaled layering of coat, sheen, specular and
 diffuse.
 
 Cycles conflict: yes. Priority: low. Use only as a CPU-build oracle to
@@ -260,7 +260,7 @@ measure how far Cycles' albedo scaling is from a true layered coat.
 ### 4.2 Rough dielectric
 `DielectricBxDF` (Trowbridge-Reitz with VNDF sampling via
 `TrowbridgeReitzDistribution::Sample_wm`, generalized half vector, eval and
-sample consistent). HELIOS deliberately keeps Cycles' inconsistent glass
+sample consistent). PARHELION deliberately keeps Cycles' inconsistent glass
 evaluation (PLAN M2 known differences). Priority: low, as an oracle in
 unit tests only. `ThinDielectricBxDF` is analytic thin glass; Cycles 5.2
 has its own `bsdf_thin_glass_setup` (M5 step 4), so port Cycles'.
@@ -268,7 +268,7 @@ has its own `bsdf_thin_glass_setup` (M5 step 4), so port Cycles'.
 ### 4.3 Conductor with complex IOR
 `ConductorBxDF` with per-wavelength `eta`, `k` and `FrComplex`
 (`util/scattering.h`). Cycles' Metallic BSDF has "Physical Conductor"
-(complex Fresnel per RGB channel) and F82 tint; HELIOS has F82 tint only.
+(complex Fresnel per RGB channel) and F82 tint; PARHELION has F82 tint only.
 Port from Cycles in M5 step 4; pbrt adds nothing except metal presets.
 Priority: low.
 
@@ -295,9 +295,9 @@ spectral. No Cycles counterpart. Priority: low.
 clamp(2 alpha, 0.1, 0.3)) after the first non-specular bounce
 (`anyNonSpecularBounces`), behind `--regularize`. It is biased.
 
-HELIOS has neither this nor Cycles' **Filter Glossy** nor sample
+PARHELION has neither this nor Cycles' **Filter Glossy** nor sample
 clamping (PLAN 3.6 lists clamping; `kernel/` has none). Blender's default
-Filter Glossy is 1.0, so real `.blend` files (M6) will differ from HELIOS
+Filter Glossy is 1.0, so real `.blend` files (M6) will differ from PARHELION
 on caustics until Cycles' version (`integrator/surface_shader.h`,
 `min_ray_pdf`) is ported. Priority for the Cycles version: medium;
 pbrt's version: do not use.
@@ -314,18 +314,18 @@ constant majorant; `SampleT_maj<Medium>(ray, tMax, u, rng, lambda,
 callback)` does delta tracking segment by segment and calls back at each
 tentative collision.
 
-HELIOS: one majorant per medium (the sum over the stack,
+PARHELION: one majorant per medium (the sum over the stack,
 `vol_majorant`), `K_VOL_MAX_STEPS 4096` per segment. A smoke plume that
 fills a small part of its box pays for null collisions everywhere at the
 global maximum density.
 
 Cycles 5.2: majorant **octree** traversed with a hierarchical DDA
-(`integrator/shade_volume.h`), so this also brings HELIOS closer to how
+(`integrator/shade_volume.h`), so this also brings PARHELION closer to how
 Cycles behaves.
 
 Benefit: typically several times fewer collisions in sparse grids; the
 same structure gives "active voxels" for emission bounds (PLAN 3.4.1 notes
-HELIOS cannot emit only over active voxels).
+PARHELION cannot emit only over active voxels).
 Cost: one more buffer, a DDA loop (Amanatides-Woo) in the volume code,
 which is already behind `K_FEAT_*`. Overlapping media need the per-segment
 minimum of the media's next boundaries.
@@ -343,7 +343,7 @@ shadow rays with ratio tracking while accumulating the same rescaled pdfs.
 The wavefront version is in `wavefront/media.cpp` and the `r_u`, `r_l`
 fields of every work item (`wavefront/workitems.soa`).
 
-HELIOS: spectral tracking (Kutz et al. 2017) for colour, emission at every
+PARHELION: spectral tracking (Kutz et al. 2017) for colour, emission at every
 tentative collision, ratio-tracked shadow rays. The open question is how
 emitters hit by phase/BSDF samples *through heterogeneous media* are
 MIS-weighted; pbrt's r_u/r_l bookkeeping is the general, unbiased answer.
@@ -351,7 +351,7 @@ Benefit: lower noise for lights inside or behind chromatic or
 heterogeneous media; fewer fireflies from strongly coloured media.
 Cost: two RGB values more per path. Priority: medium.
 
-Not in pbrt but in Cycles 5.2, and absent from HELIOS: equiangular
+Not in pbrt but in Cycles 5.2, and absent from PARHELION: equiangular
 sampling for point lights in media, and volume path guiding. Equiangular
 sampling is the bigger noise win for spot/point lights in fog (the
 `volumes` and `production` scenes).
@@ -366,7 +366,7 @@ sampling is the bigger noise win for spot/point lights in fog (the
 - `NanoVDBMedium`: reads NanoVDB density/temperature grids directly; its
   majorant grid is built from the NanoVDB tree.
 
-HELIOS reads dense raw float32 grids. NanoVDB is third-party (D11).
+PARHELION reads dense raw float32 grids. NanoVDB is third-party (D11).
 PNanoVDB (`PNanoVDB.h`, portable C with HLSL/GLSL macros) is the variant
 that ports to MSL; that is how a sparse VDB could live on the GPU.
 Priority: medium (memory and load time for real smoke/cloud assets).
@@ -397,15 +397,15 @@ Priority: medium (memory and load time for real smoke/cloud assets).
   normals, uv, material, `r_u`/`r_l`, `prevIntrCtx`), so shading does not
   re-fetch hit data.
 - **Memory bounding**: `scanlinesPerPass` so that at most 1M samples are
-  in flight (HELIOS does pixel ranges of a 2M pool).
+  in flight (PARHELION does pixel ranges of a 2M pool).
 - **Stateless sampling** (section 1): `GenerateRaySamples` fills a
   `RaySamples` SoA per pixel per bounce.
 
-### HELIOS
+### PARHELION
 `kernel/wavefront.h`: queues of path indices, SoA float4 state,
 histogram + prefix + scatter sort by `shade_class` (off by default: costs
 18-25% and gains 0-5%), env and emission handled inside `k_wf_shade`,
-subsurface rounds, `HELIOS_WF_FUSED`.
+subsurface rounds, `PARHELION_WF_FUSED`.
 
 ### Ideas
 1. **Bucket at intersection instead of sorting**: `k_wf_intersect`
@@ -443,7 +443,7 @@ natural place for M5's per-graph kernels).
   `imagingRatio` from ISO/exposure time, white balance via
   `XYZFromSensorRGB`).
 
-**HELIOS**: box filter of width 1 (jitter in `path_init`); references are
+**PARHELION**: box filter of width 1 (jitter in `path_init`); references are
 rendered with Cycles' box/1.0 on purpose (`make_reference_scenes.py`).
 
 **Cycles**: Blackman-Harris width 1.5 by default, importance sampled
@@ -476,7 +476,7 @@ Cycles' direct/indirect sample clamp, not pbrt's per-sample
   (section 9).
 - Shutter interval and `SampleTime` for motion blur.
 
-**HELIOS**: pinhole only, no DOF, no panoramas, no motion blur (M6).
+**PARHELION**: pinhole only, no DOF, no panoramas, no motion blur (M6).
 
 **Cycles**: perspective with aperture size, blades, rotation and ratio;
 orthographic; panoramic (equirectangular, fisheye equidistant/equisolid,
@@ -511,7 +511,7 @@ counterpart.
   with `du = 0.5 * (|dudx| + |dudy|)` (0.0005 if zero), along shading
   `dpdu`/`dpdv`; `NormalMap`: tangent-space normal, Gram-Schmidt frame.
 
-**HELIOS**: bilinear, no mips; matches Cycles with its texture cache off.
+**PARHELION**: bilinear, no mips; matches Cycles with its texture cache off.
 Bump is M5 step 6 and "needs position differentials".
 
 **Cycles**: bump uses `sd->dP`, a single float differential
@@ -530,7 +530,7 @@ in value.
 
 ## 10. Geometry
 
-- **Instancing**: pbrt's `TransformedPrimitive`/BVH instances; HELIOS
+- **Instancing**: pbrt's `TransformedPrimitive`/BVH instances; PARHELION
   already has Metal instance acceleration structures. Nothing to take.
 - **Curves** (`shapes.h` `Curve`, `CurveType {Flat, Cylinder, Ribbon}`,
   recursive Bézier subdivision intersection): for M6 use Metal's native
@@ -547,7 +547,7 @@ in value.
   step if true displacement is wanted before Cycles-style dicing. Low.
 - **Robust self-intersection avoidance**: pbrt carries conservative error
   bounds (`Point3fi`) from triangle intersection and offsets spawned rays by
-  them (`OffsetRayOrigin`). HELIOS uses a fixed integer-ulp offset
+  them (`OffsetRayOrigin`). PARHELION uses a fixed integer-ulp offset
   (`offset_ray`, `kernel/geometry.h`) and has already hit grazing-shadow
   and coplanar-face issues; Cycles skips the originating primitive instead.
   On Metal, self-skip needs an intersection function (costly); pbrt's
@@ -560,7 +560,7 @@ in value.
 `bssrdf.h` `TabulatedBSSRDF` (photon beam diffusion profiles,
 `BSSRDFTable`), sampled by probe segments along a chosen axis; all hits
 along the probe are found and one is picked with `WeightedReservoirSampler`
-(`wavefront/subsurface.cpp`). HELIOS uses Cycles' random walk, and M5 step 4
+(`wavefront/subsurface.cpp`). PARHELION uses Cycles' random walk, and M5 step 4
 adds Christensen-Burley, where Cycles' disk sampling picks among up to 4
 hits. Port Cycles. Low.
 
@@ -570,20 +570,20 @@ hits. Port Cycles. Low.
 
 - **Stochastic mix material** (`MixMaterial::ChooseMaterial`): pick one
   of the two materials per shading point with a deterministic hash of the
-  point and amount, before building any BSDF. For HELIOS's Mix Shader this
+  point and amount, before building any BSDF. For PARHELION's Mix Shader this
   would halve the closures evaluated, where the closure list costs 11-43%
   (PLAN M5 step 2). Unbiased, but MIS weights and Denoising Albedo differ
   from Cycles' summed closures. Low-medium; measure first.
 - **Russian roulette** (pbrt: by `beta * etaScale` max component after
   depth 1). Unbiased either way; keep Cycles' for matching noise.
 - **Light units**: pbrt normalises lights by `power` or illuminance
-  parameters (`LightBase::LookupSpectrum`, `scale`). HELIOS follows
+  parameters (`LightBase::LookupSpectrum`, `scale`). PARHELION follows
   Blender's units; nothing to take.
 - **`GBufferFilm` and variance**: albedo, normal and variance outputs for
-  denoisers; HELIOS has Cycles' passes. Nothing to take.
+  denoisers; PARHELION has Cycles' passes. Nothing to take.
 - **Tagged pointers instead of virtual calls** (`util/taggedptr.h`,
   `Dispatch`): pbrt's way of writing polymorphic GPU code without
-  virtuals. HELIOS already uses function constants and a fixed lobe set,
+  virtuals. PARHELION already uses function constants and a fixed lobe set,
   which suits MSL better.
 - **Not in pbrt but worth tracking** for the Cycles match and for speed:
   equiangular volume sampling and path guiding (Cycles has both), bounded

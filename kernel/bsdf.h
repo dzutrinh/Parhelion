@@ -1,13 +1,14 @@
-// BSDF closures, ported from Cycles 5.2 (closure/bsdf_microfacet.h,
-// bsdf_diffuse.h, bsdf_util.h, bsdf.h) so that HELIOS converges to the same
+// BSDF closures, ported from Cycles 5.2 and updated to 5.3 (docs/PLAN.md
+// D20; closure/bsdf_microfacet.h,
+// bsdf_diffuse.h, bsdf_util.h, bsdf.h) so that PARHELION converges to the same
 // images. Conventions as in Cycles:
 //   wi  points towards the viewer (previous vertex), wo towards the light;
 //   eval returns f(wi, wo) * |cos(N, wo)| (the cosine is folded in);
 //   a closure's weight multiplies its eval; lobes are picked in proportion
 //   to sample_weight and combined by one-sample MIS.
 
-#ifndef HELIOS_KERNEL_BSDF_H
-#define HELIOS_KERNEL_BSDF_H
+#ifndef PARHELION_KERNEL_BSDF_H
+#define PARHELION_KERNEL_BSDF_H
 
 #include "lut.h"
 
@@ -17,11 +18,34 @@ K_NAMESPACE_BEGIN
 #define K_CL_GGX 1u       // GGX reflection
 #define K_CL_GGX_GLASS 2u // GGX reflection + refraction
 #define K_CL_SHEEN 3u     // microfiber sheen (Zeltner et al. 2022, LTC)
+// Node closures (M5 step 4; bsdf_microfacet.h, bsdf_diffuse.h,
+// bsdf_oren_nayar.h, bsdf_toon.h, bsdf_ashikhmin_velvet.h,
+// bsdf_ashikhmin_shirley.h), compiled in with K_FEAT_CL_EXTRA. Field uses
+// other than the generic ones are noted.
+#define K_CL_GGX_REFRACTION 4u    // microfacet refraction only (Refraction BSDF)
+#define K_CL_THIN_GLASS_T 5u      // thin glass transmission: GGX reflection about N (= -surface N) of wi mirrored
+#define K_CL_TRANSLUCENT 6u       // Lambert through the surface
+#define K_CL_OREN_NAYAR 7u        // energy-preserving Oren-Nayar: alpha = a, alpha_y = b, f0 = multiscatter term
+#define K_CL_ROUGH_TRANSLUCENT 8u // Oren-Nayar through the surface (N = -surface N)
+#define K_CL_DIFFUSE_TOON 9u      // alpha = size, alpha_y = smooth (radians)
+#define K_CL_GLOSSY_TOON 10u      // as DIFFUSE_TOON
+#define K_CL_VELVET 11u           // Ashikhmin velvet: alpha = 1 / sigma^2
+#define K_CL_ASHIKHMIN_SHIRLEY 12u
+#define K_CL_TRANSPARENT_PASS 13u // straight through, a transparent bounce (Cycles 5.3: smooth thin glass off
+                                  // camera rays; svm_push_thin_glass)
+#define K_CL_HAIR_CHIANG 14u       // Principled Hair, Chiang model (K_FEAT2_HAIR)
+#define K_CL_HAIR_REFLECTION 15u   // old Hair BSDF, reflection
+#define K_CL_HAIR_TRANSMISSION 16u // old Hair BSDF, transmission
+
+// Microfacet distribution (Closure::dist).
+#define K_DIST_GGX 0u
+#define K_DIST_BECKMANN 1u // K_FEAT_CL_EXTRA
 
 #define K_FR_NONE 0u
 #define K_FR_DIELECTRIC 1u  // real Fresnel; Principled coat
 #define K_FR_SCHLICK_IOR 2u // generalised Schlick, exponent < 0 (real-Fresnel remap)
 #define K_FR_F82 3u         // F82-tint metal
+#define K_FR_CONDUCTOR 4u   // n + ik conductor, f0 = n, b = k (K_FEAT_CL_EXTRA)
 
 // One closure, as the generic microfacet code sees it. Principled shading
 // keeps its lobes in fixed fields (struct Bsdf below) and builds a Closure
@@ -47,6 +71,9 @@ struct Closure {
     float sample_weight;
     float film_thickness; // thin film, nm; <= K_THIN_FILM_CUTOFF: none
     float film_ior;
+    float refl_tint;      // SCHLICK_IOR glass: 0 when Reflective Caustics drops its
+                          // reflection (Cycles' reflection_tint), else 1
+    uint dist;            // K_DIST_*
 };
 
 #define K_THIN_FILM_CUTOFF 0.1f // Cycles' THINFILM_THICKNESS_CUTOFF
@@ -205,6 +232,147 @@ K_INLINE float3 ggx_sample_vndf(float3 wi, float ax, float ay, float u1, float u
     float tz = sqrt(max(0.0f, 1.0f - dot(t, t)));
     float3 h = t1 * t.x + t2 * t.y + v * tz;
     return normalize(make_float3(ax * h.x, ay * h.y, max(0.0f, h.z)));
+}
+
+// ---------------------------------------------------------------- Beckmann
+// Cycles' Beckmann branches of bsdf_microfacet.h and util/math_fast.h.
+
+K_INLINE float fast_erff(float x)
+{
+    const float a1 = 0.0705230784f, a2 = 0.0422820123f, a3 = 0.0092705272f;
+    const float a4 = 0.0001520143f, a5 = 0.0002765672f, a6 = 0.0000430638f;
+    float a = fabs(x);
+    if (a >= 12.3f)
+        return x < 0.0f ? -1.0f : 1.0f;
+    float b = 1.0f - (1.0f - a);
+    float r = ((((((a6 * b + a5) * b + a4) * b + a3) * b + a2) * b + a1) * b + 1.0f);
+    float t = sqr(sqr(r));
+    float v = sqr(sqr(t));
+    float e = 1.0f - 1.0f / v;
+    return x < 0.0f ? -e : e;
+}
+
+// Mike Giles, "Approximating the erfinv function".
+K_INLINE float fast_ierff(float x)
+{
+    float a = min(fabs(x), 0.99999994f);
+    float w = -log((1.0f - a) * (1.0f + a));
+    float p;
+    if (w < 5.0f) {
+        w = w - 2.5f;
+        p = 2.81022636e-08f;
+        p = p * w + 3.43273939e-07f;
+        p = p * w + -3.5233877e-06f;
+        p = p * w + -4.39150654e-06f;
+        p = p * w + 0.00021858087f;
+        p = p * w + -0.00125372503f;
+        p = p * w + -0.00417768164f;
+        p = p * w + 0.246640727f;
+        p = p * w + 1.50140941f;
+    } else {
+        w = sqrt(w) - 3.0f;
+        p = -0.000200214257f;
+        p = p * w + 0.000100950558f;
+        p = p * w + 0.00134934322f;
+        p = p * w + -0.00367342844f;
+        p = p * w + 0.00573950773f;
+        p = p * w + -0.0076224613f;
+        p = p * w + 0.00943887047f;
+        p = p * w + 1.00167406f;
+        p = p * w + 2.83297682f;
+    }
+    return p * x;
+}
+
+K_INLINE float beckmann_lambda_t(float sqr_alpha_tan_n)
+{
+    if (sqr_alpha_tan_n < 0.39f)
+        return 0.0f;
+    float a = 1.0f / sqrt(sqr_alpha_tan_n);
+    return ((0.396f * a - 1.259f) * a + 1.0f) / ((2.181f * a + 3.535f) * a);
+}
+
+K_INLINE bool dist_beckmann(uint dist) { return K_HAS(K_FEAT_CL_EXTRA) && dist == K_DIST_BECKMANN; }
+
+K_INLINE float mf_D(uint dist, float alpha2, float cos_NH)
+{
+    if (dist_beckmann(dist)) {
+        float c2 = min(cos_NH * cos_NH, 1.0f);
+        return 1.0f / (exp((1.0f - c2) / (c2 * alpha2)) * K_PI * alpha2 * sqr(c2));
+    }
+    return ggx_D(alpha2, cos_NH);
+}
+
+K_INLINE float mf_lambda(uint dist, float alpha2, float cos_N)
+{
+    if (dist_beckmann(dist))
+        return beckmann_lambda_t(alpha2 * max(1.0f / (cos_N * cos_N) - 1.0f, 0.0f));
+    return ggx_lambda(alpha2, cos_N);
+}
+
+K_INLINE float mf_aniso_D(uint dist, float ax, float ay, float3 H)
+{
+    if (dist_beckmann(dist)) {
+        H = make_float3(H.x / ax, H.y / ay, H.z);
+        float c2 = sqr(H.z);
+        return exp(-(sqr(H.x) + sqr(H.y)) / c2) / (K_PI * ax * ay * sqr(c2));
+    }
+    return ggx_aniso_D(ax, ay, H);
+}
+
+K_INLINE float mf_aniso_lambda(uint dist, float ax, float ay, float3 V)
+{
+    if (dist_beckmann(dist))
+        return beckmann_lambda_t((sqr(ax * V.x) + sqr(ay * V.y)) / sqr(V.z));
+    return ggx_aniso_lambda(ax, ay, V);
+}
+
+// Heitz and d'Eon 2014, with Jakob's improved routine (Cycles'
+// microfacet_beckmann_sample_vndf).
+K_INLINE float3 beckmann_sample_vndf(float3 wi, float ax, float ay, float u1, float u2)
+{
+    float3 v = normalize(make_float3(ax * wi.x, ay * wi.y, wi.z));
+    float2 slope;
+    float cos_phi = 1.0f, sin_phi = 0.0f;
+    if (v.z >= 0.99999f) {
+        float r = sqrt(-log(u1));
+        float phi = 2.0f * K_PI * u2;
+        slope = make_float2(r * cos(phi), r * sin(phi));
+    } else {
+        float cos_t = v.z;
+        float sin_t = sqrt(max(1.0f - cos_t * cos_t, 0.0f));
+        float tan_t = sin_t / cos_t;
+        float cot_t = 1.0f / tan_t;
+        float erf_a = fast_erff(cot_t);
+        float exp_a2 = exp(-cot_t * cot_t);
+        const float SQRT_PI_INV = 0.56418958354f;
+        float invlen = 1.0f / sin_t;
+        cos_phi = v.x * invlen;
+        sin_phi = v.y * invlen;
+        float K = tan_t * SQRT_PI_INV;
+        float y_approx = u1 * (1.0f + erf_a + K * (1.0f - erf_a * erf_a));
+        float y_exact = u1 * (1.0f + erf_a + K * exp_a2);
+        float b = K > 0.0f ? (0.5f - sqrt(K * (K - y_approx + 1.0f) + 0.25f)) / K : y_approx - 1.0f;
+        float inv_erf = fast_ierff(b);
+        float2 begin = make_float2(-1.0f, -y_exact);
+        float2 end = make_float2(erf_a, 1.0f + erf_a + K * exp_a2 - y_exact);
+        float2 cur = make_float2(b, 1.0f + b + K * exp(-sqr(inv_erf)) - y_exact);
+        int iter = 0;
+        while (fabs(cur.y) > 1e-6f && iter++ < 3) {
+            if ((begin.y < 0.0f) == (cur.y < 0.0f)) // Cycles' signf (0 counts as positive)
+                begin = cur;
+            else
+                end.x = cur.x;
+            float newton_x = cur.x - cur.y / (1.0f - inv_erf * tan_t);
+            cur.x = (newton_x >= begin.x && newton_x <= end.x) ? newton_x : 0.5f * (begin.x + end.x);
+            inv_erf = fast_ierff(cur.x);
+            cur.y = 1.0f + cur.x + K * exp(-sqr(inv_erf)) - y_exact;
+        }
+        slope = make_float2(inv_erf, fast_ierff(2.0f * u2 - 1.0f));
+    }
+    slope = make_float2(cos_phi * slope.x - sin_phi * slope.y, sin_phi * slope.x + cos_phi * slope.y);
+    slope = make_float2(slope.x * ax, slope.y * ay);
+    return normalize(make_float3(-slope.x, -slope.y, 1.0f));
 }
 
 // ---------------------------------------------------------------- thin film
@@ -403,8 +571,8 @@ K_INLINE bool closure_has_film(Closure c) { return K_HAS(K_FEAT_THIN_FILM) && c.
 K_INLINE void microfacet_fresnel(const K_GLOBAL float* lut, Closure c, float cos_HI, K_OUT(float) cos_HO,
                                  K_OUT(float3) R, K_OUT(float3) T)
 {
-    bool has_r = true;
-    bool has_t = K_HAS(K_FEAT_GLASS) && c.type == K_CL_GGX_GLASS;
+    bool has_r = !(K_HAS(K_FEAT_CL_EXTRA) && c.type == K_CL_GGX_REFRACTION);
+    bool has_t = (K_HAS(K_FEAT_GLASS) && c.type == K_CL_GGX_GLASS) || !has_r;
     if (K_HAS(K_FEAT_COAT) && c.fresnel == K_FR_DIELECTRIC) {
         float F = fresnel_dielectric(cos_HI, c.ior, cos_HO);
         R = make_float3(F, F, F);
@@ -433,12 +601,14 @@ K_INLINE void microfacet_fresnel(const K_GLOBAL float* lut, Closure c, float cos
             }
         R = make_float3(F[0], F[1], F[2]);
         T = (one3() - R) * c.trans_tint;
+        if (K_HAS(K_FEAT_CAUSTICS))
+            R = R * c.refl_tint;
     } else if (K_HAS(K_FEAT_GLASS | K_FEAT_SPECULAR) && c.fresnel == K_FR_SCHLICK_IOR) {
         float F_real = fresnel_dielectric(cos_HI, c.ior, cos_HO);
         float F0_real = F0_from_ior(c.ior);
         float s = saturatef((F_real - F0_real) / (1.0f - F0_real));
         float3 F = mix3(c.f0, one3(), s);
-        R = F;
+        R = K_HAS(K_FEAT_CAUSTICS) ? F * c.refl_tint : F;
         T = (one3() - F) * c.trans_tint;
     } else if (K_HAS(K_FEAT_METAL) && c.fresnel == K_FR_F82 && closure_has_film(c)) {
         // n and k from F0 and F82 ("Artist Friendly Metallic Fresnel").
@@ -465,6 +635,33 @@ K_INLINE void microfacet_fresnel(const K_GLOBAL float* lut, Closure c, float cos
     } else if (K_HAS(K_FEAT_METAL) && c.fresnel == K_FR_F82) {
         R = fresnel_f82(cos_HI, c.f0, c.b);
         T = zero3();
+    } else if (K_HAS(K_FEAT_CL_EXTRA) && c.fresnel == K_FR_CONDUCTOR) {
+        // n + ik per channel (Cycles' fresnel_conductor), with a thin film
+        // the iridescent reflectance.
+        float F[3] = {1.0f, 1.0f, 1.0f};
+        if (closure_has_film(c)) {
+            float film_ior = c.film_ior, cos_2;
+            float2 R12, ph12;
+            if (iridescence_film(1.0f, c.film_thickness, film_ior, cos_HI, cos_2, R12, ph12)) {
+                float OPD = -2.0f * film_ior * c.film_thickness * cos_2;
+                for (int i = 0; i < 3; i++) {
+                    float R23_s, R23_p;
+                    float2 ph23_s, ph23_p;
+                    fresnel_conductor_polarized(-cos_2, film_ior, f3_get(c.f0, i), f3_get(c.b, i), -1.0f, R23_s,
+                                                R23_p, ph23_s, ph23_p);
+                    F[i] = iridescence_channel(lut, i, R12, ph12, R23_s, R23_p, ph23_s, ph23_p, OPD);
+                }
+            }
+        } else {
+            for (int i = 0; i < 3; i++) {
+                float Rs, Rp;
+                float2 ps, pp;
+                fresnel_conductor_polarized(cos_HI, 1.0f, f3_get(c.f0, i), f3_get(c.b, i), -1.0f, Rs, Rp, ps, pp);
+                F[i] = 0.5f * (Rs + Rp);
+            }
+        }
+        R = make_float3(F[0], F[1], F[2]);
+        T = zero3();
     } else {
         R = one3();
         T = one3();
@@ -484,8 +681,10 @@ K_INLINE float3 microfacet_eval(const K_GLOBAL float* lut, Closure c, float3 wi,
     float cos_NI = dot(N, wi);
     float cos_NO = dot(N, wo);
     bool is_t = cos_NO < 0.0f;
-    bool has_t = K_HAS(K_FEAT_GLASS) && c.type == K_CL_GGX_GLASS;
-    if (cos_NI <= 0.0f || roughness_is_almost_specular(c.alpha, c.alpha_y) || (is_t && !has_t))
+    bool refr_only = K_HAS(K_FEAT_CL_EXTRA) && c.type == K_CL_GGX_REFRACTION;
+    bool has_t = (K_HAS(K_FEAT_GLASS) && c.type == K_CL_GGX_GLASS) || refr_only;
+    if (cos_NI <= 0.0f || roughness_is_almost_specular(c.alpha, c.alpha_y) || (is_t && !has_t) ||
+        (!is_t && refr_only))
         return zero3();
     float3 H = is_t ? -(wo * c.ior + wi) : (wi + wo);
     float lenH = length(H);
@@ -500,15 +699,15 @@ K_INLINE float3 microfacet_eval(const K_GLOBAL float* lut, Closure c, float3 wi,
     float D, lI, lO;
     if (!K_HAS(K_FEAT_ANISO) || c.alpha == c.alpha_y || is_t) {
         float alpha2 = c.alpha * c.alpha_y;
-        D = ggx_D(alpha2, dot(N, H));
-        lI = ggx_lambda(alpha2, cos_NI);
-        lO = ggx_lambda(alpha2, cos_NO);
+        D = mf_D(c.dist, alpha2, dot(N, H));
+        lI = mf_lambda(c.dist, alpha2, cos_NI);
+        lO = mf_lambda(c.dist, alpha2, cos_NO);
     } else {
         float3 X, Y;
         make_basis_tangent(N, c.T, X, Y);
-        D = ggx_aniso_D(c.alpha, c.alpha_y, make_float3(dot(X, H), dot(Y, H), dot(N, H)));
-        lI = ggx_aniso_lambda(c.alpha, c.alpha_y, make_float3(dot(X, wi), dot(Y, wi), cos_NI));
-        lO = ggx_aniso_lambda(c.alpha, c.alpha_y, make_float3(dot(X, wo), dot(Y, wo), cos_NO));
+        D = mf_aniso_D(c.dist, c.alpha, c.alpha_y, make_float3(dot(X, H), dot(Y, H), dot(N, H)));
+        lI = mf_aniso_lambda(c.dist, c.alpha, c.alpha_y, make_float3(dot(X, wi), dot(Y, wi), cos_NI));
+        lO = mf_aniso_lambda(c.dist, c.alpha, c.alpha_y, make_float3(dot(X, wo), dot(Y, wo), cos_NO));
     }
     float common = D / cos_NI *
                    (is_t ? sqr(c.ior * inv_len_H) * fabs(cos_HI * dot(H, wo)) : 0.25f);
@@ -542,7 +741,8 @@ K_INLINE bool microfacet_sample(const K_GLOBAL float* lut, Closure c, float3 Ng,
         else
             make_basis(N, X, Y);
         lI = make_float3(dot(X, wi), dot(Y, wi), cos_NI);
-        lH = ggx_sample_vndf(lI, c.alpha, c.alpha_y, u1, u2);
+        lH = dist_beckmann(c.dist) ? beckmann_sample_vndf(lI, c.alpha, c.alpha_y, u1, u2)
+                                   : ggx_sample_vndf(lI, c.alpha, c.alpha_y, u1, u2);
         H = X * lH.x + Y * lH.y + N * lH.z;
     }
     float cos_HI = dot(H, wi);
@@ -552,7 +752,7 @@ K_INLINE bool microfacet_sample(const K_GLOBAL float* lut, Closure c, float3 Ng,
     if (is_zero3(R) && is_zero3(T))
         return false;
     float pdf_reflect = avg3(R) / avg3(R + T);
-    bool refract = K_HAS(K_FEAT_GLASS) && u3 >= pdf_reflect;
+    bool refract = K_HAS(K_FEAT_GLASS | K_FEAT_CL_EXTRA) && u3 >= pdf_reflect;
     // Cycles' refract_angle: (inv_eta * dot(H, wi) + cos_HO) * H - inv_eta * wi.
     wo = refract ? H * (inv_eta * cos_HI + cos_HO) - wi * inv_eta : H * (2.0f * cos_HI) - wi;
     float cos_NO = dot(N, wo);
@@ -573,13 +773,13 @@ K_INLINE bool microfacet_sample(const K_GLOBAL float* lut, Closure c, float3 Ng,
         float D, lO, lI_;
         if (!aniso || refract) {
             float alpha2 = c.alpha * c.alpha_y;
-            D = ggx_D(alpha2, lH.z);
-            lO = ggx_lambda(alpha2, cos_NO);
-            lI_ = ggx_lambda(alpha2, cos_NI);
+            D = mf_D(c.dist, alpha2, lH.z);
+            lO = mf_lambda(c.dist, alpha2, cos_NO);
+            lI_ = mf_lambda(c.dist, alpha2, cos_NI);
         } else {
-            D = ggx_aniso_D(c.alpha, c.alpha_y, lH);
-            lO = ggx_aniso_lambda(c.alpha, c.alpha_y, make_float3(dot(X, wo), dot(Y, wo), cos_NO));
-            lI_ = ggx_aniso_lambda(c.alpha, c.alpha_y, lI);
+            D = mf_aniso_D(c.dist, c.alpha, c.alpha_y, lH);
+            lO = mf_aniso_lambda(c.dist, c.alpha, c.alpha_y, make_float3(dot(X, wo), dot(Y, wo), cos_NO));
+            lI_ = mf_aniso_lambda(c.dist, c.alpha, c.alpha_y, lI);
         }
         float lI = lI_;
         float common = D / cos_NI *
@@ -607,7 +807,7 @@ K_INLINE float3 microfacet_estimate_albedo(const K_GLOBAL float* lut, Closure c,
         float s = lut_read_3d(lut, rough, cos_NI, z, K_LUT_SCHLICK_IOR_S, 16, 16, 16);
         float3 F = mix3(c.f0, one3(), s);
         bool has_t = c.type == K_CL_GGX_GLASS;
-        return F + (has_t ? (one3() - F) * c.trans_tint : zero3());
+        return (K_HAS(K_FEAT_CAUSTICS) ? F * c.refl_tint : F) + (has_t ? (one3() - F) * c.trans_tint : zero3());
     }
     if (c.fresnel == K_FR_F82 && !film) {
         float s = lut_read_3d(lut, rough, cos_NI, 0.5f, K_LUT_SCHLICK_S, 16, 16, 16);
@@ -633,7 +833,7 @@ K_INLINE void microfacet_preserve_energy(const K_GLOBAL float* lut, K_OUT(Closur
     float mu = dot(wi, c.N);
     float rough = closure_lut_roughness(c);
     float E, E_avg;
-    if (c.type == K_CL_GGX) {
+    if (c.type != K_CL_GGX_GLASS) { // GGX, thin glass transmission
         E = lut_read_2d(lut, rough, mu, K_LUT_GGX_E, 32, 32);
         E_avg = lut_read(lut, rough, K_LUT_GGX_EAVG, 32);
     } else {
@@ -656,6 +856,34 @@ K_INLINE void microfacet_preserve_energy(const K_GLOBAL float* lut, K_OUT(Closur
         c.weight = c.weight * darkening;
         c.sample_weight *= avg3(darkening);
     }
+}
+
+// Raise a shading normal towards Ng until its specular reflection of I is
+// just above the surface (Cycles' ensure_valid_specular_reflection).
+K_INLINE float3 ensure_valid_specular_reflection(float3 Ng, float3 I, float3 N)
+{
+    float3 R = N * (2.0f * dot(N, I)) - I;
+    float Iz = dot(I, Ng);
+    float threshold = min(0.9f * Iz, 0.01f);
+    if (dot(Ng, R) >= threshold)
+        return N;
+    float3 X = N - Ng * dot(N, Ng);
+    float lx = length(X);
+    X = lx > 0.0f ? X / lx : N;
+    float Ix = dot(I, X);
+    float a = sqr(Ix) + sqr(Iz);
+    float b = 2.0f * (a + Iz * threshold);
+    float c = sqr(threshold + Iz);
+    float disc = sqrt(max(sqr(b) - 4.0f * a * c, 0.0f));
+    float Nz2 = Ix < 0.0f ? 0.25f * (b + disc) / a : 0.25f * (b - disc) / a;
+    float Nx = sqrt(max(1.0f - Nz2, 0.0f));
+    float Nz = sqrt(max(Nz2, 0.0f));
+    return X * Nx + Ng * Nz;
+}
+
+K_INLINE float3 maybe_valid_specular_N(float3 Ng, float3 I, float3 N)
+{
+    return equal3(Ng, N) ? N : ensure_valid_specular_reflection(Ng, I, N);
 }
 
 // ---------------------------------------------------------------- Principled lobes
@@ -712,7 +940,8 @@ struct Bsdf {
     float sss_aniso;
     float sss_ior;
     float sss_alpha;   // GGX alpha of the entry interface
-    uint sss_skin;     // Random Walk (Skin)
+    uint sss_method;   // K_SSS_METHOD_*
+    float glass_refl;  // the glass lobe's refl_tint (K_FEAT_CAUSTICS only)
 };
 
 // Closures beyond the fixed lobes (K_FEAT_CLOSURE_LIST), picked after them.
@@ -766,6 +995,8 @@ K_INLINE Closure closure_from_lobe(Lobe l, uint type, uint fresnel, float3 N)
     c.sample_weight = l.sample_weight;
     c.film_thickness = 0.0f;
     c.film_ior = l.film_ior;
+    c.refl_tint = 1.0f;
+    c.dist = K_DIST_GGX;
     return c;
 }
 
@@ -803,6 +1034,8 @@ K_INLINE Closure bsdf_lobe(Bsdf b, uint k)
     if (k == K_LOBE_GLASS) {
         c = closure_from_lobe(K_HAS(K_FEAT_GLASS) ? b.glass : lobe_none(), K_CL_GGX_GLASS, K_FR_SCHLICK_IOR, b.Nv);
         c.film_thickness = b.film_thickness;
+        if (K_HAS(K_FEAT_CAUSTICS))
+            c.refl_tint = b.glass_refl;
         return c;
     }
     if (k == K_LOBE_SPEC) {
@@ -858,10 +1091,15 @@ K_INLINE float bump_shadowing_term(float3 N_smooth, Closure c, float3 wo, bool i
 {
     if (equal3(c.N, N_smooth))
         return 1.0f;
+    // Cycles skips it on curves; the hair closures' N is their frame's Y.
+    if (K_HAS2(K_FEAT2_HAIR) && c.type >= K_CL_HAIR_CHIANG)
+        return 1.0f;
     float cosNsI = dot(N_smooth, wo);
     float cosNsN = dot(N_smooth, c.N);
     float cosNI = dot(c.N, wo);
-    bool diffuse = c.type == K_CL_LAMBERT || c.type == K_CL_SHEEN;
+    bool diffuse = c.type == K_CL_LAMBERT || c.type == K_CL_SHEEN ||
+                   (K_HAS(K_FEAT_CL_EXTRA) && (c.type == K_CL_TRANSLUCENT || c.type == K_CL_OREN_NAYAR ||
+                                               c.type == K_CL_ROUGH_TRANSLUCENT || c.type == K_CL_DIFFUSE_TOON));
     if (cosNsI * cosNsN * cosNI < 0.0f && (is_eval || diffuse))
         return 0.0f;
     if (!diffuse)
@@ -877,6 +1115,682 @@ K_INLINE float bump_shadowing_term(float3 N_smooth, Closure c, float3 wo, bool i
     return ggx_G1(bump_alpha2, cos_i);
 }
 
+// ---------------------------------------------------------------- node closures
+// The closures of K_FEAT_CL_EXTRA other than microfacet refraction.
+
+K_INLINE float3 reflect3(float3 I, float3 N) { return I - N * (2.0f * dot(I, N)); }
+
+K_INLINE float one_minus_cos(float angle) { return angle > 0.02f ? 1.0f - cos(angle) : 0.5f * sqr(angle); }
+
+// Cosine-weighted direction about N (Cycles' sample_cos_hemisphere).
+K_INLINE float3 sample_cos_hemisphere(float3 N, float u1, float u2, K_OUT(float) pdf)
+{
+    float2 d = sample_disk(u1, u2);
+    float3 X, Y;
+    make_basis(N, X, Y);
+    float z = sqrt(max(0.0f, 1.0f - dot(d, d)));
+    pdf = z * K_INV_PI;
+    return X * d.x + Y * d.y + N * z;
+}
+
+// Uniform in the cone of angle acos(1 - omc) about N (Cycles' sample_uniform_cone).
+K_INLINE float3 sample_uniform_cone(float3 N, float omc, float u1, float u2, K_OUT(float) cos_theta, K_OUT(float) pdf)
+{
+    if (omc > 0.0f) {
+        float2 d = sample_disk(u1, u2);
+        float r2 = dot(d, d);
+        cos_theta = 1.0f - r2 * omc;
+        d = d * sqrt(max(omc * (2.0f - omc * r2), 0.0f));
+        float3 X, Y;
+        make_basis(N, X, Y);
+        pdf = (0.5f * K_INV_PI) / omc;
+        return X * d.x + Y * d.y + N * cos_theta;
+    }
+    cos_theta = 1.0f;
+    pdf = 1.0f;
+    return N;
+}
+
+// Energy-preserving Oren-Nayar (Fujii's improved model plus OpenPBR's
+// multiple-scattering term, as Cycles 5.3's bsdf_oren_nayar.h).
+K_INLINE float oren_nayar_G(float c)
+{
+    if (c < 1e-6f)
+        return (0.5f * K_PI - 2.0f / 3.0f) - c;
+    float s = sqrt(max(1.0f - c * c, 0.0f));
+    float theta = acos(kclamp(c, -1.0f, 1.0f));
+    return s * (theta - 2.0f / 3.0f - s * c) + 2.0f / 3.0f * (s / c) * (1.0f - sqr(s) * s);
+}
+
+// An Oren-Nayar closure (Cycles' bsdf_oren_nayar_param); `color` is the
+// albedo the multiple-scattering term assumes.
+K_INLINE Closure closure_oren_nayar(float3 weight, float3 N, float roughness, float3 color, float3 wi)
+{
+    Lobe l = lobe_none();
+    l.weight = weight;
+    l.sample_weight = lobe_alloc_weight(l.weight);
+    Closure c = closure_from_lobe(l, K_CL_OREN_NAYAR, K_FR_NONE, N);
+    float sigma = saturatef(roughness);
+    float a = 1.0f / (K_PI + sigma * (0.5f * K_PI - 2.0f / 3.0f));
+    float b = sigma * a;
+    float3 albedo = saturate3(color);
+    float Eavg = a * K_PI + ((2.0f * K_PI - 5.6f) / 3.0f) * b;
+    // Cycles 5.3: one albedo factor (5.2 squared it).
+    float3 Ems = albedo * (K_INV_PI * (Eavg / (1.0f - Eavg)));
+    Ems = make_float3(Ems.x / (1.0f - albedo.x * (1.0f - Eavg)), Ems.y / (1.0f - albedo.y * (1.0f - Eavg)),
+                      Ems.z / (1.0f - albedo.z * (1.0f - Eavg)));
+    float Ev = a * K_PI + b * oren_nayar_G(max(dot(N, wi), 0.0f));
+    c.alpha = a;
+    c.alpha_y = b;
+    c.f0 = Ems * (1.0f - Ev);
+    return c;
+}
+
+K_INLINE float3 oren_nayar_intensity(Closure c, float3 v, float3 l)
+{
+    float nl = max(dot(c.N, l), 0.0f);
+    if (c.alpha_y <= 0.0f)
+        return make_float3(nl * K_INV_PI, nl * K_INV_PI, nl * K_INV_PI);
+    float nv = max(dot(c.N, v), 0.0f);
+    float t = dot(l, v) - nl * nv;
+    if (t > 0.0f)
+        t /= max(nl, nv) + 1.17549435e-38f;
+    float single = c.alpha + c.alpha_y * t;
+    float El = c.alpha * K_PI + c.alpha_y * oren_nayar_G(nl);
+    return (make_float3(single, single, single) + c.f0 * (1.0f - El)) * nl;
+}
+
+K_INLINE float toon_intensity(float max_angle, float smooth, float angle)
+{
+    if (angle < max_angle)
+        return 1.0f;
+    if (angle < max_angle + smooth && smooth != 0.0f)
+        return 1.0f - (angle - max_angle) / smooth;
+    return 0.0f;
+}
+
+K_INLINE float velvet_value(float invsigma2, float3 N, float3 wi, float3 wo, float cosNI, float cosNO)
+{
+    float3 H = normalize(wi + wo);
+    float cosNH = dot(N, H);
+    float cosHI = fabs(dot(wi, H));
+    if (!(fabs(cosNH) < 1.0f - 1e-5f && cosHI > 1e-5f))
+        return -1.0f;
+    float q = max(cosNH / cosHI, 1e-5f);
+    float fac1 = 2.0f * fabs(q * cosNI);
+    float fac2 = 2.0f * fabs(q * cosNO);
+    float sinNH2 = 1.0f - cosNH * cosNH;
+    float cot2 = (cosNH * cosNH) / sinNH2;
+    float D = exp(-cot2 * invsigma2) * invsigma2 * K_INV_PI / (sinNH2 * sinNH2);
+    float G = min(1.0f, min(fac1, fac2));
+    return 0.25f * (D * G) / cosNI;
+}
+
+K_INLINE float as_exponent(float r) { return 2.0f / (r * r) - 2.0f; }
+
+K_INLINE float ashikhmin_shirley_eval(Closure c, float3 wi, float3 wo, K_OUT(float) pdf)
+{
+    pdf = 0.0f;
+    float3 N = c.N;
+    float NdotI = dot(N, wi), NdotO = dot(N, wo);
+    if (max(c.alpha, c.alpha_y) <= 1e-4f || NdotI < 0.0f || NdotO < 0.0f)
+        return 0.0f;
+    NdotI = max(NdotI, 1e-6f);
+    NdotO = max(NdotO, 1e-6f);
+    float3 H = normalize(wi + wo);
+    float HdotI = max(fabs(dot(H, wi)), 1e-6f);
+    float HdotN = max(dot(H, N), 1e-6f);
+    float pump = 1.0f / max(1e-6f, HdotI * max(NdotI, NdotO));
+    float n_x = as_exponent(c.alpha), n_y = as_exponent(c.alpha_y);
+    float lobe, norm;
+    if (n_x == n_y) {
+        lobe = pow(HdotN, n_x);
+        norm = (n_x + 1.0f) / (8.0f * K_PI);
+    } else {
+        float3 X, Y;
+        make_basis_tangent(N, c.T, X, Y);
+        float HdotX = dot(H, X), HdotY = dot(H, Y);
+        lobe = HdotN < 1.0f ? pow(HdotN, (n_x * HdotX * HdotX + n_y * HdotY * HdotY) / (1.0f - HdotN * HdotN)) : 1.0f;
+        norm = sqrt((n_x + 1.0f) * (n_y + 1.0f)) / (8.0f * K_PI);
+    }
+    pdf = norm * lobe / HdotI;
+    return NdotO * norm * lobe * pump;
+}
+
+K_INLINE void as_first_quadrant(float n_x, float n_y, float u1, float u2, K_OUT(float) phi, K_OUT(float) cos_theta)
+{
+    phi = atan(sqrt((n_x + 1.0f) / (n_y + 1.0f)) * tan(0.5f * K_PI * u1));
+    float cp = cos(phi), sp = sin(phi);
+    cos_theta = pow(u2, 1.0f / (n_x * cp * cp + n_y * sp * sp + 1.0f));
+}
+
+// Eval (without weight) and pdf of the closures above; Thin glass
+// transmission goes through microfacet_eval.
+// ---------------------------------------------------------------- hair
+// Cycles' Principled Hair (Chiang et al. 2016; bsdf_principled_hair_chiang.h)
+// and the old Hair BSDF (bsdf_hair.h). Chiang: N = Y (the frame normal),
+// T = X (the curve tangent), f0 = sigma, alpha = v, alpha_y = s (mapped),
+// b = (m0 roughness, h, -tilt), ior = eta. Old Hair: T = tangent,
+// alpha/alpha_y = roughness 1/2, ior = offset.
+
+#define K_HAIR_SQRT_PI_8 0.626657069f
+#define K_HAIR_LN_2PI 1.837877066f
+#define K_HAIR_1_2PI 0.159154943f
+
+K_INLINE float hair_cos_from_sin(float s) { return sqrt(max(1.0f - s * s, 0.0f)); }
+K_INLINE float hair_safe_asin(float x) { return asin(kclamp(x, -1.0f, 1.0f)); }
+K_INLINE float hair_safe_acos(float x) { return acos(kclamp(x, -1.0f, 1.0f)); }
+K_INLINE float3 hair_safe_normalize(float3 v)
+{
+    float l = length(v);
+    return l > 0.0f ? v * (1.0f / l) : v;
+}
+K_INLINE float hair_pow20(float x) { float x2 = x * x, x4 = x2 * x2, x8 = x4 * x4; return x8 * x8 * x4; }
+K_INLINE float hair_pow22(float x) { return hair_pow20(x) * x * x; }
+
+K_INLINE float hair_fresnel_dielectric_cos(float cosi, float eta)
+{
+    float c = fabs(cosi);
+    float g = eta * eta - 1.0f + c * c;
+    if (g > 0.0f) {
+        g = sqrt(g);
+        float A = (g - c) / (g + c);
+        float B = (c * (g + c) - 1.0f) / (c * (g - c) + 1.0f);
+        return 0.5f * A * A * (1.0f + B * B);
+    }
+    return 1.0f;
+}
+
+K_INLINE float hair_delta_phi(int p, float gamma_o, float gamma_t)
+{
+    return 2.0f * float(p) * gamma_t - 2.0f * gamma_o + float(p) * K_PI;
+}
+K_INLINE float hair_wrap_angle(float a)
+{
+    return (a + K_PI) - 2.0f * K_PI * floor((a + K_PI) / (2.0f * K_PI)) - K_PI;
+}
+K_INLINE float hair_logistic(float x, float s)
+{
+    float v = exp(-fabs(x) / s);
+    return v / (s * sqr(1.0f + v));
+}
+K_INLINE float hair_logistic_cdf(float x, float s)
+{
+    float arg = -x / s;
+    if (arg > 88.0f)
+        return 0.0f;
+    return 1.0f / (1.0f + exp(arg));
+}
+K_INLINE float hair_bessel_I0(float x)
+{
+    x = x * x;
+    float val = 1.0f + 0.25f * x;
+    float pow_x_2i = x * x;
+    float i_fac_2 = 1.0f;
+    float pow_4_i = 16.0f;
+    for (int i = 2; i < 10; i++) {
+        i_fac_2 *= float(i * i);
+        float newval = val + pow_x_2i / (pow_4_i * i_fac_2);
+        if (val == newval)
+            return val;
+        val = newval;
+        pow_x_2i *= x;
+        pow_4_i *= 4.0f;
+    }
+    return val;
+}
+K_INLINE float hair_log_bessel_I0(float x)
+{
+    if (x > 12.0f)
+        return x + 0.5f * (1.0f / (8.0f * x) - K_HAIR_LN_2PI - log(x));
+    return log(hair_bessel_I0(x));
+}
+K_INLINE float hair_trimmed_logistic(float x, float s)
+{
+    float scaling = 1.0f - 2.0f * hair_logistic_cdf(-K_PI, s);
+    float val = hair_logistic(x, s);
+    return scaling != 0.0f ? val / scaling : 0.0f;
+}
+K_INLINE float hair_sample_trimmed_logistic(float u, float s)
+{
+    float cdf_minuspi = hair_logistic_cdf(-K_PI, s);
+    float x = -s * log(1.0f / (u * (1.0f - 2.0f * cdf_minuspi) + cdf_minuspi) - 1.0f);
+    return kclamp(x, -K_PI, K_PI);
+}
+K_INLINE float hair_azimuthal(float phi, int p, float s, float gamma_o, float gamma_t)
+{
+    return hair_trimmed_logistic(hair_wrap_angle(phi - hair_delta_phi(p, gamma_o, gamma_t)), s);
+}
+K_INLINE float hair_longitudinal(float sin_theta_i, float cos_theta_i, float sin_theta_o, float cos_theta_o, float v)
+{
+    float inv_v = 1.0f / v;
+    float cos_arg = cos_theta_i * cos_theta_o * inv_v;
+    float sin_arg = sin_theta_i * sin_theta_o * inv_v;
+    if (v <= 0.1f) {
+        float i0 = hair_log_bessel_I0(cos_arg);
+        return exp(i0 - sin_arg - inv_v + 0.6931f + log(0.5f * inv_v));
+    }
+    float i0 = hair_bessel_I0(cos_arg);
+    return (exp(-sin_arg) * i0) / (sinh(inv_v) * 2.0f * v);
+}
+
+// The closure (Cycles' bsdf_hair_chiang_setup): v, s and m0 as given by the
+// node (roughness, radial roughness, 1 - coat), alpha the tilt (offset), h
+// the ribbon's v (or the thick curve's sin of the azimuth from Ng).
+K_INLINE Closure hair_chiang_setup(Closure c, float3 dPdu, float3 wi, float3 Ng, bool ribbon, float ribbon_v,
+                                   float v, float s, float m0, float tilt, float eta, float3 sigma)
+{
+    v = kclamp(v, 0.001f, 1.0f);
+    s = kclamp(s, 0.001f, 1.0f);
+    m0 = kclamp(m0 * v, 0.001f, 1.0f);
+    c.alpha = sqr(0.726f * v + 0.812f * sqr(v) + 3.700f * hair_pow20(v));
+    c.alpha_y = (0.265f * s + 1.194f * sqr(s) + 5.372f * hair_pow22(s)) * K_HAIR_SQRT_PI_8;
+    float m0r = sqr(0.726f * m0 + 0.812f * sqr(m0) + 3.700f * hair_pow20(m0));
+    float3 X = hair_safe_normalize(dPdu);
+    float3 Y = hair_safe_normalize(cross(X, wi));
+    float3 Z = hair_safe_normalize(cross(X, Y));
+    float h = ribbon ? -ribbon_v : dot(cross(Ng, X), Z);
+    c.N = Y;
+    c.T = X;
+    c.b = make_float3(m0r, h, -tilt);
+    c.ior = eta;
+    c.f0 = sigma;
+    return c;
+}
+
+K_INLINE void hair_attenuation(float f, float3 T, K_THREAD float3* Ap, K_THREAD float* Ap_energy)
+{
+    Ap[0] = make_float3(f, f, f);
+    Ap_energy[0] = f;
+    float3 col = T * sqr(1.0f - f);
+    Ap[1] = col;
+    Ap_energy[1] = luminance(col);
+    col = col * T * f;
+    Ap[2] = col;
+    Ap_energy[2] = luminance(col);
+    float3 Tf = T * f;
+    float3 d = one3() - Tf;
+    col = col * make_float3(d.x != 0.0f ? Tf.x / d.x : 0.0f, d.y != 0.0f ? Tf.y / d.y : 0.0f,
+                            d.z != 0.0f ? Tf.z / d.z : 0.0f);
+    Ap[3] = col;
+    Ap_energy[3] = luminance(col);
+    float tot = Ap_energy[0] + Ap_energy[1] + Ap_energy[2] + Ap_energy[3];
+    float fac = tot != 0.0f ? 1.0f / tot : 0.0f;
+    for (int i = 0; i < 4; i++)
+        Ap_energy[i] *= fac;
+}
+
+K_INLINE void hair_alpha_angles(float sin_theta_o, float cos_theta_o, float alpha, K_THREAD float* angles)
+{
+    float sin_1 = sin(alpha);
+    float cos_1 = hair_cos_from_sin(sin_1);
+    float sin_2 = 2.0f * sin_1 * cos_1;
+    float cos_2 = sqr(cos_1) - sqr(sin_1);
+    float sin_4 = 2.0f * sin_2 * cos_2;
+    float cos_4 = sqr(cos_2) - sqr(sin_2);
+    angles[0] = sin_theta_o * cos_2 - cos_theta_o * sin_2;
+    angles[1] = fabs(cos_theta_o * cos_2 + sin_theta_o * sin_2);
+    angles[2] = sin_theta_o * cos_1 + cos_theta_o * sin_1;
+    angles[3] = fabs(cos_theta_o * cos_1 - sin_theta_o * sin_1);
+    angles[4] = sin_theta_o * cos_4 + cos_theta_o * sin_4;
+    angles[5] = fabs(cos_theta_o * cos_4 - sin_theta_o * sin_4);
+}
+
+// The shared part of eval and sample: frame, angles, attenuation.
+struct HairChiangCtx {
+    float3 X, Y, Z;
+    float sin_theta_o, cos_theta_o, phi_o, gamma_o, gamma_t;
+    float3 Ap[4];
+    float Ap_energy[4];
+    float angles[6];
+};
+
+K_INLINE HairChiangCtx hair_chiang_ctx(Closure c, float3 wi)
+{
+    HairChiangCtx k;
+    k.Y = c.N;
+    k.X = c.T;
+    k.Z = hair_safe_normalize(cross(k.X, k.Y));
+    float3 lo = make_float3(dot(wi, k.X), dot(wi, k.Y), dot(wi, k.Z));
+    k.sin_theta_o = lo.x;
+    k.cos_theta_o = hair_cos_from_sin(k.sin_theta_o);
+    k.phi_o = atan2(lo.z, lo.y);
+    float eta = c.ior;
+    float sin_theta_t = k.sin_theta_o / eta;
+    float cos_theta_t = hair_cos_from_sin(sin_theta_t);
+    float sin_gamma_o = c.b.y;
+    float cos_gamma_o = hair_cos_from_sin(sin_gamma_o);
+    k.gamma_o = hair_safe_asin(sin_gamma_o);
+    float sin_gamma_t = sin_gamma_o * k.cos_theta_o / sqrt(sqr(eta) - sqr(k.sin_theta_o));
+    float cos_gamma_t = hair_cos_from_sin(sin_gamma_t);
+    k.gamma_t = hair_safe_asin(sin_gamma_t);
+    float tl = 2.0f * cos_gamma_t / cos_theta_t;
+    float3 T = make_float3(exp(-c.f0.x * tl), exp(-c.f0.y * tl), exp(-c.f0.z * tl));
+    hair_attenuation(hair_fresnel_dielectric_cos(k.cos_theta_o * cos_gamma_o, eta), T, k.Ap, k.Ap_energy);
+    hair_alpha_angles(k.sin_theta_o, k.cos_theta_o, c.b.z, k.angles);
+    return k;
+}
+
+K_INLINE float3 hair_chiang_F(Closure c, K_THREAD_REF(HairChiangCtx) k, float sin_theta_i, float cos_theta_i, float phi,
+                              K_OUT(float) pdf)
+{
+    float3 F = zero3();
+    float F_energy = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        float Mp = hair_longitudinal(sin_theta_i, cos_theta_i, k.angles[2 * i], k.angles[2 * i + 1],
+                                     i == 0 ? c.b.x : i == 1 ? 0.25f * c.alpha : 4.0f * c.alpha);
+        float Np = hair_azimuthal(phi, i, c.alpha_y, k.gamma_o, k.gamma_t);
+        F += k.Ap[i] * (Mp * Np);
+        F_energy += k.Ap_energy[i] * Mp * Np;
+    }
+    float Mp = hair_longitudinal(sin_theta_i, cos_theta_i, k.sin_theta_o, k.cos_theta_o, 4.0f * c.alpha);
+    F += k.Ap[3] * (Mp * K_HAIR_1_2PI);
+    F_energy += k.Ap_energy[3] * Mp * K_HAIR_1_2PI;
+    pdf = F_energy;
+    return F;
+}
+
+K_INLINE float3 hair_chiang_eval(Closure c, float3 wi, float3 wo, K_OUT(float) pdf)
+{
+    HairChiangCtx k = hair_chiang_ctx(c, wi);
+    float3 li = make_float3(dot(wo, k.X), dot(wo, k.Y), dot(wo, k.Z));
+    float sin_theta_i = li.x;
+    float cos_theta_i = hair_cos_from_sin(sin_theta_i);
+    float phi = atan2(li.z, li.y) - k.phi_o;
+    return hair_chiang_F(c, k, sin_theta_i, cos_theta_i, phi, pdf);
+}
+
+// `transmit`: Cycles' label (the R lobe reflects, the others transmit).
+K_INLINE bool hair_chiang_sample(Closure c, float3 wi, float u1, float u2, float u3, K_OUT(float3) eval,
+                                 K_OUT(float3) wo, K_OUT(float) pdf, K_OUT(bool) transmit)
+{
+    HairChiangCtx k = hair_chiang_ctx(c, wi);
+    float rz = u3;
+    int p = 0;
+    for (; p < 3; p++) {
+        if (rz < k.Ap_energy[p])
+            break;
+        rz -= k.Ap_energy[p];
+    }
+    rz /= k.Ap_energy[p];
+    float v = c.alpha;
+    if (p == 1)
+        v *= 0.25f;
+    if (p >= 2)
+        v *= 4.0f;
+    float sin_o = k.sin_theta_o, cos_o = k.cos_theta_o;
+    if (p < 3) {
+        sin_o = k.angles[2 * p];
+        cos_o = k.angles[2 * p + 1];
+    }
+    rz = max(rz, 1e-5f);
+    float fac = 1.0f + v * log(rz + (1.0f - rz) * exp(-2.0f / v));
+    float sin_theta_i = -fac * sin_o + hair_cos_from_sin(fac) * cos(2.0f * K_PI * u2) * cos_o;
+    float cos_theta_i = hair_cos_from_sin(sin_theta_i);
+    float phi = p < 3 ? hair_delta_phi(p, k.gamma_o, k.gamma_t) + hair_sample_trimmed_logistic(u1, c.alpha_y)
+                      : 2.0f * K_PI * u1;
+    float phi_i = k.phi_o + phi;
+    eval = hair_chiang_F(c, k, sin_theta_i, cos_theta_i, phi, pdf);
+    // spherical_cos_to_direction(sin_theta_i, phi_i) in the (Y, Z, X) frame.
+    wo = k.Y * (cos_theta_i * cos(phi_i)) + k.Z * (cos_theta_i * sin(phi_i)) + k.X * sin_theta_i;
+    transmit = p != 0;
+    return true;
+}
+
+// Cycles' bsdf_hair_chiang_albedo, for the closure's sample weight.
+K_INLINE float3 hair_chiang_albedo(Closure c, float3 wi)
+{
+    float cos_theta_o = hair_cos_from_sin(dot(wi, c.T));
+    float cos_gamma_o = hair_cos_from_sin(c.b.y);
+    float f = hair_fresnel_dielectric_cos(cos_theta_o * cos_gamma_o, c.ior);
+    float x = c.alpha_y;
+    float scale = (((((0.245f * x) + 5.574f) * x - 10.73f) * x + 2.532f) * x - 0.215f) * x + 5.969f;
+    return make_float3(exp(-sqrt(c.f0.x) * scale), exp(-sqrt(c.f0.y) * scale), exp(-sqrt(c.f0.z) * scale)) +
+           make_float3(f, f, f);
+}
+
+// Old Hair BSDF (bsdf_hair.h): Cycles' fast_* math is approximate; these
+// use the exact functions.
+K_INLINE float3 hair_old_eval(Closure c, float3 wi, float3 wo, K_OUT(float) pdf)
+{
+    pdf = 0.0f;
+    bool refl = c.type == K_CL_HAIR_REFLECTION;
+    if (refl ? dot(c.N, wo) < 0.0f : dot(c.N, wo) >= 0.0f)
+        return zero3();
+    float offset = c.ior, r1 = c.alpha, r2 = c.alpha_y;
+    float3 Tg = c.T;
+    float Iz = dot(Tg, wi);
+    float3 locy = normalize(wi - Tg * Iz);
+    float theta_r = 0.5f * K_PI - hair_safe_acos(Iz);
+    float wo_z = dot(Tg, wo);
+    float3 wo_y = normalize(wo - Tg * wo_z);
+    float theta_i = 0.5f * K_PI - hair_safe_acos(wo_z);
+    float cosphi_i = dot(wo_y, locy);
+    if (0.5f * K_PI - fabs(theta_i) < 0.001f || (refl && cosphi_i < 0.0f))
+        return zero3();
+    float costheta_i = cos(theta_i);
+    float a = atan(((0.5f * K_PI + theta_r) * 0.5f - offset) / r1);
+    float b = atan(((-0.5f * K_PI + theta_r) * 0.5f - offset) / r1);
+    float t = (theta_i + theta_r) * 0.5f - offset;
+    float theta_pdf = r1 / (2.0f * (t * t + r1 * r1) * (a - b) * costheta_i);
+    float phi_pdf;
+    if (refl) {
+        float phi_i = hair_safe_acos(cosphi_i) / r2;
+        phi_i = fabs(phi_i) < K_PI ? phi_i : K_PI;
+        phi_pdf = cos(phi_i * 0.5f) * 0.25f / r2;
+    } else {
+        float c_TT = 2.0f * atan(0.5f * K_PI / r2);
+        float q = K_PI - fabs(hair_safe_acos(cosphi_i));
+        phi_pdf = r2 / (c_TT * (q * q + r2 * r2));
+    }
+    pdf = phi_pdf * theta_pdf;
+    return make_float3(pdf, pdf, pdf);
+}
+
+K_INLINE bool hair_old_sample(Closure c, float3 wi, float u1, float u2, K_OUT(float3) eval, K_OUT(float3) wo,
+                              K_OUT(float) pdf)
+{
+    bool refl = c.type == K_CL_HAIR_REFLECTION;
+    float offset = c.ior, r1 = c.alpha, r2 = c.alpha_y;
+    float3 Tg = c.T;
+    float Iz = dot(Tg, wi);
+    float3 locy = normalize(wi - Tg * Iz);
+    float3 locx = cross(locy, Tg);
+    float theta_r = 0.5f * K_PI - hair_safe_acos(Iz);
+    float a = atan(((0.5f * K_PI + theta_r) * 0.5f - offset) / r1);
+    float b = atan(((-0.5f * K_PI + theta_r) * 0.5f - offset) / r1);
+    float t = r1 * tan(u1 * (a - b) + b);
+    float theta_i = 2.0f * (t + offset) - theta_r;
+    float costheta_i = cos(theta_i), sintheta_i = sin(theta_i);
+    float phi, phi_pdf;
+    if (refl) {
+        phi = 2.0f * hair_safe_asin(1.0f - 2.0f * u2) * r2;
+        phi_pdf = cos(phi * 0.5f) * 0.25f / r2;
+    } else {
+        float c_TT = 2.0f * atan(0.5f * K_PI / r2);
+        float q = r2 * tan(c_TT * (u2 - 0.5f));
+        phi = q + K_PI;
+        phi_pdf = r2 / (c_TT * (q * q + r2 * r2));
+    }
+    float theta_pdf = r1 / (2.0f * (t * t + r1 * r1) * (a - b) * costheta_i);
+    wo = locy * (cos(phi) * costheta_i) - locx * (sin(phi) * costheta_i) + Tg * sintheta_i;
+    pdf = fabs(phi_pdf * theta_pdf);
+    if (0.5f * K_PI - fabs(theta_i) < 0.001f)
+        pdf = 0.0f;
+    eval = make_float3(pdf, pdf, pdf);
+    return true;
+}
+
+K_INLINE float3 closure_extra_eval(const K_GLOBAL float* lut, Closure c, float3 wi, float3 wo, K_OUT(float) pdf)
+{
+    pdf = 0.0f;
+    float v = 0.0f;
+    if (K_HAS2(K_FEAT2_HAIR) && c.type >= K_CL_HAIR_CHIANG)
+        return c.type == K_CL_HAIR_CHIANG ? hair_chiang_eval(c, wi, wo, pdf) : hair_old_eval(c, wi, wo, pdf);
+    if (c.type == K_CL_TRANSPARENT_PASS)
+        return zero3();
+    if (c.type == K_CL_THIN_GLASS_T) {
+        Closure g = c;
+        g.type = K_CL_GGX;
+        return microfacet_eval(lut, g, reflect3(wi, c.N), wo, pdf);
+    }
+    if (c.type == K_CL_TRANSLUCENT) {
+        v = max(-dot(c.N, wo), 0.0f) * K_INV_PI;
+        pdf = v;
+    } else if (c.type == K_CL_OREN_NAYAR || c.type == K_CL_ROUGH_TRANSLUCENT) {
+        float3 w = c.type == K_CL_ROUGH_TRANSLUCENT ? reflect3(wi, c.N) : wi;
+        float cosNO = dot(c.N, wo);
+        if (!(cosNO > 0.0f))
+            return zero3();
+        pdf = cosNO * K_INV_PI;
+        return oren_nayar_intensity(c, w, wo);
+    } else if (c.type == K_CL_DIFFUSE_TOON || c.type == K_CL_GLOSSY_TOON) {
+        float cosNO = dot(c.N, wo), cosRO;
+        if (c.type == K_CL_DIFFUSE_TOON) {
+            if (!(cosNO >= 0.0f))
+                return zero3();
+            cosRO = cosNO;
+        } else {
+            float cosNI = dot(c.N, wi);
+            if (!(cosNI > 0.0f && cosNO > 0.0f))
+                return zero3();
+            cosRO = dot(c.N * (2.0f * cosNI) - wi, wo);
+        }
+        float angle = acos(kclamp(max(cosRO, 0.0f), -1.0f, 1.0f));
+        float sample_angle = min(c.alpha + c.alpha_y, 0.5f * K_PI);
+        if (!(angle < sample_angle))
+            return zero3();
+        pdf = (0.5f * K_INV_PI) / one_minus_cos(sample_angle);
+        v = pdf * toon_intensity(c.alpha, c.alpha_y, angle);
+    } else if (c.type == K_CL_VELVET) {
+        float cosNI = dot(c.N, wi), cosNO = dot(c.N, wo);
+        if (!(cosNI > 0.0f && cosNO > 0.0f))
+            return zero3();
+        v = velvet_value(c.alpha, c.N, wi, wo, cosNI, cosNO);
+        if (v < 0.0f)
+            return zero3();
+        pdf = 0.5f * K_INV_PI;
+    } else if (c.type == K_CL_ASHIKHMIN_SHIRLEY) {
+        v = ashikhmin_shirley_eval(c, wi, wo, pdf);
+    }
+    return make_float3(v, v, v);
+}
+
+// Samples the closures above; false when no valid direction.
+K_INLINE bool closure_extra_sample(const K_GLOBAL float* lut, Closure c, float3 Ng, float3 wi, float u1, float u2,
+                                   float u3, K_OUT(float3) eval, K_OUT(float3) wo, K_OUT(float) pdf,
+                                   K_OUT(bool) singular)
+{
+    singular = false;
+    float v = 0.0f;
+    if (c.type == K_CL_TRANSPARENT_PASS) {
+        wo = -wi;
+        pdf = 1e6f;
+        eval = make_float3(1e6f, 1e6f, 1e6f);
+        singular = true;
+        return true;
+    }
+    if (c.type == K_CL_THIN_GLASS_T) {
+        if (roughness_is_almost_specular(c.alpha, c.alpha_y)) {
+            wo = -wi;
+            pdf = 1e6f;
+            eval = make_float3(1e6f, 1e6f, 1e6f);
+            singular = true;
+            return true;
+        }
+        Closure g = c;
+        g.type = K_CL_GGX;
+        return microfacet_sample(lut, g, -Ng, reflect3(wi, c.N), u1, u2, u3, eval, wo, pdf, singular);
+    }
+    if (c.type == K_CL_TRANSLUCENT) {
+        wo = sample_cos_hemisphere(-c.N, u1, u2, pdf);
+        if (!(dot(Ng, wo) < 0.0f))
+            return false;
+        v = pdf;
+    } else if (c.type == K_CL_OREN_NAYAR || c.type == K_CL_ROUGH_TRANSLUCENT) {
+        bool rt = c.type == K_CL_ROUGH_TRANSLUCENT;
+        wo = sample_cos_hemisphere(c.N, u1, u2, pdf);
+        if (!(dot(rt ? -Ng : Ng, wo) > 0.0f))
+            return false;
+        eval = oren_nayar_intensity(c, rt ? reflect3(wi, c.N) : wi, wo);
+        return true;
+    } else if (c.type == K_CL_DIFFUSE_TOON || c.type == K_CL_GLOSSY_TOON) {
+        float3 axis = c.N;
+        if (c.type == K_CL_GLOSSY_TOON) {
+            float cosNI = dot(c.N, wi);
+            if (!(cosNI > 0.0f))
+                return false;
+            axis = c.N * (2.0f * cosNI) - wi;
+        }
+        float sample_angle = min(c.alpha + c.alpha_y, 0.5f * K_PI);
+        float cos_t;
+        wo = sample_uniform_cone(axis, one_minus_cos(sample_angle), u1, u2, cos_t, pdf);
+        if (!(dot(Ng, wo) > 0.0f) || (c.type == K_CL_GLOSSY_TOON && !(dot(c.N, wo) > 0.0f)))
+            return false;
+        v = pdf * toon_intensity(c.alpha, c.alpha_y, acos(kclamp(cos_t, -1.0f, 1.0f)));
+    } else if (c.type == K_CL_VELVET) {
+        // Uniform hemisphere (Cycles' sample_uniform_hemisphere).
+        float2 d = sample_disk(u1, u2);
+        float z = 1.0f - dot(d, d);
+        d = d * sqrt(max(z + 1.0f, 0.0f));
+        float3 X, Y;
+        make_basis(c.N, X, Y);
+        wo = X * d.x + Y * d.y + c.N * z;
+        pdf = 0.5f * K_INV_PI;
+        if (!(dot(Ng, wo) > 0.0f))
+            return false;
+        float cosNI = dot(c.N, wi), cosNO = dot(c.N, wo);
+        if (!(cosNI > 1e-5f))
+            return false;
+        v = velvet_value(c.alpha, c.N, wi, wo, cosNI, cosNO);
+        if (v < 0.0f)
+            return false;
+    } else if (c.type == K_CL_ASHIKHMIN_SHIRLEY) {
+        float3 N = c.N;
+        if (!(dot(N, wi) > 0.0f))
+            return false;
+        float n_x = as_exponent(c.alpha), n_y = as_exponent(c.alpha_y);
+        float3 X, Y;
+        if (n_x == n_y)
+            make_basis(N, X, Y);
+        else
+            make_basis_tangent(N, c.T, X, Y);
+        float phi, cos_theta;
+        if (n_x == n_y) {
+            phi = 2.0f * K_PI * u1;
+            cos_theta = pow(u2, 1.0f / (n_x + 1.0f));
+        } else if (u1 < 0.25f) {
+            as_first_quadrant(n_x, n_y, 4.0f * u1, u2, phi, cos_theta);
+        } else if (u1 < 0.5f) {
+            as_first_quadrant(n_x, n_y, 4.0f * (0.5f - u1), u2, phi, cos_theta);
+            phi = K_PI - phi;
+        } else if (u1 < 0.75f) {
+            as_first_quadrant(n_x, n_y, 4.0f * (u1 - 0.5f), u2, phi, cos_theta);
+            phi = K_PI + phi;
+        } else {
+            as_first_quadrant(n_x, n_y, 4.0f * (1.0f - u1), u2, phi, cos_theta);
+            phi = 2.0f * K_PI - phi;
+        }
+        float sin_theta = sqrt(max(1.0f - cos_theta * cos_theta, 0.0f));
+        float3 H = X * (sin_theta * cos(phi)) + Y * (sin_theta * sin(phi)) + N * cos_theta;
+        float HdotI = dot(H, wi);
+        if (HdotI < 0.0f)
+            H = -H;
+        wo = H * (2.0f * HdotI) - wi;
+        if (dot(Ng, wo) < 0.0f)
+            return false;
+        if (max(c.alpha, c.alpha_y) <= 1e-4f) {
+            pdf = 1e6f;
+            eval = make_float3(1e6f, 1e6f, 1e6f);
+            singular = true;
+            return true;
+        }
+        v = ashikhmin_shirley_eval(c, wi, wo, pdf);
+    }
+    eval = make_float3(v, v, v);
+    return true;
+}
+
 // One closure's eval (without weight) and pdf.
 K_INLINE float3 closure_eval(const K_GLOBAL float* lut, float3 N_smooth, Closure c, float3 wi, float3 wo,
                              K_OUT(float) pdf)
@@ -889,7 +1803,9 @@ K_INLINE float3 closure_eval(const K_GLOBAL float* lut, float3 N_smooth, Closure
     if (K_HAS(K_FEAT_SHEEN) && c.type == K_CL_SHEEN) {
         float v = sheen_eval(c.N, c.alpha, c.alpha_y, wi, wo, pdf);
         e = make_float3(v, v, v);
-    } else if (!K_HAS(K_FEAT_MICROFACET) || c.type == K_CL_LAMBERT) {
+    } else if (K_HAS(K_FEAT_CL_EXTRA) && c.type >= K_CL_THIN_GLASS_T) {
+        e = closure_extra_eval(lut, c, wi, wo, pdf);
+    } else if (!K_HAS(K_FEAT_MICROFACET | K_FEAT_CL_EXTRA) || c.type == K_CL_LAMBERT) {
         float cos_NO = max(dot(c.N, wo), 0.0f);
         pdf = cos_NO * K_INV_PI;
         e = make_float3(pdf, pdf, pdf);
@@ -952,10 +1868,46 @@ K_INLINE float3 bsdf_eval(Bsdf b, K_THREAD_REF(ClosureList) L, float3 wi, float3
 // the combined pdf; for a delta lobe only that lobe counts and `singular`
 // is set. Returns false if the sample is invalid. The subsurface lobe owns
 // the top of u0's range (bsdf_picks_subsurface); the caller handles it.
+// Cycles' Filter Glossy (bsdf_blur, bsdf_microfacet_blur): every microfacet
+// lobe gets at least roughness r in alpha, after setup, without recomputing
+// its sample weight or energy terms (Cycles does not either).
+K_INLINE void bsdf_blur(K_OUT(Bsdf) b, K_OUT(ClosureList) L, float r)
+{
+    b.coat.alpha = max(b.coat.alpha, r);
+    b.coat.alpha_y = max(b.coat.alpha_y, r);
+    b.metal.alpha = max(b.metal.alpha, r);
+    b.metal.alpha_y = max(b.metal.alpha_y, r);
+    b.glass.alpha = max(b.glass.alpha, r);
+    b.glass.alpha_y = max(b.glass.alpha_y, r);
+    b.spec.alpha = max(b.spec.alpha, r);
+    b.spec.alpha_y = max(b.spec.alpha_y, r);
+    if (K_HAS(K_FEAT_CLOSURE_LIST))
+        for (uint k = 0u; k < L.n; k++) {
+            if (L.cl[k].type == K_CL_GGX || L.cl[k].type == K_CL_GGX_GLASS || L.cl[k].type == K_CL_GGX_REFRACTION ||
+                L.cl[k].type == K_CL_THIN_GLASS_T || L.cl[k].type == K_CL_ASHIKHMIN_SHIRLEY) {
+                L.cl[k].alpha = max(L.cl[k].alpha, r);
+                L.cl[k].alpha_y = max(L.cl[k].alpha_y, r);
+            } else if (K_HAS2(K_FEAT2_HAIR) && L.cl[k].type == K_CL_HAIR_CHIANG) {
+                L.cl[k].alpha = max(L.cl[k].alpha, r);
+                L.cl[k].alpha_y = max(L.cl[k].alpha_y, r);
+                L.cl[k].b.x = max(L.cl[k].b.x, r);
+            }
+        }
+}
+
+// `diffuse`: the sampled lobe is diffuse (Lambert or sheen; Cycles'
+// LABEL_DIFFUSE), for the caustics toggles. `transparent`: the lobe is
+// K_CL_TRANSPARENT_PASS (Cycles' LABEL_TRANSPARENT), also singular.
+// `label`: 0 when reflection or transmission is the side of Ng wo is on,
+// else 1 reflection, 2 transmission (the hair closures' labels).
 K_INLINE bool bsdf_sample(Bsdf b, K_THREAD_REF(ClosureList) L, float3 wi, float u0, float u1, float u2, K_OUT(float3) eval,
-                          K_OUT(float3) wo, K_OUT(float) pdf, K_OUT(bool) singular)
+                          K_OUT(float3) wo, K_OUT(float) pdf, K_OUT(bool) singular, K_OUT(bool) diffuse,
+                          K_OUT(bool) transparent, K_OUT(uint) label)
 {
     singular = false;
+    diffuse = false;
+    transparent = false;
+    label = 0u;
     float sum_sw = bsdf_sum_sample_weight(b, L);
     if (!(sum_sw > 0.0f))
         return false;
@@ -996,6 +1948,10 @@ K_INLINE bool bsdf_sample(Bsdf b, K_THREAD_REF(ClosureList) L, float3 wi, float 
         return false;
     Closure c = in_list ? L.cl[pick] : bsdf_lobe(b, pick);
     float u_lobe = saturatef((r - pick_start) / pick_sw);
+    diffuse = c.type == K_CL_LAMBERT || c.type == K_CL_SHEEN ||
+              (K_HAS(K_FEAT_CL_EXTRA) && (c.type == K_CL_TRANSLUCENT || c.type == K_CL_OREN_NAYAR ||
+                                          c.type == K_CL_ROUGH_TRANSLUCENT || c.type == K_CL_DIFFUSE_TOON ||
+                                          c.type == K_CL_VELVET));
 
     float3 e;
     float p;
@@ -1003,7 +1959,22 @@ K_INLINE bool bsdf_sample(Bsdf b, K_THREAD_REF(ClosureList) L, float3 wi, float 
         if (!sheen_sample(c.N, b.Ng, c.alpha, c.alpha_y, wi, u1, u2, wo, p))
             return false;
         e = make_float3(p, p, p);
-    } else if (!K_HAS(K_FEAT_MICROFACET) || c.type == K_CL_LAMBERT) {
+    } else if (K_HAS2(K_FEAT2_HAIR) && K_HAS(K_FEAT_CL_EXTRA) && c.type >= K_CL_HAIR_CHIANG) {
+        bool tr = false;
+        if (c.type == K_CL_HAIR_CHIANG)
+            hair_chiang_sample(c, wi, u1, u2, u_lobe, e, wo, p, tr);
+        else {
+            hair_old_sample(c, wi, u1, u2, e, wo, p);
+            tr = c.type == K_CL_HAIR_TRANSMISSION;
+        }
+        label = tr ? 2u : 1u;
+    } else if (K_HAS(K_FEAT_CL_EXTRA) && c.type >= K_CL_THIN_GLASS_T) {
+        bool sing = false;
+        if (!closure_extra_sample(b.lut, c, b.Ng, wi, u1, u2, u_lobe, e, wo, p, sing))
+            return false;
+        singular = sing;
+        transparent = c.type == K_CL_TRANSPARENT_PASS;
+    } else if (!K_HAS(K_FEAT_MICROFACET | K_FEAT_CL_EXTRA) || c.type == K_CL_LAMBERT) {
         float2 d = sample_disk(u1, u2);
         float3 X, Y;
         make_basis(c.N, X, Y);
@@ -1019,7 +1990,9 @@ K_INLINE bool bsdf_sample(Bsdf b, K_THREAD_REF(ClosureList) L, float3 wi, float 
             return false;
         singular = sing;
     }
-    e = e * bump_shadowing_term(b.N_smooth, c, wo, false);
+    // Cycles skips the bump term for transmission samples.
+    if (!K_HAS(K_FEAT_CL_EXTRA) || dot(b.Ng, wo) >= 0.0f)
+        e = e * bump_shadowing_term(b.N_smooth, c, wo, false);
     if (!(p > 0.0f))
         return false;
 

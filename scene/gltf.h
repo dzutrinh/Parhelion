@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace helios {
+namespace parhelion {
 
 // Loads a glTF 2.0 file (.glb, or .gltf with external or base64 buffers)
 // into `scene`, replacing its meshes, instances, materials, textures,
@@ -31,4 +31,4 @@ bool load_gltf(const std::string& path, Scene& scene, std::string* error = nullp
 bool load_environment(const std::string& path, float strength, Environment& env,
                       std::string* error = nullptr);
 
-} // namespace helios
+} // namespace parhelion

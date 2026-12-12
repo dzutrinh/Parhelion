@@ -41,7 +41,7 @@
     "width": 1.0
   },
   "seed": 0,
-  "materials": "original Cycles node graphs (needs M5 steps 4-8 for HELIOS)",
+  "materials": "original Cycles node graphs (needs M5 steps 4-8 for PARHELION)",
   "blender_version": "5.2.3 LTS",
   "source": "Classroom by Christophe Seux, Blender Benchmark 2.0 (CC0)",
   "demo_changes": [
@@ -92,7 +92,7 @@
     "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
     "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
     "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
-    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
   },
   "graphs": {
     "format": 1,
@@ -1623,7 +1623,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -3295,7 +3295,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_brownWood.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_brownWood.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -5198,7 +5198,7 @@
                   ],
                   "file_format": "PNG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_frostedGlass.png"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_frostedGlass.png"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -6810,7 +6810,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -7239,7 +7239,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -7628,7 +7628,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_wallPaint.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_wallPaint.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -7718,7 +7718,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -9326,7 +9326,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/cork.jpg"
+                  "file": "../../../external/scenes/classroom/textures/cork.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -9533,7 +9533,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/childDrawing/childDrawing_04.jpg"
+                  "file": "../../../external/scenes/classroom/textures/childDrawing/childDrawing_04.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -11549,7 +11549,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/childDrawing/childDrawing_03.jpg"
+                  "file": "../../../external/scenes/classroom/textures/childDrawing/childDrawing_03.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -11719,7 +11719,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/childDrawing/childDrawing_06.jpg"
+                  "file": "../../../external/scenes/classroom/textures/childDrawing/childDrawing_06.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -11889,7 +11889,7 @@
                   ],
                   "file_format": "PNG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/childDrawing/childDrawing_08.png"
+                  "file": "../../../external/scenes/classroom/textures/childDrawing/childDrawing_08.png"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -12059,7 +12059,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/childDrawing/childDrawing_05.jpg"
+                  "file": "../../../external/scenes/classroom/textures/childDrawing/childDrawing_05.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -12229,7 +12229,7 @@
                   ],
                   "file_format": "PNG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/childDrawing/childDrawing_07.png"
+                  "file": "../../../external/scenes/classroom/textures/childDrawing/childDrawing_07.png"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -12399,7 +12399,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/childDrawing/childDrawing_01.jpg"
+                  "file": "../../../external/scenes/classroom/textures/childDrawing/childDrawing_01.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -12697,7 +12697,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -13204,7 +13204,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -15050,7 +15050,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_leather.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_leather.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -15499,7 +15499,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/woodPlanks.jpg"
+                  "file": "../../../external/scenes/classroom/textures/woodPlanks.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -21133,7 +21133,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -21400,7 +21400,7 @@
                   ],
                   "file_format": "PNG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/blackBoard.png"
+                  "file": "../../../external/scenes/classroom/textures/blackBoard.png"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -24984,7 +24984,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -28227,7 +28227,7 @@
                   ],
                   "file_format": "PNG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/ceilingAirVent_AO.png"
+                  "file": "../../../external/scenes/classroom/textures/ceilingAirVent_AO.png"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -30228,7 +30228,7 @@
                   ],
                   "file_format": "PNG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/europeMap.png"
+                  "file": "../../../external/scenes/classroom/textures/europeMap.png"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -30407,7 +30407,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_woodFloor.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_woodFloor.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -32655,7 +32655,7 @@
                   ],
                   "file_format": "PNG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/ceiling_AO.png"
+                  "file": "../../../external/scenes/classroom/textures/ceiling_AO.png"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -32772,7 +32772,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_wallPaint.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_wallPaint.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",
@@ -32862,7 +32862,7 @@
                   ],
                   "file_format": "JPEG",
                   "packed": false,
-                  "file": "../../../external/scenes/classroom/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
+                  "file": "../../../external/scenes/classroom/textures/_baseTextures/base_paintedPlasterWall.jpg"
                 },
                 "texture_mapping": {
                   "vector_type": "POINT",

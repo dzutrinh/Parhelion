@@ -1,0 +1,18 @@
+schema_version = "1.0.0"
+
+id = "parhelion"
+version = "0.6.0"
+name = "Parhelion"
+tagline = "Render Cycles scenes with the Parhelion Metal path tracer"
+maintainer = "Parhelion authors"
+type = "add-on"
+
+blender_version_min = "5.3.0"
+
+# The add-on's Python imports bpy, so it is GPL (docs/PLAN.md D24).
+license = ["SPDX:GPL-3.0-or-later"]
+
+platforms = ["macos-arm64"]
+
+[permissions]
+files = "Exports scenes to temp files and runs the Parhelion renderer"

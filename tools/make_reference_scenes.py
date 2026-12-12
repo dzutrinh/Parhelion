@@ -1,4 +1,4 @@
-"""Build HELIOS reference scenes, export them to glTF and render Cycles ground truth.
+"""Build PARHELION reference scenes, export them to glTF and render Cycles ground truth.
 
 Run (headless, Blender 5.2):
     /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
@@ -11,7 +11,7 @@ Outputs (tests/scenes/):
     textures/*.png             procedural 8-bit textures of the `textures` scene
     <name>.glb                 scene geometry, materials, camera (+Y up)
     <name>_cycles.exr          Cycles reference (f32 RGB, ZIP), unless --no-render
-    <name>.json                everything HELIOS needs to reproduce the render
+    <name>.json                everything PARHELION needs to reproduce the render
     blend/<name>.blend         the Blender scene with its Cycles settings, paths relative
                                (--blend-only writes just these and leaves the files above alone)
     <name>_cycles_passes.exr   --pass-refs only: Cycles' Depth, Position, Normal and denoising
@@ -27,6 +27,7 @@ Blender (Z-up) as blender = (x, -z, y); the glTF exporter with +Y up applies the
 
 import json
 import math
+import os
 import random
 import struct
 import sys
@@ -73,14 +74,52 @@ SCENES = {
     # M5 step 3: node graph inputs; exports mesh attributes for the graphs (export_scene.prepare_attributes)
     "nodes_inputs": dict(res=(1800, 800), samples=256, export_lights=False, export_tangents=True,
                          attributes=True),
+    # M5 step 4: closure nodes, Mix and Add Shader, Principled extras (build_nodes_closures)
+    "nodes_closures": dict(res=(900, 1080), samples=2048, export_lights=True, export_tangents=True),
+    # M5 step 5: procedural textures, colour and vector nodes (build_nodes_textures)
+    "nodes_textures": dict(res=(1200, 700), samples=1024, export_lights=True, export_tangents=True),
+    # M5 step 6: path and neighbourhood inputs, Bump (build_nodes_context)
+    "nodes_context": dict(res=(1200, 620), samples=1024, export_lights=True, export_tangents=True,
+                          attributes=True),
+    # M5 step 7: the world as a node graph (build_nodes_world)
+    "nodes_world": dict(res=(1000, 600), samples=1024, export_lights=True, export_tangents=False),
+    # M5 step 8: lights with a size, spread, IES profile or node graph (build_lights_sized)
+    "lights_sized": dict(res=(1000, 600), samples=1024, export_lights=True, export_tangents=False,
+                         cycles=dict(caustics_reflective=False, caustics_refractive=False)),
+    # M5 sky step: Sky Texture, Preetham and Single Scattering (build_nodes_sky)
+    "nodes_sky": dict(res=(1000, 600), samples=1024, export_lights=True, export_tangents=False),
+    # Step 8b: Sky Texture, Multiple Scattering, approximate (build_nodes_sky_ms)
+    "nodes_sky_ms": dict(res=(1000, 600), samples=1024, export_lights=True, export_tangents=False),
+    # M5 step 7: volume node graphs (build_nodes_volumes)
+    "nodes_volumes": dict(res=(1000, 560), samples=1024, export_lights=True, export_tangents=False,
+                          volume_bounces=4),
     # Ray Tracing in One Weekend series (raytracing.github.io), final scene of each book
     "rtiow_cover": dict(res=(960, 540), samples=2048, export_lights=True, export_tangents=False),
     "rtnw_final": dict(res=(800, 800), samples=4096, export_lights=True, export_tangents=False,
                        volume_bounces=8),
     "rtrol_cornell": dict(res=(600, 600), samples=4096, export_lights=True, export_tangents=False),
+    # Caustics (docs/PLAN.md 3.11): one scene, each variant with one of Cycles' caustics controls.
+    "caustics": dict(res=(640, 480), samples=2048, export_lights=True, export_tangents=False),
+    "caustics_filter": dict(res=(640, 480), samples=2048, export_lights=True, export_tangents=False,
+                            cycles=dict(blur_glossy=1.0)),
+    "caustics_clamp": dict(res=(640, 480), samples=2048, export_lights=True, export_tangents=False,
+                           cycles=dict(sample_clamp_direct=4.0, sample_clamp_indirect=0.5)),
+    "caustics_off": dict(res=(640, 480), samples=2048, export_lights=True, export_tangents=False,
+                         cycles=dict(caustics_reflective=False, caustics_refractive=False)),
+    "caustics_norefl": dict(res=(640, 480), samples=2048, export_lights=True, export_tangents=False,
+                            cycles=dict(caustics_reflective=False)),
+    # Depth of field (docs/PLAN.md 3.12): round aperture at a focus distance; 5 blades, rotation,
+    # anamorphic ratio and a focus object (build_dof).
+    "dof": dict(res=(640, 400), samples=2048, export_lights=True, export_tangents=False),
+    "dof_blades": dict(res=(640, 400), samples=2048, export_lights=True, export_tangents=False),
+    # M5 step 9: a node-heavy still, every material a procedural graph (build_production_nodes);
+    # caustics off: a sun through glossy and glass lobes would need far more samples
+    "production_nodes": dict(res=(1280, 720), samples=1024, export_lights=True, export_tangents=True,
+                             cycles=dict(caustics_reflective=False, caustics_refractive=False)),
 }
 HDRI_SCENES = ("hdri_spheres", "material_grid", "textures", "advanced", "sheen", "carpaint", "subsurface",
-               "production")
+               "production", "nodes_closures", "nodes_textures", "nodes_context", "nodes_world", "dof",
+               "dof_blades")
 MAX_BOUNCES = 8
 
 
@@ -977,7 +1016,7 @@ def volume_material(name, color=(0.5, 0.5, 0.5), density=1.0, absorption_color=(
                     anisotropy=0.0, emission_color=(1.0, 1.0, 1.0), emission_strength=0.0, surface=None):
     """Material with a Principled Volume (Cycles svm_node_principled_volume); `surface`: None for
     a volume-only material (no surface shader), else Principled BSDF overrides as for principled().
-    The volume inputs go into MAT_RECORDS[name]["helios_volume"], which HELIOS reads (glTF has
+    The volume inputs go into MAT_RECORDS[name]["parhelion_volume"], which PARHELION reads (glTF has
     no participating media)."""
     m, bsdf = principled(name, **(surface or {}))
     nt = m.node_tree
@@ -992,15 +1031,15 @@ def volume_material(name, color=(0.5, 0.5, 0.5), density=1.0, absorption_color=(
     nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
     if surface is None:
         nt.nodes.remove(bsdf)
-    MAT_RECORDS[name]["helios_volume"] = dict(
+    MAT_RECORDS[name]["parhelion_volume"] = dict(
         no_surface=surface is None, color=list(color), density=density,
         absorption_color=list(absorption_color), anisotropy=anisotropy,
         emission_color=list(emission_color), emission_strength=emission_strength,
         inputs_read_back={k: _jsonable(vol.inputs[k].default_value) for k in vals})
     if surface is None:
         MAT_RECORDS[name]["unrepresentable_in_gltf"].append(
-            "volume-only material (no surface shader): the glTF material is a placeholder; HELIOS reads "
-            "helios_volume and treats the mesh as the boundary of the medium")
+            "volume-only material (no surface shader): the glTF material is a placeholder; PARHELION reads "
+            "parhelion_volume and treats the mesh as the boundary of the medium")
     m.cycles.volume_interpolation = "LINEAR"
     return m
 
@@ -1041,7 +1080,7 @@ def build_volumes():
     black_world(sc)
     zero_terminator_offsets(sc)
     return sc, dict(hdri=None, world_color=[0.0, 0.0, 0.0], world_strength=0.0,
-                    materials_note="Principled BSDF (GGX) surfaces; Principled Volume media (helios_volume)",
+                    materials_note="Principled BSDF (GGX) surfaces; Principled Volume media (parhelion_volume)",
                     extra=dict(layout=dict(fog="volume-only cube 1.2 m at (-1.7, 0.61, 0)",
                                            amber="glass sphere r 0.6 + absorbing volume",
                                            smoke="volume-only emissive sphere r 0.55",
@@ -1054,7 +1093,7 @@ VOLUME_GRID_VOXEL = 0.1
 
 def volume_grid_values():
     """Coarse cloud on purpose: a soft blob times a 3-voxel checker (sharp steps show any
-    misalignment between HELIOS's and Cycles' voxel positions). numpy array [x, y, z]."""
+    misalignment between PARHELION's and Cycles' voxel positions). numpy array [x, y, z]."""
     import numpy as np
     nx, ny, nz = VOLUME_GRID_DIMS
     i, j, k = np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij")
@@ -1068,8 +1107,8 @@ def volume_grid_values():
 def add_grid_volume(sc, name, mat, vals, voxel, location_bl, stem):
     """OpenVDB density grid `vals` (numpy [x, y, z], Blender axes, voxel size `voxel`, index (0,0,0) at
     location_bl): writes OUT/<stem>.vdb for Cycles and OUT/<stem>_density.raw (float32, x fastest)
-    for HELIOS, adds the Volume object, and a box mesh hidden in Cycles that carries `mat` as the
-    medium's boundary in glTF. Records the grid in MAT_RECORDS[mat.name]["helios_volume"]["grid"]."""
+    for PARHELION, adds the Volume object, and a box mesh hidden in Cycles that carries `mat` as the
+    medium's boundary in glTF. Records the grid in MAT_RECORDS[mat.name]["parhelion_volume"]["grid"]."""
     import openvdb
     vals = vals.astype("float32")
     vdb_path = OUT / f"{stem}.vdb"
@@ -1096,7 +1135,7 @@ def add_grid_volume(sc, name, mat, vals, voxel, location_bl, stem):
     G = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))   # glTF point -> Blender point
     world_to_index_gl = index_to_world_bl.inverted() @ G
 
-    # HELIOS boundary: the index box [-1, n] (values are zero outside [0, n-1]).
+    # PARHELION boundary: the index box [-1, n] (values are zero outside [0, n-1]).
     lo = index_to_world_bl @ Vector((-1.0, -1.0, -1.0))
     hi = index_to_world_bl @ Vector((nx, ny, nz))
     lo_gl, hi_gl = bl2gl(lo), bl2gl(hi)
@@ -1117,7 +1156,7 @@ def add_grid_volume(sc, name, mat, vals, voxel, location_bl, stem):
             faces.append(oriented(pts, tuple(n)))
     bounds = add_mesh_object(sc, name + "Bounds", faces, mat)
     bounds.hide_render = True     # Cycles renders the volume object; glTF gets the box
-    MAT_RECORDS[mat.name]["helios_volume"]["grid"] = dict(
+    MAT_RECORDS[mat.name]["parhelion_volume"]["grid"] = dict(
         file=raw_path.name, vdb=vdb_path.name, dims=[int(d) for d in vals.shape], format="float32 little-endian, x fastest",
         world_to_index=[list(r) for r in world_to_index_gl],
         note="world_to_index maps glTF world coordinates to index space; value (i, j, k) sits at index "
@@ -1127,8 +1166,8 @@ def add_grid_volume(sc, name, mat, vals, voxel, location_bl, stem):
 
 def build_volume_grid():
     """Heterogeneous medium: a 20 x 16 x 20 OpenVDB density grid (voxel 0.1 m) above a floor, lit
-    by a sun and an emissive quad; black world, 2 volume bounces. Cycles reads the .vdb; HELIOS
-    reads the same values as raw float32 (x fastest) through helios_volume.grid, with a box mesh
+    by a sun and an emissive quad; black world, 2 volume bounces. Cycles reads the .vdb; PARHELION
+    reads the same values as raw float32 (x fastest) through parhelion_volume.grid, with a box mesh
     (hidden in Cycles) carrying the volume-only material as the medium's boundary."""
     sc = new_empty_file()
     MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
@@ -1326,7 +1365,7 @@ def build_production():
     return sc, dict(hdri=HDRI_DST.name, world_color=None, world_strength=0.15,
                     materials_note="Principled BSDF (GGX): car paint with flakes (add_flakes), random-walk "
                                    "subsurface, thin film, anisotropy, glass with an absorbing volume; "
-                                   "Principled Volume haze and a VDB smoke plume (helios_volume)",
+                                   "Principled Volume haze and a VDB smoke plume (parhelion_volume)",
                     extra=dict(layout=dict(
                         set="floor 7 x 8.5 m (checker), ceiling y = 3.6, back wall z = -2.5, left wall x = -3 with a window "
                             "y 1.2..2.8, z -1.6..0.2; sun through the window",
@@ -1335,7 +1374,7 @@ def build_production():
 
 
 def add_flakes(m, bsdf, scale, density, spread, roughness, color):
-    """HELIOS car-paint flakes as Cycles nodes (kernel/shading.h): Voronoi F1 (3D, Euclidean,
+    """PARHELION car-paint flakes as Cycles nodes (kernel/shading.h): Voronoi F1 (3D, Euclidean,
     randomness 1) of Object coordinates * scale; cells with random red < density are metal
     flakes with normal normalize(N + spread * (2 * cell colour - 1)); the coat keeps N."""
     nt = m.node_tree
@@ -1394,7 +1433,7 @@ def add_flakes(m, bsdf, scale, density, spread, roughness, color):
     L(lt.outputs["Value"], mixr.inputs["Factor"], "flake mask -> Mix (float) Factor")
     L(mixr.outputs[0], bsdf.inputs["Roughness"], "Mix -> Roughness")
     L(geo.outputs["Normal"], bsdf.inputs["Coat Normal"], "Geometry Normal -> Coat Normal")
-    MAT_RECORDS[m.name]["helios_flakes"] = dict(scale=scale, density=density, spread=spread,
+    MAT_RECORDS[m.name]["parhelion_flakes"] = dict(scale=scale, density=density, spread=spread,
                                                 roughness=roughness, color=list(color))
 
 
@@ -1421,7 +1460,7 @@ def build_carpaint():
     hdri_world(sc, 1.0)
     zero_terminator_offsets(sc)
     return sc, dict(hdri=HDRI_DST.name, world_color=None, world_strength=1.0,
-                    materials_note="Principled BSDF + coat; HELIOS flakes built from Voronoi nodes (add_flakes)",
+                    materials_note="Principled BSDF + coat; PARHELION flakes built from Voronoi nodes (add_flakes)",
                     extra=dict(layout=dict(grid="3 UV spheres (128 x 64), radius 1, centres x = -2.4, 0, 2.4; "
                                                 "camera at (0,0,9) looking -Z")))
 
@@ -1809,8 +1848,8 @@ def post_export_records(name, gltf, glb_path):
         r = dict(rec)
         r["gltf_material"] = g
         r["gltf_textures"] = resolve_gltf_material(gltf, g, glb_bytes) if g else {}
-        r["unrepresentable_in_gltf"] = rec["unrepresentable_in_gltf"] + (gltf_material_gaps(rec, g) if g else
-                                                                         ["material not exported"])
+        gaps = (gltf_material_gaps(rec, g) if "inputs_set" in rec else []) if g else ["material not exported"]
+        r["unrepresentable_in_gltf"] = rec["unrepresentable_in_gltf"] + gaps
         recs[mname] = r
     if name == "textures":
         out["gltf_export_log_note"] = (
@@ -1861,7 +1900,7 @@ LIGHT_CONVERSION_NOTE = {
     "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
     "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = "
                         "2*outer, spot_blend = 1 - inner/outer)",
-    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] "
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] "
                           "= E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer",
 }
 
@@ -2102,7 +2141,7 @@ def configure_cycles(sc, res, samples):
 
 def setup_device(sc, force_cpu=False):
     prefs = bpy.context.preferences.addons["cycles"].preferences
-    if not force_cpu:
+    if not force_cpu and os.environ.get("PARHELION_REF_CPU") != "1":  # 1: keep Cycles off the GPU
         try:
             prefs.compute_device_type = "METAL"
             prefs.refresh_devices()
@@ -2267,7 +2306,7 @@ PASS_REF_SAMPLES = 1024
 
 
 def render_pass_reference(sc, name):
-    """Cycles data and denoising passes for HELIOS' pass test (kernel/passes.h)."""
+    """Cycles data and denoising passes for PARHELION' pass test (kernel/passes.h)."""
     cfg = SCENES[name]
     configure_cycles(sc, cfg["res"], PASS_REF_SAMPLES)
     setup_device(sc)
@@ -2927,11 +2966,1641 @@ def build_nodes_inputs():
 
 
 # --------------------------------------------------------------------------------------
+# M5 step 4: closure nodes (docs/PLAN.md 3.10). One node-graph material per sphere under the
+# HDRI: every BSDF node PARHELION supports with its distributions and options, Mix and Add Shader
+# (constant and varying factors), Holdout, Ray Portal, and the Principled extras (Diffuse
+# Roughness, Thin Wall glass and subsurface).
+# --------------------------------------------------------------------------------------
+
+def _cl_nodes(nt):
+    def node(kind, **inputs):
+        n = nt.nodes.new(kind)
+        for k, v in inputs.items():
+            if k.startswith("_"):
+                setattr(n, k[1:], v)
+            else:
+                sock = next(i for i in n.inputs if i.name == k.replace("_", " "))
+                sock.default_value = rgba(v) if sock.type == "RGBA" else v
+        return n
+
+    def mix(fac, a, b):
+        m = node("ShaderNodeMixShader")
+        if isinstance(fac, (int, float)):
+            m.inputs["Fac"].default_value = fac
+        else:
+            nt.links.new(fac, m.inputs["Fac"])
+        nt.links.new(a.outputs[0], m.inputs[1])
+        nt.links.new(b.outputs[0], m.inputs[2])
+        return m
+
+    def add(a, b):
+        m = node("ShaderNodeAddShader")
+        nt.links.new(a.outputs[0], m.inputs[0])
+        nt.links.new(b.outputs[0], m.inputs[1])
+        return m
+
+    return node, mix, add
+
+
+def _closure_probes():
+    D, G, GL, RF, MT = ("ShaderNodeBsdfDiffuse", "ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfGlass",
+                        "ShaderNodeBsdfRefraction", "ShaderNodeBsdfMetallic")
+    P = "ShaderNodeBsdfPrincipled"
+    gold_n, gold_k = (0.143, 0.374, 1.442), (3.983, 2.385, 1.603)
+
+    def gen_z(nt, node):
+        tc = node("ShaderNodeTexCoord")
+        sep = node("ShaderNodeSeparateXYZ")
+        nt.links.new(tc.outputs["Generated"], sep.inputs[0])
+        return sep.outputs["Z"]
+
+    rows = [
+        [("diffuse_lambert", lambda n, m, a, nt: n(D, Color=(0.8, 0.3, 0.2), Roughness=0.0)),
+         ("diffuse_on_0.5", lambda n, m, a, nt: n(D, Color=(0.8, 0.3, 0.2), Roughness=0.5)),
+         ("diffuse_on_1.0", lambda n, m, a, nt: n(D, Color=(0.8, 0.3, 0.2), Roughness=1.0)),
+         ("translucent", lambda n, m, a, nt: n("ShaderNodeBsdfTranslucent", Color=(0.3, 0.8, 0.3))),
+         ("toon_diffuse", lambda n, m, a, nt: n("ShaderNodeBsdfToon", _component="DIFFUSE", Color=(0.2, 0.5, 0.9),
+                                                Size=0.5, Smooth=0.1)),
+         ("toon_glossy", lambda n, m, a, nt: n("ShaderNodeBsdfToon", _component="GLOSSY", Color=(0.9, 0.9, 0.6),
+                                               Size=0.2, Smooth=0.1))],
+        [("glossy_ggx_r0.2", lambda n, m, a, nt: n(G, _distribution="GGX", Color=(0.9, 0.9, 0.9), Roughness=0.2)),
+         ("glossy_beckmann_r0.3", lambda n, m, a, nt: n(G, _distribution="BECKMANN", Color=(0.9, 0.9, 0.9),
+                                                        Roughness=0.3)),
+         ("glossy_ashikhmin_r0.3", lambda n, m, a, nt: n(G, _distribution="ASHIKHMIN_SHIRLEY",
+                                                         Color=(0.9, 0.9, 0.9), Roughness=0.3)),
+         ("glossy_mggx_r0.5_tint", lambda n, m, a, nt: n(G, _distribution="MULTI_GGX", Color=(0.9, 0.5, 0.2),
+                                                         Roughness=0.5)),
+         ("glossy_ggx_aniso0.7", lambda n, m, a, nt: n(G, _distribution="GGX", Color=(0.9, 0.9, 0.9), Roughness=0.4,
+                                                       Anisotropy=0.7, Rotation=0.1)),
+         ("glossy_beckmann_aniso-0.5", lambda n, m, a, nt: n(G, _distribution="BECKMANN", Color=(0.9, 0.9, 0.9),
+                                                             Roughness=0.4, Anisotropy=-0.5))],
+        [("glass_ggx_r0", lambda n, m, a, nt: n(GL, _distribution="GGX", Roughness=0.0, IOR=1.5)),
+         ("glass_mggx_r0.3_tint", lambda n, m, a, nt: n(GL, _distribution="MULTI_GGX", Color=(0.8, 0.9, 1.0),
+                                                        Roughness=0.3, IOR=1.45)),
+         ("glass_beckmann_r0.2", lambda n, m, a, nt: n(GL, _distribution="BECKMANN", Roughness=0.2, IOR=1.5)),
+         ("refraction_ggx_r0.1", lambda n, m, a, nt: n(RF, _distribution="GGX", Roughness=0.1, IOR=1.5)),
+         ("refraction_beckmann_r0.3", lambda n, m, a, nt: n(RF, _distribution="BECKMANN", Color=(0.9, 0.95, 1.0),
+                                                            Roughness=0.3, IOR=1.33)),
+         ("glass_film_400", lambda n, m, a, nt: n(GL, _distribution="GGX", Roughness=0.05, IOR=1.5,
+                                                  Thin_Film_Thickness=400.0, Thin_Film_IOR=1.33))],
+        [("metal_f82_ggx_r0.3", lambda n, m, a, nt: n(MT, _distribution="GGX", Roughness=0.3)),
+         ("metal_f82_mggx_aniso0.6", lambda n, m, a, nt: n(MT, _distribution="MULTI_GGX", Roughness=0.4,
+                                                           Anisotropy=0.6, Base_Color=(0.9, 0.6, 0.3))),
+         ("metal_gold_ggx_r0.2", lambda n, m, a, nt: n(MT, _distribution="GGX", _fresnel_type="PHYSICAL_CONDUCTOR",
+                                                       Roughness=0.2, IOR=gold_n, Extinction=gold_k)),
+         ("metal_conductor_mggx_r0.5", lambda n, m, a, nt: n(MT, _distribution="MULTI_GGX",
+                                                             _fresnel_type="PHYSICAL_CONDUCTOR", Roughness=0.5)),
+         ("metal_f82_beckmann_r0.3", lambda n, m, a, nt: n(MT, _distribution="BECKMANN", Roughness=0.3,
+                                                           Edge_Tint=(0.9, 0.5, 0.5))),
+         ("metal_f82_film_300", lambda n, m, a, nt: n(MT, _distribution="GGX", Roughness=0.2,
+                                                      Thin_Film_Thickness=300.0, Thin_Film_IOR=1.5))],
+        [("sheen_microfiber", lambda n, m, a, nt: a(n(D, Color=(0.1, 0.02, 0.04)),
+                                                    n("ShaderNodeBsdfSheen", _distribution="MICROFIBER",
+                                                      Color=(1.0, 1.0, 1.0), Roughness=0.5))),
+         ("sheen_velvet", lambda n, m, a, nt: a(n(D, Color=(0.1, 0.02, 0.04)),
+                                                n("ShaderNodeBsdfSheen", _distribution="ASHIKHMIN",
+                                                  Color=(1.0, 1.0, 1.0), Roughness=0.5))),
+         ("sss_random_walk", lambda n, m, a, nt: n("ShaderNodeSubsurfaceScattering", _falloff="RANDOM_WALK",
+                                                   Color=(0.8, 0.5, 0.4), Scale=0.1)),
+         ("sss_skin", lambda n, m, a, nt: n("ShaderNodeSubsurfaceScattering", _falloff="RANDOM_WALK_SKIN",
+                                            Color=(0.8, 0.5, 0.4), Scale=0.1)),
+         ("emission", lambda n, m, a, nt: n("ShaderNodeEmission", Color=(1.0, 0.5, 0.1), Strength=2.0)),
+         ("transparent_tint", lambda n, m, a, nt: n("ShaderNodeBsdfTransparent", Color=(0.9, 0.5, 0.3)))],
+        [("mix_diffuse_glossy", lambda n, m, a, nt: m(0.3, n(D, Color=(0.2, 0.4, 0.8)),
+                                                      n(G, _distribution="GGX", Roughness=0.2))),
+         ("add_diffuse_glossy", lambda n, m, a, nt: a(n(D, Color=(0.5, 0.1, 0.1)),
+                                                      n(G, _distribution="GGX", Color=(0.5, 0.5, 0.5),
+                                                        Roughness=0.3))),
+         ("mix_principled_transparent", lambda n, m, a, nt: m(0.5, n(P, Base_Color=(0.2, 0.6, 0.2), Roughness=0.4),
+                                                              n("ShaderNodeBsdfTransparent"))),
+         ("mix_varying_fac", lambda n, m, a, nt: m(gen_z(nt, n), n(D, Color=(0.9, 0.9, 0.2)),
+                                                   n(G, _distribution="MULTI_GGX", Roughness=0.15))),
+         ("add_emission_diffuse", lambda n, m, a, nt: a(n("ShaderNodeEmission", Color=(0.2, 0.4, 1.0), Strength=0.5),
+                                                        n(D, Color=(0.5, 0.5, 0.5)))),
+         ("mix_holdout", lambda n, m, a, nt: m(0.5, n(D, Color=(0.8, 0.8, 0.8)), n("ShaderNodeHoldout")))],
+        [("principled_diffuse_rough", lambda n, m, a, nt: n(P, Base_Color=(0.8, 0.4, 0.2), Roughness=0.5,
+                                                            Diffuse_Roughness=1.0)),
+         ("principled_thin_glass", lambda n, m, a, nt: n(P, Base_Color=(0.9, 0.95, 1.0), Roughness=0.1,
+                                                         Transmission_Weight=1.0, Thin_Wall=True)),
+         ("principled_thin_glass_rough", lambda n, m, a, nt: n(P, Base_Color=(0.6, 0.9, 0.6), Roughness=0.4,
+                                                               Transmission_Weight=1.0, Thin_Wall=True)),
+         ("principled_thin_sss", lambda n, m, a, nt: n(P, Base_Color=(0.8, 0.5, 0.3), Roughness=0.5,
+                                                       Subsurface_Weight=1.0, Subsurface_Anisotropy=0.3,
+                                                       Diffuse_Roughness=0.5, Thin_Wall=True)),
+         ("ray_portal", lambda n, m, a, nt: n("ShaderNodeBsdfRayPortal")),
+         ("mix_principled_alpha_glossy", lambda n, m, a, nt: m(0.4, n(P, Base_Color=(0.8, 0.2, 0.2), Alpha=0.5),
+                                                               n(G, _distribution="GGX", Roughness=0.1)))],
+        [("sss_burley", lambda n, m, a, nt: n("ShaderNodeSubsurfaceScattering", _falloff="BURLEY",
+                                              Color=(0.8, 0.5, 0.4), Scale=0.1)),
+         ("sss_burley_wide", lambda n, m, a, nt: n("ShaderNodeSubsurfaceScattering", _falloff="BURLEY",
+                                                   Color=(0.9, 0.9, 0.9), Scale=0.4, Radius=(1.0, 0.5, 0.25))),
+         ("principled_burley", lambda n, m, a, nt: n(P, _subsurface_method="BURLEY", Base_Color=(0.8, 0.5, 0.3),
+                                                     Roughness=0.5, Subsurface_Weight=1.0, Subsurface_Scale=0.1)),
+         ("principled_burley_half", lambda n, m, a, nt: n(P, _subsurface_method="BURLEY", Base_Color=(0.3, 0.6, 0.9),
+                                                          Roughness=0.3, Subsurface_Weight=0.5,
+                                                          Subsurface_Scale=0.2)),
+         ("mix_burley_glossy", lambda n, m, a, nt: m(0.3, n("ShaderNodeSubsurfaceScattering", _falloff="BURLEY",
+                                                            Color=(0.9, 0.4, 0.3), Scale=0.15),
+                                                     n(G, _distribution="GGX", Roughness=0.2))),
+         ("sss_burley_tiny_radius", lambda n, m, a, nt: n("ShaderNodeSubsurfaceScattering", _falloff="BURLEY",
+                                                          Color=(0.4, 0.8, 0.4), Scale=0.1,
+                                                          Radius=(1.0, 0.0, 1.0)))],
+    ]
+    return rows
+
+
+def build_nodes_closures():
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    rows = _closure_probes()
+    ncols = max(len(r) for r in rows)
+    layout = []
+    for ri, row in enumerate(rows):
+        for ci, (mname, setup) in enumerate(row):
+            name = "R%dC%d_%s" % (ri + 1, ci + 1, mname)
+            m = bpy.data.materials.new(name)
+            m.use_backface_culling = False
+            nt = m.node_tree
+            for nd in list(nt.nodes):
+                nt.nodes.remove(nd)
+            out = nt.nodes.new("ShaderNodeOutputMaterial")
+            node, mix, add = _cl_nodes(nt)
+            shader = setup(node, mix, add, nt)
+            nt.links.new(shader.outputs[0], out.inputs["Surface"])
+            centre = (ci - (ncols - 1) / 2.0, (len(rows) - 1) / 2.0 - ri, 0.0)
+            add_uv_sphere_uv(sc, "Sphere_" + name, centre, 0.4, m)
+            MAT_RECORDS[name] = dict(graph=mname, object="Sphere_" + name, row=ri + 1, column=ci + 1,
+                                     sphere_center_gl=list(centre), links=[], unrepresentable_in_gltf=["graph"])
+            layout.append(dict(name=name, row=ri + 1, column=ci + 1))
+    add_camera(sc, (0.0, 0.0, 13.0), (0.0, 0.0, 0.0), 35.0)
+    hdri_world(sc, 1.0)
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=HDRI_DST.name, world_color=None, world_strength=1.0,
+                    materials_note="Node-graph materials, one per sphere (see graphs); the glTF materials are "
+                                   "the exporter's placeholders",
+                    extra=dict(layout=dict(grid="8 rows x 6 UV spheres (64 x 32), radius 0.4, spacing 1.0, centred; "
+                                                "camera at (0,0,13) looking -Z", spheres=layout)))
+
+
+# --------------------------------------------------------------------------------------
+# M5 step 5: procedural textures, colour and vector nodes (docs/PLAN.md 3.10). Rows 1-6:
+# one Emission (Strength 1) probe per node output and option, as in nodes_inputs. Row 7:
+# Principled spheres under the HDRI whose inputs the textures drive.
+# --------------------------------------------------------------------------------------
+
+TEX_COLS, TEX_ROWS = 12, 7
+
+
+def _tex_probes():
+    """(name, shape, setup(p) -> socket for the Emission Color, or a material builder for shape "bsdf")."""
+    P = []
+
+    def add(name, shape="quad"):
+        def deco(f):
+            P.append((name, shape, f))
+            return f
+        return deco
+
+    def tex(p, t, **props):
+        """Texture node on UV + Object coordinates: x, y and z all vary on a quad (object y = 0)."""
+        n = p.node(t, **props)
+        p.set(S(n.inputs, "Vector"), p.vmath("ADD", p.tc("UV"), p.tc("Object")))
+        return n
+
+    def ins(p, n, **vals):
+        for k, v in vals.items():
+            p.set(S(n.inputs, k.replace("_", " ")), v)
+        return n
+
+    # ---- Noise
+    for dims, typ, extra, out in [("3D", "FBM", {}, "Color"), ("3D", "FBM", dict(Distortion=1.5), "Fac"),
+                                  ("2D", "FBM", dict(Detail=6.0, Roughness=0.7), "Color"),
+                                  ("1D", "FBM", {}, "Color"), ("4D", "FBM", dict(Detail=0.0), "Color"),
+                                  ("3D", "MULTIFRACTAL", dict(Detail=4.0), "Fac"),
+                                  ("3D", "RIDGED_MULTIFRACTAL", dict(Offset=1.0, Gain=2.0), "Fac"),
+                                  ("3D", "HYBRID_MULTIFRACTAL", dict(Offset=0.5, Gain=1.0, Detail=3.5), "Fac"),
+                                  ("3D", "HETERO_TERRAIN", dict(Offset=0.2, Detail=3.0), "Fac"),
+                                  ("4D", "FBM", dict(Lacunarity=3.0, Detail=2.5), "Fac")]:
+        @add("noise_%s_%s_%s%s" % (dims, typ.lower()[:6], out.lower(), "_x" if extra else ""))
+        def _(p, dims=dims, typ=typ, extra=extra, out=out):
+            n = tex(p, "ShaderNodeTexNoise", noise_dimensions=dims, noise_type=typ,
+                    normalize=typ == "FBM" and "Distortion" not in extra)
+            ins(p, n, Scale=3.0, **extra)
+            if dims in ("1D", "4D"):
+                u, v = p.uv()
+                p.set(S(n.inputs, "W"), p.math("MULTIPLY", u, 4.0) if dims == "1D" else p.math("ADD", v, 0.3))
+            o = S(n.outputs, out)
+            # unnormalised fractals are signed: keep the emission non-negative
+            return o if out == "Color" else p.math("ABSOLUTE", p.math("MULTIPLY_ADD", o, 0.4, 0.3))
+
+    @add("noise_default_vector", "sphere")
+    def _(p):
+        n = p.node("ShaderNodeTexNoise")
+        return S(n.outputs, "Color")
+
+    # ---- White Noise
+    for dims in ("1D", "2D", "3D", "4D"):
+        @add("white_%s" % dims)
+        def _(p, dims=dims):
+            n = p.node("ShaderNodeTexWhiteNoise", noise_dimensions=dims)
+            p.set(S(n.inputs, "Vector"), p.vmath("FLOOR", p.vmath("MULTIPLY", p.tc("UV"), (8.0, 8.0, 8.0))))
+            if dims in ("1D", "4D"):
+                u, v = p.uv()
+                p.set(S(n.inputs, "W"), p.math("FLOOR", p.math("MULTIPLY", u, 6.0)))
+            return S(n.outputs, "Color") if dims != "2D" else S(n.outputs, "Value")
+
+    @add("white_default_vector", "sphere")
+    def _(p):
+        n = p.node("ShaderNodeTexWhiteNoise")
+        return S(n.outputs, "Color")
+
+    # ---- Voronoi
+    vor = [("3D", "F1", "EUCLIDEAN", "Color", {}), ("3D", "F1", "EUCLIDEAN", "Distance", {}),
+           ("3D", "F2", "MANHATTAN", "Distance", {}), ("3D", "SMOOTH_F1", "EUCLIDEAN", "Color", dict(Smoothness=0.6)),
+           ("3D", "DISTANCE_TO_EDGE", "EUCLIDEAN", "Distance", {}), ("3D", "N_SPHERE_RADIUS", "EUCLIDEAN", "Radius", {}),
+           ("2D", "F1", "CHEBYCHEV", "Position", {}), ("2D", "F1", "MINKOWSKI", "Distance", dict(Exponent=1.5)),
+           ("1D", "F1", "EUCLIDEAN", "Color", {}), ("4D", "F1", "EUCLIDEAN", "W", {}),
+           ("3D", "F1", "EUCLIDEAN", "Distance", dict(Detail=3.0, Roughness=0.6)),
+           ("2D", "SMOOTH_F1", "EUCLIDEAN", "Distance", dict(Detail=2.0, Randomness=0.7)),
+           ("3D", "F2", "EUCLIDEAN", "Position", {})]
+    for i, (dims, feat, metric, out, extra) in enumerate(vor):
+        @add("voronoi_%d_%s_%s" % (i, dims, feat.lower()))
+        def _(p, dims=dims, feat=feat, metric=metric, out=out, extra=extra, i=i):
+            n = tex(p, "ShaderNodeTexVoronoi", voronoi_dimensions=dims, feature=feat, distance=metric,
+                    normalize=i in (10, 11))
+            ins(p, n, Scale=4.0, **extra)
+            if dims in ("1D", "4D"):
+                u, v = p.uv()
+                p.set(S(n.inputs, "W"), p.math("MULTIPLY", u, 2.0))
+            o = S(n.outputs, out)
+            if out == "Position":
+                return p.vmath("FRACTION", o)
+            return o if out == "Color" else p.math("MULTIPLY", o, 0.25 if out == "W" else 1.0)
+
+    # ---- Gabor
+    for typ, out, extra in [("2D", "Value", {}), ("2D", "Phase", dict(Anisotropy=0.5)),
+                            ("3D", "Value", dict(Anisotropy=0.7)), ("3D", "Intensity", {})]:
+        @add("gabor_%s_%s" % (typ, out.lower()))
+        def _(p, typ=typ, out=out, extra=extra):
+            n = tex(p, "ShaderNodeTexGabor", gabor_type=typ)
+            ins(p, n, Scale=4.0, **extra)
+            if typ == "3D":
+                p.set(S(n.inputs, "Orientation 3D"), (0.3, 1.0, 0.5))
+            return S(n.outputs, out)
+
+    # ---- Wave, Magic, Brick, Checker, Gradient
+    for i, (wt, d, prof, extra) in enumerate([("BANDS", "X", "SIN", {}), ("BANDS", "DIAGONAL", "SAW", dict(Distortion=4.0)),
+                                              ("RINGS", "SPHERICAL", "TRI", dict(Distortion=2.0, Detail=3.0)),
+                                              ("RINGS", "Z", "SIN", dict(Phase_Offset=1.0))]):
+        @add("wave_%d_%s" % (i, wt.lower()))
+        def _(p, wt=wt, d=d, prof=prof, extra=extra):
+            kw = dict(bands_direction=d) if wt == "BANDS" else dict(rings_direction=d)
+            n = tex(p, "ShaderNodeTexWave", wave_type=wt, wave_profile=prof, **kw)
+            ins(p, n, Scale=1.5, **extra)
+            return S(n.outputs, "Color")
+
+    for depth in (2, 6):
+        @add("magic_%d" % depth)
+        def _(p, depth=depth):
+            n = tex(p, "ShaderNodeTexMagic", turbulence_depth=depth)
+            ins(p, n, Scale=2.0, Distortion=1.5 if depth == 2 else 0.8)
+            return S(n.outputs, "Color")
+
+    @add("brick_default")
+    def _(p):
+        n = tex(p, "ShaderNodeTexBrick")
+        ins(p, n, Scale=2.0)
+        return S(n.outputs, "Color")
+
+    @add("brick_squash")
+    def _(p):
+        n = tex(p, "ShaderNodeTexBrick", offset_frequency=3, squash_frequency=2, offset=0.3, squash=0.6)
+        ins(p, n, Scale=3.0, Mortar_Size=0.05, Mortar_Smooth=0.5, Bias=0.2, Color1=(0.9, 0.3, 0.1),
+            Color2=(0.1, 0.4, 0.8), Mortar=(0.9, 0.9, 0.7))
+        return S(n.outputs, "Color")
+
+    @add("brick_fac")
+    def _(p):
+        n = tex(p, "ShaderNodeTexBrick")
+        ins(p, n, Scale=2.5, Mortar_Smooth=0.0, Mortar_Size=0.04)
+        return S(n.outputs, "Fac")
+
+    @add("checker")
+    def _(p):
+        n = tex(p, "ShaderNodeTexChecker")
+        ins(p, n, Scale=4.0, Color1=(0.9, 0.2, 0.1), Color2=(0.1, 0.3, 0.9))
+        return S(n.outputs, "Color")
+
+    for a, b, c in [("LINEAR", "QUADRATIC", "EASING"), ("DIAGONAL", "RADIAL", "SPHERICAL"),
+                    ("QUADRATIC_SPHERE", "LINEAR", "RADIAL")]:
+        @add("gradient_%s" % a.lower())
+        def _(p, types=(a, b, c)):
+            chans = []
+            for k, t in enumerate(types):
+                n = p.node("ShaderNodeTexGradient", gradient_type=t)
+                v = p.vmath("SUBTRACT", p.tc("UV"), (0.5, 0.5, 0.0)) if k else p.tc("UV")
+                p.set(S(n.inputs, "Vector"), p.vmath("MULTIPLY", v, (1.6, 1.6, 1.6)))
+                chans.append(S(n.outputs, "Fac"))
+            return p.combine(*chans)
+
+    # ---- Radial Tiling
+    @add("radial_coords")
+    def _(p):
+        n = p.node("ShaderNodeRadialTiling", normalize=True)
+        p.set(S(n.inputs, "Vector"), p.vmath("MULTIPLY", p.vmath("SUBTRACT", p.tc("UV"), (0.5, 0.5, 0.0)), (3.0, 3.0, 3.0)))
+        ins(p, n, Sides=5.0, Roundness=0.3)
+        return p.vmath("FRACTION", S(n.outputs, "Segment Coordinates"))
+
+    @add("radial_id_width_rot")
+    def _(p):
+        n = p.node("ShaderNodeRadialTiling")
+        p.set(S(n.inputs, "Vector"), p.vmath("MULTIPLY", p.vmath("SUBTRACT", p.tc("UV"), (0.5, 0.5, 0.0)), (2.0, 2.0, 2.0)))
+        ins(p, n, Sides=6.5, Roundness=0.0)
+        return p.combine(p.math("MULTIPLY", S(n.outputs, "Segment ID"), 0.15), S(n.outputs, "Segment Width"),
+                         p.math("MULTIPLY", S(n.outputs, "Segment Rotation"), 0.15))
+
+    # ---- Color Ramp and curves
+    for interp in ("LINEAR", "CONSTANT", "EASE", "B_SPLINE"):
+        @add("ramp_%s" % interp.lower())
+        def _(p, interp=interp):
+            r = p.node("ShaderNodeValToRGB")
+            cr = r.color_ramp
+            cr.interpolation = interp
+            cr.elements[0].position, cr.elements[0].color = 0.1, (0.9, 0.1, 0.1, 1.0)
+            cr.elements[1].position, cr.elements[1].color = 0.85, (0.1, 0.2, 0.9, 0.2)
+            e = cr.elements.new(0.45)
+            e.color = (0.2, 0.9, 0.3, 0.7)
+            u, v = p.uv()
+            p.set(S(r.inputs, "Fac"), p.math("MULTIPLY_ADD", u, 1.2, -0.1))
+            return p.combine(*[p.math("MULTIPLY", c, S(r.outputs, "Alpha")) if i == 2 else c
+                               for i, c in enumerate(_sep(p, S(r.outputs, "Color")))])
+
+    @add("curve_rgb")
+    def _(p):
+        n = p.node("ShaderNodeRGBCurve")
+        m = n.mapping
+        m.curves[3].points.new(0.5, 0.75)
+        m.curves[0].points.new(0.3, 0.1)
+        m.curves[2].points[1].location = (1.0, 0.4)
+        m.update()
+        p.set(S(n.inputs, "Color"), p.tc("UV"))
+        p.set(S(n.inputs, "Fac"), 0.85)
+        return S(n.outputs, "Color")
+
+    @add("curve_vector_extrapolate")
+    def _(p):
+        n = p.node("ShaderNodeVectorCurve")
+        m = n.mapping
+        m.extend = "EXTRAPOLATED"
+        m.curves[0].points.new(0.2, 0.6)
+        m.curves[1].points[0].location = (-1.0, 0.3)
+        m.update()
+        p.set(S(n.inputs, "Vector"), p.vmath("MULTIPLY_ADD", p.tc("UV"), (2.4, 2.4, 2.4), (-1.2, -1.2, 0.0)))
+        return p.show(S(n.outputs, "Vector"), 0.4, 0.4)
+
+    @add("curve_float")
+    def _(p):
+        n = p.node("ShaderNodeFloatCurve")
+        m = n.mapping
+        m.curves[0].points.new(0.4, 0.9)
+        m.curves[0].points.new(0.7, 0.2)
+        m.update()
+        u, v = p.uv()
+        p.set(S(n.inputs, "Value"), p.math("MULTIPLY_ADD", u, 1.4, -0.2))
+        p.set(S(n.inputs, "Factor"), v)
+        return p.math("ABSOLUTE", p.math("MULTIPLY", S(n.outputs, "Value"), 0.2))  # extrapolates far below 0
+
+    # ---- colour adjustments
+    @add("hue_sat")
+    def _(p):
+        n = p.node("ShaderNodeHueSaturation")
+        u, v = p.uv()
+        p.set(S(n.inputs, "Color"), p.combine(u, v, 0.4))
+        p.set(S(n.inputs, "Hue"), p.math("MULTIPLY", u, 0.8))
+        ins(p, n, Saturation=1.6, Value=1.2, Fac=0.9)
+        return S(n.outputs, "Color")
+
+    @add("gamma_bright")
+    def _(p):
+        u, v = p.uv()
+        g = p.node("ShaderNodeGamma")
+        p.set(S(g.inputs, "Color"), p.combine(u, v, p.math("SUBTRACT", 1.0, u)))
+        p.set(S(g.inputs, "Gamma"), p.math("MULTIPLY_ADD", v, 2.0, 0.3))
+        b = p.node("ShaderNodeBrightContrast")
+        p.set(S(b.inputs, "Color"), S(g.outputs, "Color"))
+        ins(p, b, Bright=0.1, Contrast=0.6)
+        return S(b.outputs, "Color")
+
+    @add("invert")
+    def _(p):
+        n = p.node("ShaderNodeInvert")
+        u, v = p.uv()
+        p.set(S(n.inputs, "Color"), p.combine(u, v, 0.2))
+        p.set(S(n.inputs, "Fac"), v)
+        return S(n.outputs, "Color")
+
+    @add("blackbody")
+    def _(p):
+        n = p.node("ShaderNodeBlackbody")
+        u, v = p.uv()
+        p.set(S(n.inputs, "Temperature"), p.math("MULTIPLY_ADD", u, 13000.0, 300.0))
+        return p.vmath("SCALE", S(n.outputs, "Color"), scale=0.5, out="Vector")
+
+    @add("wavelength")
+    def _(p):
+        n = p.node("ShaderNodeWavelength")
+        u, v = p.uv()
+        p.set(S(n.inputs, "Wavelength"), p.math("MULTIPLY_ADD", u, 440.0, 360.0))
+        return S(n.outputs, "Color")
+
+    # ---- Vector Rotate and Vector Transform
+    for i, (rt, inv) in enumerate([("AXIS_ANGLE", False), ("Z_AXIS", True), ("EULER_XYZ", False), ("X_AXIS", False)]):
+        @add("vrotate_%s" % rt.lower())
+        def _(p, rt=rt, inv=inv):
+            n = p.node("ShaderNodeVectorRotate", rotation_type=rt, invert=inv)
+            p.set(S(n.inputs, "Vector"), p.tc("UV"))
+            p.set(S(n.inputs, "Center"), (0.5, 0.5, 0.2))
+            if rt == "AXIS_ANGLE":
+                p.set(S(n.inputs, "Axis"), (0.3, 0.5, 1.0))
+            if rt == "EULER_XYZ":
+                p.set(S(n.inputs, "Rotation"), (0.4, -0.7, 1.1))
+            else:
+                u, v = p.uv()
+                p.set(S(n.inputs, "Angle"), p.math("MULTIPLY", v, 2.5))
+            return p.show(S(n.outputs, "Vector"), 0.7, 0.3)
+
+    for i, (vt, fr, to) in enumerate([("POINT", "WORLD", "OBJECT"), ("VECTOR", "OBJECT", "WORLD"),
+                                      ("NORMAL", "WORLD", "CAMERA"), ("POINT", "CAMERA", "OBJECT"),
+                                      ("POINT", "OBJECT", "CAMERA")]):
+        @add("vxform_%d_%s_%s" % (i, fr.lower(), to.lower()), "sphere")
+        def _(p, vt=vt, fr=fr, to=to):
+            n = p.node("ShaderNodeVectorTransform", vector_type=vt, convert_from=fr, convert_to=to)
+            src = p.tc("Normal") if vt == "NORMAL" else p.tc("Object") if fr == "OBJECT" else \
+                p.node("ShaderNodeNewGeometry").outputs["Position"]
+            if fr == "CAMERA":
+                src = p.tc("Camera")
+            p.set(S(n.inputs, "Vector"), src)
+            return p.show(S(n.outputs, "Vector"), 0.3 if vt == "POINT" else 0.5, 0.5)
+
+    @add("radial_default_vector", "sphere")
+    def _(p):
+        n = p.node("ShaderNodeRadialTiling")
+        return p.vmath("FRACTION", S(n.outputs, "Segment Coordinates"))
+
+    @add("checker_default_vector", "sphere")
+    def _(p):
+        n = p.node("ShaderNodeTexChecker")
+        return S(n.outputs, "Color")
+
+    # ---- Principled spheres (row 7)
+    def bsdf(name, f):
+        P.append((name, "bsdf", f))
+
+    def _pr(p):
+        pr = p.node("ShaderNodeBsdfPrincipled")
+        return pr
+
+    def b1(p, pr):
+        n = tex(p, "ShaderNodeTexNoise")
+        ins(p, n, Scale=4.0, Detail=4.0)
+        r = p.node("ShaderNodeValToRGB")
+        r.color_ramp.elements[0].color = (0.05, 0.1, 0.4, 1.0)
+        r.color_ramp.elements[1].color = (0.9, 0.7, 0.2, 1.0)
+        p.set(S(r.inputs, "Fac"), S(n.outputs, "Fac"))
+        p.set(S(pr.inputs, "Base Color"), S(r.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), p.math("MULTIPLY", S(n.outputs, "Fac"), 0.6))
+    bsdf("bsdf_noise_ramp", b1)
+
+    def b2(p, pr):
+        n = tex(p, "ShaderNodeTexVoronoi")
+        ins(p, n, Scale=5.0)
+        p.set(S(pr.inputs, "Base Color"), S(n.outputs, "Color"))
+        p.set(S(pr.inputs, "Metallic"), p.math("GREATER_THAN", S(n.outputs, "Distance"), 0.4))
+        p.set(S(pr.inputs, "Roughness"), 0.25)
+    bsdf("bsdf_voronoi_metal", b2)
+
+    def b3(p, pr):
+        n = tex(p, "ShaderNodeTexBrick")
+        ins(p, n, Scale=3.0, Color1=(0.6, 0.15, 0.08), Color2=(0.35, 0.1, 0.05), Mortar=(0.7, 0.7, 0.65))
+        p.set(S(pr.inputs, "Base Color"), S(n.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), p.math("MULTIPLY_ADD", S(n.outputs, "Fac"), 0.5, 0.4))
+    bsdf("bsdf_brick", b3)
+
+    def b4(p, pr):
+        n = tex(p, "ShaderNodeTexChecker")
+        ins(p, n, Scale=6.0, Color1=(0.9, 0.9, 0.9), Color2=(0.05, 0.05, 0.05))
+        p.set(S(pr.inputs, "Base Color"), S(n.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), p.math("MULTIPLY_ADD", S(n.outputs, "Fac"), 0.6, 0.05))
+        p.set(S(pr.inputs, "Coat Weight"), 1.0)
+    bsdf("bsdf_checker_coat", b4)
+
+    def b5(p, pr):
+        n = tex(p, "ShaderNodeTexWave", wave_type="RINGS", rings_direction="SPHERICAL")
+        ins(p, n, Scale=2.0, Distortion=3.0)
+        h = p.node("ShaderNodeHueSaturation")
+        p.set(S(h.inputs, "Color"), (0.8, 0.3, 0.1))
+        p.set(S(h.inputs, "Hue"), S(n.outputs, "Fac"))
+        p.set(S(pr.inputs, "Base Color"), S(h.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), 0.4)
+    bsdf("bsdf_wave_hue", b5)
+
+    def b6(p, pr):
+        n = tex(p, "ShaderNodeTexMagic")
+        ins(p, n, Scale=1.5)
+        p.set(S(pr.inputs, "Base Color"), S(n.outputs, "Color"))
+        p.set(S(pr.inputs, "Sheen Weight"), 1.0)
+        p.set(S(pr.inputs, "Sheen Tint"), S(n.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), 0.6)
+    bsdf("bsdf_magic_sheen", b6)
+
+    def b7(p, pr):
+        n = tex(p, "ShaderNodeTexGabor", gabor_type="3D")
+        ins(p, n, Scale=3.0, Frequency=3.0)
+        bb = p.node("ShaderNodeBlackbody")
+        p.set(S(bb.inputs, "Temperature"), p.math("MULTIPLY_ADD", S(n.outputs, "Value"), 6000.0, 1500.0))
+        p.set(S(pr.inputs, "Base Color"), 0.3)
+        p.set(S(pr.inputs, "Emission Color"), S(bb.outputs, "Color"))
+        p.set(S(pr.inputs, "Emission Strength"), S(n.outputs, "Intensity"))
+    bsdf("bsdf_gabor_blackbody", b7)
+
+    def b8(p, pr):
+        n = tex(p, "ShaderNodeTexNoise", noise_type="RIDGED_MULTIFRACTAL")
+        ins(p, n, Scale=3.0, Detail=5.0, Offset=1.0, Gain=2.0)
+        c = p.node("ShaderNodeFloatCurve")
+        c.mapping.curves[0].points.new(0.5, 0.2)
+        c.mapping.update()
+        p.set(S(c.inputs, "Value"), p.math("MULTIPLY", S(n.outputs, "Fac"), 0.5))
+        p.set(S(pr.inputs, "Base Color"), (0.8, 0.8, 0.85))
+        p.set(S(pr.inputs, "Metallic"), 1.0)
+        p.set(S(pr.inputs, "Roughness"), S(c.outputs, "Value"))
+    bsdf("bsdf_ridged_curve", b8)
+
+    def b9(p, pr):
+        n = tex(p, "ShaderNodeTexWhiteNoise")
+        p.set(S(n.inputs, "Vector"), p.vmath("FLOOR", p.vmath("MULTIPLY", p.tc("Object"), (6.0, 6.0, 6.0))))
+        p.set(S(pr.inputs, "Base Color"), S(n.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), p.math("MULTIPLY", S(n.outputs, "Value"), 0.8))
+        p.set(S(pr.inputs, "Transmission Weight"), p.math("GREATER_THAN", S(n.outputs, "Value"), 0.7))
+    bsdf("bsdf_white_glass", b9)
+
+    def b10(p, pr):
+        g = p.node("ShaderNodeTexGradient", gradient_type="SPHERICAL")
+        p.set(S(g.inputs, "Vector"), p.tc("Object"))
+        w = p.node("ShaderNodeWavelength")
+        p.set(S(w.inputs, "Wavelength"), p.math("MULTIPLY_ADD", S(g.outputs, "Fac"), 300.0, 420.0))
+        p.set(S(pr.inputs, "Base Color"), S(w.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), 0.3)
+        p.set(S(pr.inputs, "Subsurface Weight"), 0.5)
+        p.set(S(pr.inputs, "Subsurface Scale"), 0.1)
+    bsdf("bsdf_gradient_wavelength", b10)
+    return P
+
+
+def _sep(p, c):
+    s = p.node("ShaderNodeSeparateColor")
+    p.set(S(s.inputs, 0), c)
+    return [S(s.outputs, i) for i in range(3)]
+
+
+def build_nodes_textures():
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    probes = _tex_probes()
+    emis = [x for x in probes if x[1] != "bsdf"]
+    bsdfs = [x for x in probes if x[1] == "bsdf"]
+    assert len(emis) <= TEX_COLS * (TEX_ROWS - 1), len(emis)
+    assert len(bsdfs) <= TEX_COLS, len(bsdfs)
+    layout = []
+    cells = [(i % TEX_COLS, i // TEX_COLS) for i in range(len(emis))]
+    off = (TEX_COLS - len(bsdfs)) / 2.0
+    cells += [(off + i, TEX_ROWS - 1) for i in range(len(bsdfs))]
+    for (name, shape, setup), (col, row) in zip(emis + bsdfs, cells):
+        m = bpy.data.materials.new(name)
+        nt = m.node_tree
+        for n in list(nt.nodes):
+            nt.nodes.remove(n)
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        p = _P(m)
+        if shape == "bsdf":
+            pr = p.node("ShaderNodeBsdfPrincipled")
+            setup(p, pr)
+            nt.links.new(S(pr.outputs, 0), S(out.inputs, "Surface"))
+        else:
+            em = nt.nodes.new("ShaderNodeEmission")
+            S(em.inputs, "Strength").default_value = 1.0
+            nt.links.new(S(em.outputs, 0), S(out.inputs, "Surface"))
+            nt.links.new(setup(p), S(em.inputs, "Color"))
+        me = probe_quad_mesh(name) if shape == "quad" else probe_sphere_mesh(name)
+        me.materials.append(m)
+        ob = bpy.data.objects.new(name, me)
+        sc.collection.objects.link(ob)
+        x, y = col - (TEX_COLS - 1) / 2, (TEX_ROWS - 1) / 2 - row
+        ob.location = gl2bl((x, y, 0.0))
+        if shape == "quad":
+            ob.rotation_euler = (0.0, 0.25, 0.0)       # about the view axis: still facing the camera
+            ob.scale = (1.0, 1.0, 0.9)
+        elif shape == "sphere":
+            ob.rotation_euler = (0.5, 0.3, 0.7)
+            ob.scale = (1.0, 0.85, 1.1)
+        else:
+            ob.rotation_euler = (0.3, 0.0, 0.4)
+        layout.append(dict(name=name, shape=shape, col=col, row=row))
+    add_camera(sc, (0.0, 0.0, 14.5), (0.0, 0.0, 0.0), 30.0)
+    hdri_world(sc, 1.0)
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=HDRI_DST.name, world_color=None, world_strength=1.0,
+                    materials_note="Rows 1-6: one Emission (Strength 1) material per probe, its Color the node "
+                                   "output under test. Row 7: Principled BSDFs driven by textures. See probes.",
+                    extra=dict(probes=layout))
+
+
+# --------------------------------------------------------------------------------------
+# M5 step 6: inputs that depend on the path or on nearby geometry (Fresnel, Layer Weight,
+# Camera Data, Scene Time, Wireframe, Light Path, Ambient Occlusion, Bevel, Raycast, Bump).
+# Rows 1-3: one Emission (Strength 1) probe per node setup, its Color the output under test;
+# neighbours 0.1 apart are what AO and Raycast find. Row 4: Light Path probes seen directly,
+# in a mirror and a glass sphere (row 5) and lighting a white diffuse sphere; a Transparent
+# Depth probe behind two Transparent BSDF quads. Row 5: Principled BSDFs with Bump and Bevel
+# normals and AO, and a sphere that shadow rays pass through.
+# --------------------------------------------------------------------------------------
+
+CTX_COLS, CTX_ROWS = 12, 6
+
+
+def probe_box_mesh(name, l_shape=False):
+    """A cube (side 0.7), or an L of two boxes (non-convex: local AO, Bevel and Raycast see itself)."""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    if l_shape:
+        bmesh.ops.create_cube(bm, size=0.4, matrix=Matrix.Translation((-0.15, 0.0, -0.15)) @ Matrix.Diagonal((2.0, 1.0, 0.75, 1.0)))
+        bmesh.ops.create_cube(bm, size=0.4, matrix=Matrix.Translation((-0.25, 0.0, 0.2)) @ Matrix.Diagonal((1.0, 1.0, 1.0, 1.0)))
+    else:
+        bmesh.ops.create_cube(bm, size=0.7)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bm.to_mesh(me)
+    bm.free()
+    uvs = []
+    for loop in me.loops:
+        co = me.vertices[loop.vertex_index].co
+        uvs.append((co.x + 0.5, co.z + 0.5))
+    _probe_attributes(me, uvs)
+    return me
+
+
+def _ctx_probes():
+    """(name, shape, setup(p) -> socket for the Emission Color)."""
+    P = []
+
+    def add(name, shape="sphere"):
+        def deco(f):
+            P.append((name, shape, f))
+            return f
+        return deco
+
+    def nd(p, t, ins=None, **props):
+        n = p.node(t, **props)
+        for k, v in (ins or {}).items():
+            p.set(S(n.inputs, k), v)
+        return n
+
+    def geo(p, out="Normal"):
+        return S(nd(p, "ShaderNodeNewGeometry").outputs, out)
+
+    def tilted(p):
+        return p.vmath("NORMALIZE", p.vmath("ADD", geo(p), (0.3, 0.0, 0.2)))
+
+    # ---- Fresnel, Layer Weight
+    add("fresnel_15")(lambda p: S(nd(p, "ShaderNodeFresnel", {"IOR": 1.5}).outputs, "Fac"))
+    add("fresnel_12_n")(lambda p: S(nd(p, "ShaderNodeFresnel", {"IOR": 1.2, "Normal": tilted(p)}).outputs, "Fac"))
+
+    @add("layer_weight_a")
+    def _(p):
+        n = nd(p, "ShaderNodeLayerWeight", {"Blend": 0.3})
+        return p.combine(S(n.outputs, "Fresnel"), S(n.outputs, "Facing"), 0.2)
+
+    @add("layer_weight_b")
+    def _(p):
+        n = nd(p, "ShaderNodeLayerWeight", {"Blend": 0.75, "Normal": tilted(p)})
+        return p.combine(S(n.outputs, "Facing"), S(n.outputs, "Fresnel"), 0.1)
+
+    @add("layer_weight_c")
+    def _(p):
+        n = nd(p, "ShaderNodeLayerWeight", {"Blend": 0.15})
+        return p.combine(0.1, S(n.outputs, "Facing"), S(n.outputs, "Fresnel"))
+
+    # ---- Camera Data, Scene Time
+    add("camera_vector")(lambda p: p.vmath("ABSOLUTE", S(nd(p, "ShaderNodeCameraData").outputs, "View Vector")))
+
+    @add("camera_depth")
+    def _(p):
+        n = nd(p, "ShaderNodeCameraData")
+        z = p.math("ABSOLUTE", p.math("SUBTRACT", S(n.outputs, "View Z Depth"), 14.0))
+        d = p.math("ABSOLUTE", p.math("SUBTRACT", S(n.outputs, "View Distance"), 14.2))
+        return p.combine(z, d, 0.2)
+
+    @add("scene_time", "quad")
+    def _(p):
+        n = nd(p, "GeometryNodeInputSceneTime")
+        return p.combine(p.math("MULTIPLY", S(n.outputs, "Frame"), 0.3), p.math("MULTIPLY", S(n.outputs, "Seconds"), 10.0), 0.2)
+
+    # ---- Wireframe
+    add("wireframe")(lambda p: S(nd(p, "ShaderNodeWireframe", {"Size": 0.05}).outputs, "Fac"))
+    add("wireframe_px")(lambda p: S(nd(p, "ShaderNodeWireframe", {"Size": 2.0}, use_pixel_size=True).outputs, "Fac"))
+
+    # ---- Ambient Occlusion (neighbours occlude)
+    add("ao")(lambda p: S(nd(p, "ShaderNodeAmbientOcclusion", {"Distance": 1.0}).outputs, "AO"))
+    add("ao_local")(lambda p: S(nd(p, "ShaderNodeAmbientOcclusion", {"Distance": 1.0}, only_local=True).outputs, "AO"))
+    add("ao_inside")(lambda p: S(nd(p, "ShaderNodeAmbientOcclusion", {"Distance": 0.6}, inside=True, samples=8).outputs, "AO"))
+    add("ao_color", "cube")(lambda p: S(nd(p, "ShaderNodeAmbientOcclusion", {"Distance": 0.5, "Color": (0.2, 0.8, 0.4)},
+                                           samples=8).outputs, "Color"))
+    add("ao_l_local", "L")(lambda p: S(nd(p, "ShaderNodeAmbientOcclusion", {"Distance": 0.5}, only_local=True).outputs, "AO"))
+    add("ao_normal")(lambda p: S(nd(p, "ShaderNodeAmbientOcclusion", {"Distance": 1.0, "Normal": tilted(p)}).outputs, "AO"))
+
+    # ---- Bevel
+    add("bevel_cube", "cube")(lambda p: p.show(S(nd(p, "ShaderNodeBevel", {"Radius": 0.1}, samples=8).outputs, "Normal")))
+    add("bevel_l", "L")(lambda p: p.show(S(nd(p, "ShaderNodeBevel", {"Radius": 0.08}, samples=8).outputs, "Normal")))
+    add("bevel_normal", "cube")(lambda p: p.show(S(nd(p, "ShaderNodeBevel", {"Radius": 0.15, "Normal": tilted(p)}).outputs,
+                                                   "Normal")))
+
+    # ---- Raycast
+    @add("raycast")
+    def _(p):
+        n = nd(p, "ShaderNodeRaycast", {"Length": 1.5})
+        return p.combine(S(n.outputs, "Is Hit"), S(n.outputs, "Self Hit"), p.math("MULTIPLY", S(n.outputs, "Hit Distance"), 0.5))
+
+    @add("raycast_l", "L")
+    def _(p):
+        n = nd(p, "ShaderNodeRaycast", {"Length": 1.0, "Direction": geo(p)}, only_local=True)
+        return p.combine(S(n.outputs, "Is Hit"), p.math("MULTIPLY", S(n.outputs, "Hit Distance"), 2.0), 0.1)
+
+    @add("raycast_down")
+    def _(p):
+        n = nd(p, "ShaderNodeRaycast", {"Length": 3.0, "Direction": (0.0, 0.0, -1.0), "Position": geo(p, "Position")})
+        return p.vmath("ADD", p.show(S(n.outputs, "Hit Normal"), 0.4, 0.0),
+                       p.vmath("MULTIPLY", p.vmath("FRACTION", S(n.outputs, "Hit Position")), (0.3, 0.3, 0.3)))
+
+    # ---- Bump (normals shown as colours)
+    def noise(p, scale, coords="Object"):
+        return S(nd(p, "ShaderNodeTexNoise", {"Scale": scale, "Vector": p.tc(coords)}).outputs, "Fac")
+
+    add("bump_noise")(lambda p: p.show(S(nd(p, "ShaderNodeBump", {"Height": noise(p, 5.0), "Distance": 0.1}).outputs, "Normal")))
+
+    @add("bump_uv", "quad")
+    def _(p):
+        w = nd(p, "ShaderNodeTexWave", {"Vector": p.tc("UV"), "Scale": 3.0})
+        return p.show(S(nd(p, "ShaderNodeBump", {"Height": S(w.outputs, "Fac"), "Distance": 0.05}).outputs, "Normal"))
+
+    @add("bump_chain")
+    def _(p):
+        b1 = nd(p, "ShaderNodeBump", {"Height": noise(p, 3.0), "Distance": 0.2})
+        b2 = nd(p, "ShaderNodeBump", {"Height": noise(p, 9.0, "Generated"), "Distance": 0.05,
+                                      "Normal": S(b1.outputs, "Normal")}, invert=True)
+        return p.show(S(b2.outputs, "Normal"))
+
+    @add("bump_strength")
+    def _(p):
+        v = nd(p, "ShaderNodeTexVoronoi", {"Vector": p.tc("Object"), "Scale": 4.0})
+        b = nd(p, "ShaderNodeBump", {"Height": S(v.outputs, "Distance"), "Distance": 0.3, "Strength": 0.5,
+                                     "Filter Width": 0.5})
+        return p.show(S(b.outputs, "Normal"))
+
+    @add("bump_attr", "quad")
+    def _(p):
+        a = nd(p, "ShaderNodeAttribute", attribute_name="UVAlt")
+        sx = nd(p, "ShaderNodeSeparateXYZ", {"Vector": S(a.outputs, "Vector")})
+        h = p.math("SINE", p.math("MULTIPLY", S(sx.outputs, "X"), 8.0))
+        return p.show(S(nd(p, "ShaderNodeBump", {"Height": h, "Distance": 0.05}).outputs, "Normal"))
+
+    @add("bump_wire")
+    def _(p):
+        # Wireframe in a bump height: its point moves with the copies.
+        w = nd(p, "ShaderNodeWireframe", {"Size": 0.04})
+        return p.show(S(nd(p, "ShaderNodeBump", {"Height": S(w.outputs, "Fac"), "Distance": 0.02}).outputs, "Normal"))
+
+    return P
+
+
+def _ctx_lp(p):
+    """Light Path probe colour: a different output in each third of the quad (u)."""
+    lp = p.node("ShaderNodeLightPath")
+    o = lambda k: S(lp.outputs, k)
+    q = lambda v: p.math("MULTIPLY", v, 0.25)
+    a = p.combine(o("Is Camera Ray"), o("Is Diffuse Ray"), o("Is Glossy Ray"))
+    b = p.combine(o("Is Singular Ray"), o("Is Reflection Ray"), o("Is Transmission Ray"))
+    c = p.combine(q(o("Ray Depth")), q(o("Diffuse Depth")), q(o("Glossy Depth")))
+    d = p.combine(q(o("Transmission Depth")), q(o("Transparent Depth")), p.math("MULTIPLY", o("Ray Length"), 0.05))
+    u, v = p.uv()
+    ab = p.node("ShaderNodeMix", data_type="RGBA")
+    p.set(S(ab.inputs, "Factor_Float"), p.math("GREATER_THAN", u, 0.5))
+    p.set(S(ab.inputs, "A_Color"), a)
+    p.set(S(ab.inputs, "B_Color"), b)
+    cd = p.node("ShaderNodeMix", data_type="RGBA")
+    p.set(S(cd.inputs, "Factor_Float"), p.math("GREATER_THAN", u, 0.5))
+    p.set(S(cd.inputs, "A_Color"), c)
+    p.set(S(cd.inputs, "B_Color"), d)
+    m = p.node("ShaderNodeMix", data_type="RGBA")
+    p.set(S(m.inputs, "Factor_Float"), p.math("GREATER_THAN", v, 0.5))
+    p.set(S(m.inputs, "A_Color"), S(cd.outputs, "Result_Color"))
+    p.set(S(m.inputs, "B_Color"), S(ab.outputs, "Result_Color"))
+    return S(m.outputs, "Result_Color")
+
+
+def _ctx_material(name, kind, setup=None):
+    m = bpy.data.materials.new(name)
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    p = _P(m)
+    if kind == "emis":
+        em = nt.nodes.new("ShaderNodeEmission")
+        S(em.inputs, "Strength").default_value = 1.0
+        nt.links.new(S(em.outputs, 0), S(out.inputs, "Surface"))
+        nt.links.new(setup(p), S(em.inputs, "Color"))
+    elif kind == "transparent":
+        t = nt.nodes.new("ShaderNodeBsdfTransparent")
+        nt.links.new(S(t.outputs, 0), S(out.inputs, "Surface"))
+    else:
+        pr = p.node("ShaderNodeBsdfPrincipled")
+        nt.links.new(S(pr.outputs, 0), S(out.inputs, "Surface"))
+        shader = setup(p, pr) if setup else None
+        if shader is not None:
+            nt.links.new(shader, S(out.inputs, "Surface"))
+    return m
+
+
+def _ctx_bsdfs():
+    """(name, shape, setup(p, principled) -> None, or a shader socket replacing it)."""
+    B = []
+
+    def add(name, shape="sphere"):
+        def deco(f):
+            B.append((name, shape, f))
+            return f
+        return deco
+
+    def bump(p, h, d):
+        b = p.node("ShaderNodeBump")
+        p.set(S(b.inputs, "Height"), h)
+        p.set(S(b.inputs, "Distance"), d)
+        return S(b.outputs, "Normal")
+
+    def noise(p, scale):
+        n = p.node("ShaderNodeTexNoise")
+        p.set(S(n.inputs, "Vector"), p.tc("Object"))
+        p.set(S(n.inputs, "Scale"), scale)
+        return S(n.outputs, "Fac")
+
+    @add("bsdf_bump_diffuse")
+    def _(p, pr):
+        p.set(S(pr.inputs, "Base Color"), (0.8, 0.8, 0.8))
+        p.set(S(pr.inputs, "Roughness"), 0.8)
+        p.set(S(pr.inputs, "Normal"), bump(p, noise(p, 8.0), 0.05))
+
+    @add("bsdf_bump_metal")
+    def _(p, pr):
+        v = p.node("ShaderNodeTexVoronoi")
+        p.set(S(v.inputs, "Vector"), p.tc("Object"))
+        p.set(S(v.inputs, "Scale"), 6.0)
+        p.set(S(pr.inputs, "Base Color"), (0.9, 0.7, 0.4))
+        p.set(S(pr.inputs, "Metallic"), 1.0)
+        p.set(S(pr.inputs, "Roughness"), 0.2)
+        p.set(S(pr.inputs, "Normal"), bump(p, S(v.outputs, "Distance"), 0.1))
+
+    @add("bsdf_bevel", "cube")
+    def _(p, pr):
+        b = p.node("ShaderNodeBevel", samples=8)
+        p.set(S(b.inputs, "Radius"), 0.1)
+        p.set(S(pr.inputs, "Base Color"), (0.5, 0.6, 0.8))
+        p.set(S(pr.inputs, "Metallic"), 0.5)
+        p.set(S(pr.inputs, "Roughness"), 0.3)
+        p.set(S(pr.inputs, "Normal"), S(b.outputs, "Normal"))
+
+    @add("bsdf_ao")
+    def _(p, pr):
+        a = p.node("ShaderNodeAmbientOcclusion")
+        p.set(S(a.inputs, "Color"), (0.9, 0.5, 0.3))
+        p.set(S(a.inputs, "Distance"), 1.0)
+        p.set(S(pr.inputs, "Base Color"), S(a.outputs, "Color"))
+        p.set(S(pr.inputs, "Roughness"), 0.6)
+
+    @add("bsdf_shadow_through")
+    def _(p, pr):
+        # Invisible to shadow rays: the neighbours get no shadow from it.
+        p.set(S(pr.inputs, "Base Color"), (0.3, 0.8, 0.3))
+        lp = p.node("ShaderNodeLightPath")
+        t = p.node("ShaderNodeBsdfTransparent")
+        mix = p.node("ShaderNodeMixShader")
+        p.set(S(mix.inputs, 0), S(lp.outputs, "Is Shadow Ray"))
+        p.nt.links.new(S(pr.outputs, 0), S(mix.inputs, 1))
+        p.nt.links.new(S(t.outputs, 0), S(mix.inputs, 2))
+        return S(mix.outputs, 0)
+
+    @add("bsdf_white")
+    def _(p, pr):
+        p.set(S(pr.inputs, "Base Color"), (0.9, 0.9, 0.9))
+        p.set(S(pr.inputs, "Roughness"), 1.0)
+        p.set(S(pr.inputs, "Specular IOR Level"), 0.0)
+
+    @add("bsdf_mirror")
+    def _(p, pr):
+        p.set(S(pr.inputs, "Base Color"), (0.95, 0.95, 0.95))
+        p.set(S(pr.inputs, "Metallic"), 1.0)
+        p.set(S(pr.inputs, "Roughness"), 0.0)
+
+    @add("bsdf_glass")
+    def _(p, pr):
+        p.set(S(pr.inputs, "Base Color"), (1.0, 1.0, 1.0))
+        p.set(S(pr.inputs, "Roughness"), 0.0)
+        p.set(S(pr.inputs, "IOR"), 1.45)
+        p.set(S(pr.inputs, "Transmission Weight"), 1.0)
+
+    @add("bsdf_glossy")
+    def _(p, pr):
+        p.set(S(pr.inputs, "Base Color"), (0.2, 0.2, 0.25))
+        p.set(S(pr.inputs, "Roughness"), 0.15)
+
+    return B
+
+
+def build_nodes_context():
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    layout = []
+
+    def place(name, shape, mat, x, y, z=0.0):
+        if shape == "quad":
+            me = probe_quad_mesh(name)
+        elif shape == "sphere":
+            me = probe_sphere_mesh(name)
+        else:
+            me = probe_box_mesh(name, shape == "L")
+        me.materials.append(mat)
+        ob = bpy.data.objects.new(name, me)
+        sc.collection.objects.link(ob)
+        ob.location = gl2bl((x, y, z))
+        if shape == "sphere":
+            ob.rotation_euler = (0.5, 0.3, 0.7)
+        elif shape in ("cube", "L"):
+            ob.rotation_euler = (0.5, 0.2, 0.6)
+        return ob
+
+    def cell(col, row):
+        return col - (CTX_COLS - 1) / 2, (CTX_ROWS - 1) / 2 - row
+
+    probes = _ctx_probes()
+    assert len(probes) <= 3 * CTX_COLS, len(probes)
+    for i, (name, shape, setup) in enumerate(probes):
+        col, row = i % CTX_COLS, i // CTX_COLS
+        x, y = cell(col, row)
+        place(name, shape, _ctx_material(name, "emis", setup), x, y)
+        layout.append(dict(name=name, shape=shape, col=col, row=row))
+
+    # Row 4: Light Path quads (the mirror and glass spheres in row 5 below see them too), one
+    # behind the glass sphere, one behind two Transparent BSDF quads.
+    lp_mat = _ctx_material("light_path", "emis", _ctx_lp)
+    for col in (2, 3, 5, 6, 8, 9):
+        x, y = cell(col, 3)
+        place("light_path_%d" % col, "quad", lp_mat, x, y)
+        layout.append(dict(name="light_path_%d" % col, shape="quad", col=col, row=3))
+    x, y = cell(7, 4)
+    place("light_path_behind_glass", "quad", lp_mat, x, y, -1.2)
+    x, y = cell(11, 3)
+    place("light_path_transparent", "quad", lp_mat, x, y, -0.4)
+    tmat = _ctx_material("transparent", "transparent")
+    place("transparent_a", "quad", tmat, x, y, 0.0)
+    place("transparent_b", "quad", tmat, x, y, 0.4)
+    layout.append(dict(name="light_path_transparent", shape="quad", col=11, row=3))
+
+    # Row 5: Principled BSDFs.
+    bsdfs = _ctx_bsdfs()
+    cols = {"bsdf_bump_diffuse": 0, "bsdf_bump_metal": 1, "bsdf_bevel": 2, "bsdf_ao": 3,
+            "bsdf_shadow_through": 4, "bsdf_white": 5, "bsdf_mirror": 6, "bsdf_glass": 7, "bsdf_glossy": 8}
+    for name, shape, setup in bsdfs:
+        col = cols[name]
+        x, y = cell(col, 4)
+        place(name, shape, _ctx_material(name, "bsdf", setup), x, y)
+        layout.append(dict(name=name, shape=shape, col=col, row=4))
+    # Row 6: more neighbours for the AO, Bevel and shadow probes.
+    for col, name in ((3, "bsdf_white"), (4, "bsdf_white"), (5, "bsdf_glossy")):
+        x, y = cell(col, 5)
+        place("%s_r6_%d" % (name, col), "sphere", bpy.data.materials[name], x, y)
+    add_camera(sc, (0.0, 0.0, 14.5), (0.0, 0.0, 0.0), 30.0)
+    hdri_world(sc, 1.0)
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=HDRI_DST.name, world_color=None, world_strength=1.0,
+                    materials_note="Rows 1-3: one Emission (Strength 1) material per probe, its Color the node "
+                                   "output under test. Row 4: Light Path probes; row 5: Principled BSDFs with "
+                                   "Bump, Bevel, AO; Light Path seen in a mirror and through glass. See probes.",
+                    extra=dict(probes=layout))
+
+
+# --------------------------------------------------------------------------------------
+# M5 step 7: the world as a node graph (build_nodes_world). Camera rays see 15 tiles (Window
+# coordinates pick the tile, rows above y = 0.4), each an input or texture evaluated on the
+# ray direction; every other ray sees the forest HDRI, rotated by a Mapping node, plus a
+# bright "sun" lobe made of math nodes: it lights diffuse, glossy, mirror and glass spheres
+# through the baked importance map. No Sky Texture (step 7 leaves it to the owner).
+# --------------------------------------------------------------------------------------
+
+WORLD_TILE_COLS, WORLD_TILE_ROWS, WORLD_TILE_Y0 = 5, 3, 0.4
+
+
+def _world_tiles(p, images):
+    """Colours of the 15 camera tiles, in tile order (left to right, bottom row first)."""
+    tc = p.node("ShaderNodeTexCoord")
+    geo = p.node("ShaderNodeNewGeometry")
+    o = lambda n, k: S(n.outputs, k)
+
+    def nd(t, ins=None, **props):
+        n = p.node(t, **props)
+        for k, v in (ins or {}).items():
+            p.set(S(n.inputs, k), v)
+        return n
+
+    def mapping(vec, rot=(0.0, 0.0, 0.0), loc=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0)):
+        return o(nd("ShaderNodeMapping", {"Vector": vec, "Rotation": rot, "Location": loc, "Scale": scale}), "Vector")
+
+    t = []
+    t.append(p.show(o(tc, "Generated")))
+    t.append(p.show(o(tc, "Normal")))
+    t.append(p.show(o(tc, "Object"), 0.3, 0.4))
+    t.append(p.show(o(tc, "Camera"), 0.5))
+    t.append(o(tc, "Window"))
+    t.append(p.show(o(tc, "Reflection")))
+    t.append(p.show(o(geo, "Incoming")))
+    t.append(p.vmath("ADD", o(geo, "Parametric"), p.show(o(geo, "True Normal"), 0.25, 0.25)))
+    env = nd("ShaderNodeTexEnvironment", {"Vector": mapping(o(tc, "Generated"), rot=(0.2, 0.0, 0.7))},
+             image=images["forest"], interpolation="Linear", projection="EQUIRECTANGULAR")
+    t.append(o(env, "Color"))
+    ball = nd("ShaderNodeTexEnvironment", {"Vector": mapping(o(tc, "Generated"), rot=(1.2, 0.0, 0.3))},
+              image=images["env"], interpolation="Linear", projection="MIRROR_BALL")
+    t.append(o(ball, "Color"))
+    t.append(o(nd("ShaderNodeTexNoise", {"Scale": 3.0, "Detail": 4.0}), "Color"))
+    t.append(o(nd("ShaderNodeTexGradient", {"Vector": mapping(o(tc, "Generated"), scale=(0.8, 0.8, 0.8))},
+                  gradient_type="SPHERICAL"), "Color"))
+    lp = nd("ShaderNodeLightPath")
+    t.append(p.combine(o(lp, "Is Camera Ray"), p.math("MULTIPLY", o(lp, "Ray Depth"), 0.25),
+                       p.math("ADD", o(lp, "Is Glossy Ray"), p.math("MULTIPLY", o(lp, "Transparent Depth"), 0.2))))
+    t.append(o(nd("ShaderNodeTexVoronoi", {"Scale": 4.0}), "Color"))
+    lw = nd("ShaderNodeLayerWeight", {"Blend": 0.3})
+    fr = nd("ShaderNodeFresnel", {"IOR": 1.33})
+    t.append(p.combine(o(lw, "Fresnel"), o(lw, "Facing"), p.math("ADD", o(fr, "Fac"), 0.3)))
+    return t
+
+
+def build_nodes_world():
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    tex = make_probe_textures(sc)
+    forest = bpy.data.images.load(str(HDRI_DST), check_existing=False)
+    forest.colorspace_settings.name = "Linear Rec.709"
+    env_img = _probe_image("nodes_env.png", "sRGB")
+    w = bpy.data.worlds.new("World")
+    sc.world = w
+    nt = w.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    p = _P(w)
+    out = p.node("ShaderNodeOutputWorld")
+    o = lambda n, k: S(n.outputs, k)
+
+    # Lighting world: the HDRI (rotated) plus a sun lobe max(dot(D, s), 0)^200 * 40.
+    tc = p.node("ShaderNodeTexCoord")
+    mp = p.node("ShaderNodeMapping")
+    p.set(S(mp.inputs, "Vector"), o(tc, "Generated"))
+    p.set(S(mp.inputs, "Rotation"), (0.0, 0.0, 0.5))
+    env = p.node("ShaderNodeTexEnvironment", image=forest, interpolation="Linear", projection="EQUIRECTANGULAR")
+    p.set(S(env.inputs, "Vector"), o(mp, "Vector"))
+    bg_env = p.node("ShaderNodeBackground")
+    p.set(S(bg_env.inputs, "Color"), o(env, "Color"))
+    p.set(S(bg_env.inputs, "Strength"), 0.8)
+    sun = Vector((0.3, -0.5, 0.8)).normalized()
+    cosd = p.vmath("DOT_PRODUCT", o(tc, "Generated"), tuple(sun), out="Value")
+    lobe = p.math("MULTIPLY", p.math("POWER", p.math("MAXIMUM", cosd, 0.0), 200.0), 40.0)
+    bg_sun = p.node("ShaderNodeBackground")
+    p.set(S(bg_sun.inputs, "Color"), (1.0, 0.85, 0.6))
+    p.set(S(bg_sun.inputs, "Strength"), lobe)
+    lighting = p.node("ShaderNodeAddShader")
+    nt.links.new(o(bg_env, 0), S(lighting.inputs, 0))
+    nt.links.new(o(bg_sun, 0), S(lighting.inputs, 1))
+
+    # Camera tiles.
+    tiles = _world_tiles(p, {"forest": forest, "env": env_img})
+    win = p.node("ShaderNodeSeparateXYZ")
+    p.set(S(win.inputs, 0), o(tc, "Window"))
+    col = p.math("FLOOR", p.math("MULTIPLY", o(win, "X"), float(WORLD_TILE_COLS)))
+    row = p.math("FLOOR", p.math("DIVIDE", p.math("SUBTRACT", o(win, "Y"), WORLD_TILE_Y0),
+                                 (1.0 - WORLD_TILE_Y0) / WORLD_TILE_ROWS))
+    idx = p.math("ADD", col, p.math("MULTIPLY", row, float(WORLD_TILE_COLS)))
+    acc = (0.0, 0.0, 0.0)
+    for i, c in enumerate(tiles):
+        mask = p.math("COMPARE", idx, float(i), 0.5)
+        acc = p.vmath("MULTIPLY_ADD", c, p.combine(mask, mask, mask), acc)
+    bg_tiles = p.node("ShaderNodeBackground")
+    p.set(S(bg_tiles.inputs, "Color"), acc)
+    lp = p.node("ShaderNodeLightPath")
+    fac = p.math("MULTIPLY", o(lp, "Is Camera Ray"), p.math("GREATER_THAN", o(win, "Y"), WORLD_TILE_Y0))
+    mix = p.node("ShaderNodeMixShader")
+    p.set(S(mix.inputs, 0), fac)
+    nt.links.new(o(lighting, 0), S(mix.inputs, 1))
+    nt.links.new(o(bg_tiles, 0), S(mix.inputs, 2))
+    nt.links.new(o(mix, 0), S(out.inputs, "Surface"))
+
+    # Spheres lit by the world, in the band below the tiles.
+    def sphere(name, x, setup):
+        m = bpy.data.materials.new(name)
+        mnt = m.node_tree
+        pr = next(n for n in mnt.nodes if n.type == "BSDF_PRINCIPLED")
+        setup(pr)
+        me = probe_sphere_mesh(name)
+        me.materials.append(m)
+        ob = bpy.data.objects.new(name, me)
+        sc.collection.objects.link(ob)
+        ob.location = gl2bl((x, -1.4, -4.0))
+        ob.scale = (0.8, 0.8, 0.8)
+
+    def white(pr):
+        pr.inputs["Base Color"].default_value = (0.8, 0.8, 0.8, 1.0)
+        pr.inputs["Roughness"].default_value = 1.0
+        pr.inputs["Specular IOR Level"].default_value = 0.0
+
+    def glossy(pr):
+        pr.inputs["Base Color"].default_value = (0.9, 0.6, 0.3, 1.0)
+        pr.inputs["Metallic"].default_value = 1.0
+        pr.inputs["Roughness"].default_value = 0.3
+
+    def mirror(pr):
+        pr.inputs["Metallic"].default_value = 1.0
+        pr.inputs["Roughness"].default_value = 0.0
+        pr.inputs["Base Color"].default_value = (0.95, 0.95, 0.95, 1.0)
+
+    def glass(pr):
+        pr.inputs["Roughness"].default_value = 0.0
+        pr.inputs["Transmission Weight"].default_value = 1.0
+        pr.inputs["IOR"].default_value = 1.45
+
+    for i, (name, f) in enumerate((("world_white", white), ("world_glossy", glossy), ("world_mirror", mirror),
+                                   ("world_glass", glass))):
+        sphere(name, -2.7 + 1.8 * i, f)
+    add_camera(sc, (0.0, 0.0, 0.0), (0.0, 0.0, -1.0), 60.0)
+    zero_terminator_offsets(sc)
+    probes = [dict(name="tile_%d" % i, tile=i) for i in range(WORLD_TILE_COLS * WORLD_TILE_ROWS)]
+    return sc, dict(hdri=None, world_color=None, world_strength=1.0,
+                    materials_note="World node graph: camera rays see 15 tiles of inputs and textures on the "
+                                   "ray direction (Window coordinates pick the tile, rows above y = 0.4); "
+                                   "other rays see the forest HDRI rotated by a Mapping node plus a sun lobe. "
+                                   "Spheres: white diffuse, rough gold, mirror, glass.",
+                    extra=dict(probes=probes, world_tiles=dict(cols=WORLD_TILE_COLS, rows=WORLD_TILE_ROWS,
+                                                               y0=WORLD_TILE_Y0)))
+
+
+# --------------------------------------------------------------------------------------
+# M5 sky step: the Sky Texture (build_nodes_sky). Camera rays above y = SKY_TILE_Y0 see four
+# skies side by side (Window x picks the tile): Preetham at turbidity 2.2 and 7, Single
+# Scattering with a low sun at altitude with thicker air, and Single Scattering with a large sun
+# disc in view. Other rays see a Single Scattering sky with a sun disc, which lights the spheres.
+# --------------------------------------------------------------------------------------
+
+SKY_TILE_COLS, SKY_TILE_Y0 = 4, 0.45
+
+
+def build_nodes_sky(lighting_sky=None, tile_skies=None, note=None):
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    w = bpy.data.worlds.new("World")
+    sc.world = w
+    nt = w.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    p = _P(w)
+    out = p.node("ShaderNodeOutputWorld")
+    o = lambda n, k: S(n.outputs, k)
+
+    def sky(**props):
+        n = p.node("ShaderNodeTexSky")
+        for k, v in props.items():
+            setattr(n, k, v)
+        return o(n, "Color")
+
+    if lighting_sky is None:
+        lighting_sky = dict(sky_type="SINGLE_SCATTERING", sun_disc=True, sun_size=0.2,
+                            sun_elevation=0.5, sun_rotation=-0.9, sun_intensity=1.0)
+    if tile_skies is None:
+        tile_skies = [
+            dict(sky_type="PREETHAM", sun_direction=(0.2, 0.7, 0.35), turbidity=2.2),
+            dict(sky_type="PREETHAM", sun_direction=(-0.5, 0.6, 0.2), turbidity=7.0),
+            dict(sky_type="SINGLE_SCATTERING", sun_disc=False, sun_elevation=0.1, sun_rotation=-0.4,
+                 altitude=2500.0, air_density=1.5, aerosol_density=2.0, ozone_density=2.0),
+            dict(sky_type="SINGLE_SCATTERING", sun_disc=True, sun_size=0.1, sun_elevation=0.18, sun_rotation=0.4,
+                 sun_intensity=0.5, ozone_density=0.5),
+        ]
+    lighting = p.node("ShaderNodeBackground")
+    p.set(S(lighting.inputs, "Color"), sky(**lighting_sky))
+    tiles = [sky(**t) for t in tile_skies]
+    tc = p.node("ShaderNodeTexCoord")
+    win = p.node("ShaderNodeSeparateXYZ")
+    p.set(S(win.inputs, 0), o(tc, "Window"))
+    idx = p.math("FLOOR", p.math("MULTIPLY", o(win, "X"), float(SKY_TILE_COLS)))
+    acc = (0.0, 0.0, 0.0)
+    for i, c in enumerate(tiles):
+        mask = p.math("COMPARE", idx, float(i), 0.5)
+        acc = p.vmath("MULTIPLY_ADD", c, p.combine(mask, mask, mask), acc)
+    bg_tiles = p.node("ShaderNodeBackground")
+    p.set(S(bg_tiles.inputs, "Color"), acc)
+    lp = p.node("ShaderNodeLightPath")
+    fac = p.math("MULTIPLY", o(lp, "Is Camera Ray"), p.math("GREATER_THAN", o(win, "Y"), SKY_TILE_Y0))
+    mix = p.node("ShaderNodeMixShader")
+    p.set(S(mix.inputs, 0), fac)
+    nt.links.new(o(lighting, 0), S(mix.inputs, 1))
+    nt.links.new(o(bg_tiles, 0), S(mix.inputs, 2))
+    nt.links.new(o(mix, 0), S(out.inputs, "Surface"))
+
+    def sphere(name, x, setup):
+        m = bpy.data.materials.new(name)
+        pr = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        setup(pr)
+        me = probe_sphere_mesh(name)
+        me.materials.append(m)
+        ob = bpy.data.objects.new(name, me)
+        sc.collection.objects.link(ob)
+        ob.location = gl2bl((x, -1.4, -4.0))
+        ob.scale = (0.8, 0.8, 0.8)
+
+    def white(pr):
+        pr.inputs["Base Color"].default_value = (0.8, 0.8, 0.8, 1.0)
+        pr.inputs["Roughness"].default_value = 1.0
+        pr.inputs["Specular IOR Level"].default_value = 0.0
+
+    def glossy(pr):
+        pr.inputs["Base Color"].default_value = (0.9, 0.6, 0.3, 1.0)
+        pr.inputs["Metallic"].default_value = 1.0
+        pr.inputs["Roughness"].default_value = 0.6
+
+    def mirror(pr):
+        pr.inputs["Metallic"].default_value = 1.0
+        pr.inputs["Roughness"].default_value = 0.0
+        pr.inputs["Base Color"].default_value = (0.95, 0.95, 0.95, 1.0)
+
+    for i, (name, f) in enumerate((("sky_white", white), ("sky_glossy", glossy), ("sky_mirror", mirror))):
+        sphere(name, -1.8 + 1.8 * i, f)
+    add_camera(sc, (0.0, 0.0, 0.0), (0.0, 0.0, -1.0), 60.0)
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=None, world_color=None, world_strength=1.0,
+                    materials_note=note or (
+                        "Sky Texture world: camera rays above y = 0.45 see four skies (Window x "
+                        "picks the tile): Preetham at turbidity 2.2 and 7, Single Scattering with a "
+                        "low sun at 2.5 km in thicker air, Single Scattering with a large sun disc. "
+                        "Other rays see a Single Scattering sky with a 0.2 rad sun disc. Spheres: "
+                        "white diffuse, rough gold, mirror."),
+                    extra=dict(sky_tiles=dict(cols=SKY_TILE_COLS, y0=SKY_TILE_Y0)))
+
+
+# Step 8b: Multiple Scattering (Blender's default sky), an approximation of Cycles' (docs/PLAN.md),
+# in its own scene so that nodes_sky keeps its tight threshold. Same layout as nodes_sky.
+def build_nodes_sky_ms():
+    return build_nodes_sky(
+        lighting_sky=dict(sky_type="MULTIPLE_SCATTERING", sun_disc=True, sun_size=0.2,
+                          sun_elevation=0.5, sun_rotation=-0.9, sun_intensity=1.0),
+        tile_skies=[
+            dict(sky_type="MULTIPLE_SCATTERING", sun_disc=False),  # Blender's defaults
+            dict(sky_type="MULTIPLE_SCATTERING", sun_disc=False, sun_elevation=0.9, sun_rotation=-0.6),
+            dict(sky_type="MULTIPLE_SCATTERING", sun_disc=False, sun_elevation=0.12, sun_rotation=0.5,
+                 altitude=2000.0, air_density=1.5, aerosol_density=2.0, ozone_density=2.0),
+            dict(sky_type="MULTIPLE_SCATTERING", sun_disc=True, sun_size=0.1, sun_elevation=0.2,
+                 sun_rotation=0.4, sun_intensity=0.5),
+        ],
+        note="Sky Texture world, Multiple Scattering: camera rays above y = 0.45 see four skies (Window x "
+             "picks the tile): Blender's default, a high sun, a low sun at 2 km in thicker air, a large sun "
+             "disc. Other rays see a Multiple Scattering sky with a 0.2 rad sun disc. Spheres: white diffuse, "
+             "rough gold, mirror.")
+
+
+# --------------------------------------------------------------------------------------
+# M5 step 7: volume node graphs (build_nodes_volumes). Ten volume-only media in two rows above a
+# floor, lit by a sun and a dim constant world: Principled Volume with textured inputs, Volume
+# Absorption + Scatter, the five Volume Scatter phases, Volume Coefficients, a Mix of a volume
+# and an Emission, and an OpenVDB medium with density and temperature grids (blackbody).
+# --------------------------------------------------------------------------------------
+
+NODES_VOL_GRID_DIMS = (12, 12, 12)
+NODES_VOL_VOXEL = 0.08
+
+
+def _vol_probes():
+    """(name, setup(p) -> Volume socket)."""
+    def nd(p, t, ins=None, **props):
+        n = p.node(t, **props)
+        for k, v in (ins or {}).items():
+            p.set(S(n.inputs, k), v)
+        return n
+
+    o = lambda n, k: S(n.outputs, k)
+
+    def principled_noise(p):
+        noise = nd(p, "ShaderNodeTexNoise", {"Vector": p.tc("Object"), "Scale": 2.5, "Detail": 3.0})
+        dens = p.math("MULTIPLY", p.math("MAXIMUM", p.math("SUBTRACT", o(noise, "Fac"), 0.35), 0.0), 14.0)
+        return o(nd(p, "ShaderNodeVolumePrincipled", {"Density": dens, "Color": o(noise, "Color"),
+                                                     "Anisotropy": 0.3}), "Volume")
+
+    def principled_generated(p):
+        g = p.node("ShaderNodeSeparateXYZ")
+        p.set(S(g.inputs, 0), p.tc("Generated"))
+        mix = nd(p, "ShaderNodeMix", {"Factor": o(g, "Z"), "A": (0.9, 0.3, 0.1), "B": (0.1, 0.4, 0.9)},
+                 data_type="RGBA")
+        return o(nd(p, "ShaderNodeVolumePrincipled", {
+            "Density": p.math("MULTIPLY", o(g, "X"), 6.0), "Color": (0.8, 0.8, 0.8),
+            "Absorption Color": S(mix.outputs, "Result"), "Emission Strength": p.math("MULTIPLY", o(g, "Y"), 1.5),
+            "Emission Color": (1.0, 0.6, 0.2)}), "Volume")
+
+    def absorb_scatter(p):
+        vor = nd(p, "ShaderNodeTexVoronoi", {"Vector": p.tc("Object"), "Scale": 3.0})
+        ab = nd(p, "ShaderNodeVolumeAbsorption", {"Color": (0.3, 0.6, 0.9), "Density": 2.0})
+        sc_ = nd(p, "ShaderNodeVolumeScatter", {"Color": o(vor, "Color"), "Density": 3.0, "Anisotropy": -0.4},
+                 phase="HENYEY_GREENSTEIN")
+        add = p.node("ShaderNodeAddShader")
+        p.nt.links.new(o(ab, 0), S(add.inputs, 0))
+        p.nt.links.new(o(sc_, 0), S(add.inputs, 1))
+        return o(add, 0)
+
+    def scatter(phase, **ins):
+        def f(p):
+            base = {"Color": (0.9, 0.75, 0.55), "Density": 4.0}
+            base.update(ins)
+            return o(nd(p, "ShaderNodeVolumeScatter", base, phase=phase), "Volume")
+        return f
+
+    def coefficients(p):
+        noise = nd(p, "ShaderNodeTexNoise", {"Vector": p.tc("Object"), "Scale": 3.0})
+        sc_ = p.vmath("MULTIPLY", o(noise, "Color"), (2.0, 3.0, 4.0))
+        return o(nd(p, "ShaderNodeVolumeCoefficients", {
+            "Scatter Coefficients": sc_, "Absorption Coefficients": (1.0, 0.5, 0.2),
+            "Emission Coefficients": (0.3, 0.1, 0.05), "Anisotropy": 0.5}, phase="HENYEY_GREENSTEIN"), "Volume")
+
+    def mix_emission(p):
+        wave = nd(p, "ShaderNodeTexWave", {"Vector": p.tc("Object"), "Scale": 2.0, "Distortion": 2.0})
+        pv = nd(p, "ShaderNodeVolumePrincipled", {"Density": 3.0, "Color": (0.6, 0.9, 0.6)})
+        em = nd(p, "ShaderNodeEmission", {"Color": (0.2, 0.5, 1.0), "Strength": 2.0})
+        mix = p.node("ShaderNodeMixShader")
+        p.set(S(mix.inputs, 0), o(wave, "Fac"))
+        p.nt.links.new(o(pv, 0), S(mix.inputs, 1))
+        p.nt.links.new(o(em, 0), S(mix.inputs, 2))
+        return o(mix, 0)
+
+    return [("vol_principled_noise", principled_noise), ("vol_principled_generated", principled_generated),
+            ("vol_absorb_scatter", absorb_scatter), ("vol_rayleigh", scatter("RAYLEIGH")),
+            ("vol_draine", scatter("DRAINE", Anisotropy=0.6, Alpha=0.8)),
+            ("vol_fournier_forand", scatter("FOURNIER_FORAND", IOR=1.1, Backscatter=0.05)),
+            ("vol_mie", scatter("MIE", Diameter=3.0)), ("vol_coefficients", coefficients),
+            ("vol_mix_emission", mix_emission)]
+
+
+def _vol_graph_material(name, setup):
+    m = bpy.data.materials.new(name)
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(setup(_P(m)), out.inputs["Volume"])
+    m.cycles.volume_interpolation = "LINEAR"
+    MAT_RECORDS[name] = dict(links=[], unrepresentable_in_gltf=[
+        "volume-only node graph: the glTF material is a placeholder; PARHELION compiles the graph's Volume output"])
+    return m
+
+
+def nodes_vol_grids():
+    """density: a soft ball; temperature: hottest at the bottom centre. numpy [x, y, z] (Blender axes)."""
+    nx, ny, nz = NODES_VOL_GRID_DIMS
+    i, j, k = np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij")
+    x = (i - (nx - 1) / 2) / ((nx - 1) / 2)
+    y = (j - (ny - 1) / 2) / ((ny - 1) / 2)
+    z = (k - (nz - 1) / 2) / ((nz - 1) / 2)
+    r = np.sqrt(x * x + y * y + z * z)
+    dens = np.clip(1.0 - r, 0.0, 1.0) * (0.7 + 0.3 * np.sin(4.0 * x + 3.0 * z))
+    temp = np.clip(1.0 - np.sqrt(x * x + y * y) * 0.8 - (z + 1.0) * 0.35, 0.0, 1.0)
+    return dens.astype(np.float32), temp.astype(np.float32)
+
+
+def add_named_grid_volume(sc, name, mat, grids, voxel, location_bl, stem):
+    """Volume object reading OUT/<stem>.vdb with the named float grids `grids` ({name: numpy [x, y, z]}),
+    raw float32 copies OUT/<stem>_<grid>.raw for PARHELION (parhelion_volume.grids), and a box mesh hidden
+    in Cycles that carries `mat` as the medium's boundary in glTF (as add_grid_volume)."""
+    import openvdb
+    vdb_path = OUT / f"{stem}.vdb"
+    vgs = []
+    shape = None
+    for gname, vals in grids.items():
+        g = openvdb.FloatGrid()
+        g.copyFromArray(vals.astype("float32"))
+        g.name = gname
+        g.transform = openvdb.createLinearTransform(voxelSize=voxel)
+        vgs.append(g)
+        shape = vals.shape
+    openvdb.write(str(vdb_path), grids=vgs)
+    vd = bpy.data.volumes.new(name)
+    vd.filepath = str(vdb_path)
+    vd.materials.append(mat)
+    ob = bpy.data.objects.new(name, vd)
+    sc.collection.objects.link(ob)
+    ob.location = location_bl
+    bpy.context.view_layer.update()
+    vd.grids.load()
+    first = vd.grids[next(iter(grids))]
+    first.load()
+    index_to_world_bl = ob.matrix_world @ first.matrix_object
+    G = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+    world_to_index_gl = index_to_world_bl.inverted() @ G
+    nx, ny, nz = shape
+    lo = index_to_world_bl @ Vector((-1.0, -1.0, -1.0))
+    hi = index_to_world_bl @ Vector((nx, ny, nz))
+    lo_gl, hi_gl = bl2gl(lo), bl2gl(hi)
+    blo = [min(a, b) for a, b in zip(lo_gl, hi_gl)]
+    bhi = [max(a, b) for a, b in zip(lo_gl, hi_gl)]
+    bounds = add_uv_mesh(sc, name + "Bounds", box_quads(blo, bhi), mat)
+    bounds.hide_render = True
+    rec = {}
+    for gname, vals in grids.items():
+        raw = OUT / f"{stem}_{gname}.raw"
+        vals.transpose(2, 1, 0).astype("<f4").tofile(str(raw))
+        rec[gname] = dict(file=raw.name, vdb=vdb_path.name, dims=[int(d) for d in vals.shape],
+                          format="float32 little-endian, x fastest",
+                          world_to_index=[list(r) for r in world_to_index_gl])
+    MAT_RECORDS[mat.name].setdefault("parhelion_volume", dict(no_surface=True))["grids"] = rec
+    return ob, bounds
+
+
+def build_nodes_volumes():
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    lam = dict(Roughness=1.0, Specular_IOR_Level=0.0)
+    grey, _ = principled("Floor", Base_Color=(0.5, 0.5, 0.5), **lam)
+    add_mesh_object(sc, "Floor", [oriented([(-6, -1.25, -6), (6, -1.25, -6), (6, -1.25, 3), (-6, -1.25, 3)],
+                                           (0, 1, 0))], grey)
+    layout = []
+    cols, xs, ys = 5, (-2.6, -1.3, 0.0, 1.3, 2.6), (0.65, -0.65)
+    for i, (name, setup) in enumerate(_vol_probes()):
+        x, y = xs[i % cols], ys[i // cols]
+        m = _vol_graph_material(name, setup)
+        add_uv_mesh(sc, name, box_quads((x - 0.5, y - 0.5, -0.5), (x + 0.5, y + 0.5, 0.5)), m)
+        layout.append(dict(name=name, center_gl=[x, y, 0.0]))
+    # Blackbody from grids: Principled Volume, density x grid, temperature x grid.
+    def blackbody(p):
+        n = p.node("ShaderNodeVolumePrincipled")
+        for k, v in {"Density": 6.0, "Color": (0.5, 0.5, 0.5), "Blackbody Intensity": 1.0,
+                     "Temperature": 2600.0, "Blackbody Tint": (1.0, 0.9, 0.8)}.items():
+            p.set(S(n.inputs, k), v)
+        n.inputs["Density Attribute"].default_value = "density"
+        n.inputs["Temperature Attribute"].default_value = "temperature"
+        return S(n.outputs, "Volume")
+    fire = _vol_graph_material("vol_blackbody_grid", blackbody)
+    dens, temp = nodes_vol_grids()
+    half = (NODES_VOL_GRID_DIMS[0] - 1) * NODES_VOL_VOXEL / 2
+    cx, cy = xs[4], ys[1]
+    add_named_grid_volume(sc, "Fire", fire, {"density": dens, "temperature": temp}, NODES_VOL_VOXEL,
+                          Vector((cx - half, 0.0 - half, cy - half)), "nodes_volumes_fire")
+    layout.append(dict(name="vol_blackbody_grid", center_gl=[cx, cy, 0.0]))
+    add_light(sc, "Sun", "SUN", (0.0, 5.0, 0.0), (-0.4, -1.0, -0.6), 3.0, (1.0, 0.96, 0.9), angle=0.0)
+    add_camera(sc, (0.0, 0.2, 6.0), (0.0, 0.0, 0.0), 40.0)
+    w = bpy.data.worlds.new("World")
+    sc.world = w
+    bg = next(n for n in w.node_tree.nodes if n.type == "BACKGROUND")
+    bg.inputs["Color"].default_value = (0.04, 0.045, 0.05, 1.0)
+    bg.inputs["Strength"].default_value = 1.0
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=None, world_color=[0.04, 0.045, 0.05], world_strength=1.0,
+                    materials_note="Volume-only node graphs on boxes (see probes) above a Lambert floor; the "
+                                   "last medium is an OpenVDB object with density and temperature grids "
+                                   "(blackbody), its box hidden in Cycles (parhelion_volume.grids)",
+                    extra=dict(probes=layout))
+
+
+# --------------------------------------------------------------------------------------
+# M5 step 8: lights with a size (build_lights_sized); caustics off in Cycles and PARHELION, so the
+# mirror's light paths stay out of diffuse lighting (no fireflies). A Lambert floor and back wall, a mirror and a
+# rough metal sphere, lit by: a sphere point light, a Soft Falloff point light (disk), a sphere
+# spot light, rectangle / square-with-spread / disk / ellipse area lights, a sun with a 20 degree
+# disk, a point light shaped by an IES profile of PARHELION's own (Type C, asymmetric) and a point
+# light whose node graph uses Light Falloff and the Normal coordinate. Most are seen directly by
+# the camera, all in the mirror sphere; one area light is hidden from the camera.
+# --------------------------------------------------------------------------------------
+
+def lights_sized_ies_text():
+    """An LM-63-2002 Type C profile: vertical 0..180 every 10 degrees, horizontal 0..360 every
+    30 degrees; a downward lobe brighter towards horizontal angle 90."""
+    vs = list(range(0, 181, 10))
+    hs = list(range(0, 361, 30))
+    lines = ["IESNA:LM-63-2002", "[TEST] PARHELION lights_sized probe", "[MANUFAC] PARHELION", "TILT=NONE",
+             "1 -1 1.5 %d %d 1 2 0.0 0.0 0.0" % (len(vs), len(hs)), "0.9 1.0 40",
+             " ".join("%g" % v for v in vs), " ".join("%g" % h for h in hs)]
+    for h in hs:
+        row = []
+        for v in vs:
+            down = max(math.cos(math.radians(v)), 0.0)
+            c = 400.0 * down ** 3 * (1.0 + 0.6 * math.sin(math.radians(h))) + 30.0 * (1.0 - v / 180.0)
+            row.append("%.3f" % c)
+        lines.append(" ".join(row))
+    return "\n".join(lines) + "\n"
+
+
+def _light_graph(ob, build):
+    """Replace a light's default tree: build(p) returns the Emission Strength and Color inputs."""
+    nt = ob.data.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    p = _P(ob.data)
+    out = p.node("ShaderNodeOutputLight")
+    em = p.node("ShaderNodeEmission")
+    nt.links.new(S(em.outputs, 0), S(out.inputs, "Surface"))
+    strength, color = build(p)
+    p.set(S(em.inputs, "Strength"), strength)
+    p.set(S(em.inputs, "Color"), color)
+
+
+def build_lights_sized():
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    lam = dict(Roughness=1.0, Specular_IOR_Level=0.0)
+    floor, _ = principled("Floor", Base_Color=(0.5, 0.5, 0.5), **lam)
+    wall, _ = principled("Wall", Base_Color=(0.6, 0.6, 0.6), **lam)
+    add_mesh_object(sc, "Floor", [oriented([(-7, -1, -7), (7, -1, -7), (7, -1, 4), (-7, -1, 4)], (0, 1, 0))], floor)
+    add_mesh_object(sc, "Wall", [oriented([(-7, -1, -4.5), (7, -1, -4.5), (7, 5, -4.5), (-7, 5, -4.5)], (0, 0, 1))],
+                    wall)
+    mirror, _ = principled("Mirror", Base_Color=(0.95, 0.95, 0.95), Metallic=1.0, Roughness=0.0)
+    rough, _ = principled("RoughMetal", Base_Color=(0.9, 0.7, 0.5), Metallic=1.0, Roughness=0.25)
+    add_uv_sphere(sc, "MirrorBall", (-1.0, -0.35, 0.2), 0.65, mirror)
+    add_uv_sphere(sc, "RoughBall", (1.1, -0.45, 0.4), 0.55, rough)
+    # A post for the sun's soft shadow.
+    add_uv_mesh(sc, "Post", box_quads((2.9, -1.0, -0.2), (3.1, 0.8, 0.0)), floor)
+
+    L = []
+    def light(name, kind, pos, d, energy, color, **props):
+        ob = add_light(sc, name, kind, pos, d, energy, color, **props)
+        ob.visible_camera = True    # Blender 5.2 hides new lights from the camera
+        L.append(dict(name=name, type=kind, position_gl=list(pos), **{k: (v if not hasattr(v, "__len__") else list(v))
+                                                                      for k, v in props.items()}))
+        return ob
+
+    light("SpherePoint", "POINT", (-4.2, 0.4, -3.0), (0, -1, 0), 40.0, (1.0, 0.8, 0.6), shadow_soft_size=0.35)
+    light("SoftPoint", "POINT", (-2.6, 1.8, -3.4), (0, -1, 0), 30.0, (0.6, 0.8, 1.0), shadow_soft_size=0.3,
+          use_soft_falloff=True)
+    light("SphereSpot", "SPOT", (-0.6, 2.6, -2.6), (0.15, -1.0, 0.2), 150.0, (1.0, 1.0, 0.9),
+          shadow_soft_size=0.15, spot_size=math.radians(50.0), spot_blend=0.3)
+    light("AreaRect", "AREA", (1.4, 2.2, -2.2), (0.0, -1.0, -0.5), 40.0, (1.0, 0.9, 0.8), shape="RECTANGLE",
+          size=1.2, size_y=0.4)
+    light("AreaSpread", "AREA", (3.6, 1.4, -2.0), (0.3, -0.2, -1.0), 30.0, (0.8, 1.0, 0.8), shape="SQUARE",
+          size=0.6, spread=math.radians(40.0))
+    light("AreaDisk", "AREA", (-3.4, 2.8, -0.6), (0.3, -1.0, -0.3), 30.0, (1.0, 0.7, 0.9), shape="DISK", size=0.7)
+    ell = light("AreaEllipse", "AREA", (4.6, 0.2, -3.8), (-0.4, 0.0, 1.0), 25.0, (0.9, 0.9, 1.0), shape="ELLIPSE",
+                size=0.9, size_y=0.45)
+    hid = light("AreaHidden", "AREA", (0.0, 3.2, 1.5), (0.0, -1.0, -0.4), 20.0, (1.0, 1.0, 1.0), shape="RECTANGLE",
+                size=1.5, size_y=0.6)
+    hid.visible_camera = False
+    light("Sun", "SUN", (0.0, 5.0, 0.0), (-0.5, -0.6, -0.3), 0.3, (1.0, 0.95, 0.85), angle=math.radians(20.0))
+
+    ies = light("IESPoint", "POINT", (2.4, 2.4, -3.6), (0.2, -1.0, 0.3), 1.0, (1.0, 1.0, 1.0),
+                shadow_soft_size=0.05)
+    txt = bpy.data.texts.new("lights_sized.ies")
+    txt.write(lights_sized_ies_text())
+
+    def ies_graph(p):
+        n = p.node("ShaderNodeTexIES", mode="INTERNAL")
+        n.ies = txt
+        p.set(S(n.inputs, "Strength"), 1.0)
+        return p.math("MULTIPLY", S(n.outputs, "Fac"), 8.0), (1.0, 1.0, 1.0)
+    _light_graph(ies, ies_graph)
+
+    gl = light("GraphPoint", "POINT", (-1.8, 0.9, -1.0), (0.3, -1.0, 0.2), 1.0, (1.0, 1.0, 1.0),
+               shadow_soft_size=0.25)
+    gl.rotation_quaternion = gl.rotation_quaternion @ Matrix.Rotation(0.7, 4, "X").to_quaternion()
+
+    def graph(p):
+        f = p.node("ShaderNodeLightFalloff")
+        p.set(S(f.inputs, "Strength"), 3.0)
+        p.set(S(f.inputs, "Smooth"), 0.5)
+        col = p.vmath("MULTIPLY_ADD", p.tc("Normal"), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
+        return S(f.outputs, "Linear"), col
+    _light_graph(gl, graph)
+
+    add_camera(sc, (0.0, 1.0, 6.5), (0.0, 0.4, -1.0), 50.0)
+    w = bpy.data.worlds.new("World")
+    sc.world = w
+    bg = next(n for n in w.node_tree.nodes if n.type == "BACKGROUND")
+    bg.inputs["Color"].default_value = (0.01, 0.012, 0.015, 1.0)
+    bg.inputs["Strength"].default_value = 1.0
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=None, world_color=[0.01, 0.012, 0.015], world_strength=1.0,
+                    materials_note="Lambert floor and wall, mirror and rough metal spheres; lights with a size, "
+                                   "spread, IES profile (Internal text, PARHELION's own Type C file) and a node graph "
+                                   "(Light Falloff, Normal coordinate); AreaHidden is hidden from the camera",
+                    extra=dict(lights=L))
+
+
+# --------------------------------------------------------------------------------------
 # Ray Tracing in One Weekend (Peter Shirley et al., raytracing.github.io, CC0): the final
 # scenes of the three books, rebuilt from their descriptions. Lambertian = Principled with
 # roughness 1 and no specular layer; metal = metallic Principled with roughness = fuzz (the
 # books' fuzz is a sphere jitter, not GGX, so this is an approximation); dielectric = clear
-# glass. Not reproduced: defocus blur and motion blur (HELIOS has neither), book 2's global
+# glass. Not reproduced: defocus blur and motion blur (PARHELION has neither), book 2's global
 # fog sphere and its image-mapped Earth and Perlin textures (replaced by generated PNGs).
 # Books 2 and 3 use units of 1 cm (the books' 555-unit Cornell box is 5.55 m here).
 # --------------------------------------------------------------------------------------
@@ -3142,7 +4811,7 @@ def build_rtnw_final():
     zero_terminator_offsets(sc)
     return sc, dict(hdri=None, world_color=[0.0, 0.0, 0.0], world_strength=0.0,
                     materials_note="Principled BSDF (GGX) as in rtiow_cover; Principled Volume medium "
-                                   "inside a glass sphere (helios_volume)",
+                                   "inside a glass sphere (parhelion_volume)",
                     extra=dict(source="Ray Tracing: The Next Week, final scene (CC0)", textures=tex,
                                omitted=["motion blur", "global fog sphere (r 5000, density 1e-4)",
                                         "earthmap.jpg and Perlin noise (generated PNGs instead)"]))
@@ -3186,15 +4855,482 @@ def build_rtrol_cornell():
                     extra=dict(source="Ray Tracing: The Rest of Your Life, final Cornell box (CC0)"))
 
 
+def build_caustics():
+    """Caustics test (docs/PLAN.md 3.11): a small two-sided ceiling light above and to the left,
+    a glass sphere (refractive caustic), a polished metal ring (reflective cardioid), a rough
+    metal sphere and a coated red sphere with a specular layer on a white floor and back wall.
+    The caustics_* variants render the same scene with one of Cycles' caustics controls set
+    (SCENES[name]["cycles"])."""
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    white, _ = principled("White", Base_Color=(0.7, 0.7, 0.7), **RT_LAM)
+    add_mesh_object(sc, "Floor", [oriented([(-3, 0, -3), (3, 0, -3), (3, 0, 3), (-3, 0, 3)], (0, 1, 0))], white)
+    add_mesh_object(sc, "Wall", [oriented([(-3, 0, 1.5), (3, 0, 1.5), (3, 3, 1.5), (-3, 3, 1.5)], (0, 0, -1))],
+                    white)
+    lamp, _ = principled("Lamp", emission_sampling="FRONT_BACK", Base_Color=(0, 0, 0),
+                         Emission_Color=(1.0, 0.95, 0.9), Emission_Strength=40.0, **RT_LAM)
+    lx, ly, lz, h = -1.0, 2.0, -0.6, 0.175
+    add_mesh_object(sc, "Light", [oriented([(lx - h, ly, lz - h), (lx + h, ly, lz - h), (lx + h, ly, lz + h),
+                                            (lx - h, ly, lz + h)], (0, -1, 0))], lamp)
+    glass, _ = principled("Glass", **RT_GLASS)
+    add_bm(sc, "GlassSphere", sphere_bm((-0.45, 0.35, 0.05), 0.35, 96, 48), glass)
+    ring, _ = principled("Ring", **rt_metal((0.95, 0.93, 0.88), 0.02))
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=False, cap_tris=False, segments=160, radius1=0.4, radius2=0.4, depth=0.15)
+    bmesh.ops.translate(bm, verts=bm.verts, vec=gl2bl((0.6, 0.075, 0.25)))
+    add_bm(sc, "Ring", bm, ring)
+    rough, _ = principled("RoughMetal", **rt_metal((0.9, 0.9, 0.9), 0.25))
+    add_bm(sc, "RoughSphere", sphere_bm((0.05, 0.3, 0.85), 0.3, 96, 48), rough)
+    coat, _ = principled("CoatRed", Base_Color=(0.6, 0.05, 0.05), Roughness=0.5, Coat_Weight=1.0,
+                         Coat_Roughness=0.0)
+    add_bm(sc, "CoatSphere", sphere_bm((0.35, 0.22, -0.6), 0.22, 96, 48), coat)
+    add_camera(sc, (0.0, 1.5, -3.0), (0.0, 0.25, 0.15), 38.0)
+    black_world(sc)
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=None, world_color=[0.0, 0.0, 0.0], world_strength=0.0,
+                    materials_note="Principled BSDF (GGX): Lambert walls, glass, polished and rough metal, coat",
+                    extra=dict(caustics_note="Cycles' caustics controls for this variant are top-level keys "
+                                             "(blur_glossy, sample_clamp_direct, sample_clamp_indirect, "
+                                             "caustics_reflective, caustics_refractive)"))
+
+
+def camera_dof(sc):
+    """The scene camera's depth of field as manifest keys, computed as Cycles' camera sync does:
+    aperture radius = focal length / (2 f-stop) in scene units, focus distance along the view axis
+    (to the focus object's origin when there is one). Empty without depth of field."""
+    cam = sc.camera
+    d = cam.data.dof
+    if not d.use_dof:
+        return {}
+    size = cam.data.lens * 1e-3 / (2.0 * max(d.aperture_fstop, 1e-5))
+    focus = d.focus_distance
+    if d.focus_object is not None:
+        sc.view_layers[0].update()   # objects made in this session have stale matrix_world until then
+        m = cam.matrix_world.normalized()
+        z = m.col[2].xyz.normalized()
+        focus = abs((m.translation - d.focus_object.matrix_world.translation).dot(z))
+    return {"dof_aperture_size": size, "dof_focus_distance": focus, "dof_blades": d.aperture_blades,
+            "dof_rotation": d.aperture_rotation, "dof_ratio": d.aperture_ratio}
+
+
+def build_dof(blades=False):
+    """Depth of field test (docs/PLAN.md 3.12): a light/dark tiled floor and grey, red, green and blue
+    spheres from 1.5 to 8 m, small bright emitters behind for bokeh shapes, under the forest HDRI.
+    Round aperture f/0.2 focused at 4.6 m; with `blades`, a 5-bladed aperture rotated 0.4 rad, ratio
+    1.6, focused on the nearest sphere (a focus object)."""
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    light, _ = principled("TileLight", Base_Color=(0.75, 0.75, 0.75), **RT_LAM)
+    dark, _ = principled("TileDark", Base_Color=(0.08, 0.08, 0.08), **RT_LAM)
+    s = 0.5
+    for i in range(-4, 4):
+        for k in range(-2, 18):
+            x0, z0 = i * s, k * s
+            add_mesh_object(sc, f"Tile_{i}_{k}", [oriented([(x0, 0, z0), (x0 + s, 0, z0), (x0 + s, 0, z0 + s),
+                                                            (x0, 0, z0 + s)], (0, 1, 0))],
+                            light if (i + k) % 2 == 0 else dark)
+    near = None
+    for name, col, c in (("Grey", (0.6, 0.6, 0.6), (-0.7, 0.3, 0.5)), ("Red", (0.7, 0.08, 0.06), (0.15, 0.3, 2.0)),
+                         ("Green", (0.1, 0.6, 0.12), (0.9, 0.3, 3.6)), ("Blue", (0.08, 0.15, 0.7), (-0.9, 0.3, 6.0))):
+        m, _ = principled(name, Base_Color=col, Roughness=0.4)
+        ob = add_bm(sc, name + "Sphere", sphere_bm(c, 0.3, 96, 48), m)
+        near = near or ob
+    lamp, _ = principled("Bokeh", emission_sampling="FRONT_BACK", Base_Color=(0, 0, 0),
+                         Emission_Color=(1.0, 0.85, 0.6), Emission_Strength=60.0, **RT_LAM)
+    for j, (x, y) in enumerate(((-1.6, 0.9), (-0.9, 1.4), (-0.2, 0.7), (0.5, 1.2), (1.2, 0.8), (1.8, 1.5))):
+        add_bm(sc, f"Bokeh{j}", sphere_bm((x, y, 8.5), 0.025, 16, 8), lamp)
+    cam = add_camera(sc, (0.0, 0.9, -2.0), (0.0, 0.45, 4.0), 40.0)
+    d = cam.data.dof
+    d.use_dof = True
+    d.aperture_fstop = 0.2
+    d.focus_distance = 4.6
+    if blades:
+        d.aperture_blades = 5
+        d.aperture_rotation = 0.4
+        d.aperture_ratio = 1.6
+        d.focus_object = near
+    hdri_world(sc, 1.0)
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=HDRI_DST.name, world_color=None, world_strength=1.0,
+                    materials_note="Principled BSDF: Lambert tiles, rough dielectric spheres, emissive bokeh spheres",
+                    extra=camera_dof(sc))
+
+
+# --------------------------------------------------------------------------------------
+# M5 step 9: production_nodes (docs/PLAN.md 3.10), a node-heavy still. A terrace corner in
+# the afternoon: every material is a procedural node graph (planked deck, tiled wall, marble
+# plinth, rusted metal ball, glazed vase, woven cushion, paper lantern, a row of blocks coloured
+# by Object Info, a poster from an image), lit by a Multiple Scattering sky and a sun lamp
+# along the sky's sun.
+# --------------------------------------------------------------------------------------
+
+PN_SUN_ELEV, PN_SUN_ROT = 0.55, 2.35   # radians; the sky's sun sits behind the camera, right
+
+
+def _pn_material(name):
+    m = bpy.data.materials.new(name)
+    m.use_backface_culling = False
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    return m, _P(m), out
+
+
+def _pn_ramp(p, fac, stops, interpolation="LINEAR"):
+    """Color Ramp on `fac`; stops = [(position, (r, g, b)), ...] in increasing position."""
+    r = p.node("ShaderNodeValToRGB")
+    cr = r.color_ramp
+    cr.interpolation = interpolation
+    els = cr.elements
+    els[0].position, els[0].color = stops[0][0], tuple(stops[0][1]) + (1.0,)
+    els[1].position, els[1].color = stops[-1][0], tuple(stops[-1][1]) + (1.0,)
+    for pos, col in stops[1:-1]:
+        els.new(pos).color = tuple(col) + (1.0,)
+    p.set(S(r.inputs, "Fac"), fac)
+    return S(r.outputs, "Color")
+
+
+def _pn_mix(p, data_type, fac, a, b, blend="MIX", clamp=False):
+    sfx = {"FLOAT": "Float", "VECTOR": "Vector", "RGBA": "Color"}[data_type]
+    n = p.node("ShaderNodeMix", data_type=data_type, blend_type=blend, clamp_result=clamp)
+    p.set(S(n.inputs, "Factor_Float"), fac)
+    p.set(S(n.inputs, "A_" + sfx), a)
+    p.set(S(n.inputs, "B_" + sfx), b)
+    return S(n.outputs, "Result_" + sfx)
+
+
+def _pn_bump(p, height, strength, distance=0.02, normal=None):
+    b = p.node("ShaderNodeBump")
+    p.set(S(b.inputs, "Strength"), strength)
+    p.set(S(b.inputs, "Distance"), distance)
+    p.set(S(b.inputs, "Height"), height)
+    if normal is not None:
+        p.set(S(b.inputs, "Normal"), normal)
+    return S(b.outputs, "Normal")
+
+
+def _pn_principled(p, **inputs):
+    pr = p.node("ShaderNodeBsdfPrincipled", distribution="GGX", subsurface_method="RANDOM_WALK")
+    for k, v in inputs.items():
+        p.set(S(pr.inputs, k.replace("_", " ")), v)
+    return pr
+
+
+def build_production_nodes():
+    sc = new_empty_file()
+    MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
+    make_textures()
+    o = lambda n, k: S(n.outputs, k)
+
+    # Deck: planks from a Brick Texture (object space), grain from a distorted Wave Texture,
+    # per-plank tint from the brick colours, roughness from Noise, bump from mortar and grain.
+    m, p, out = _pn_material("pn_deck")
+    co = p.tc("Object")
+    brick = p.node("ShaderNodeTexBrick", offset=0.37, offset_frequency=1, squash=1.0, squash_frequency=1)
+    p.set(S(brick.inputs, "Vector"), co)
+    p.set(S(brick.inputs, "Color1"), (0.40, 0.24, 0.12))
+    p.set(S(brick.inputs, "Color2"), (0.27, 0.15, 0.08))
+    p.set(S(brick.inputs, "Mortar"), (0.03, 0.02, 0.015))
+    p.set(S(brick.inputs, "Scale"), 1.0)
+    p.set(S(brick.inputs, "Mortar Size"), 0.008)
+    p.set(S(brick.inputs, "Mortar Smooth"), 0.2)
+    p.set(S(brick.inputs, "Bias"), 0.0)
+    p.set(S(brick.inputs, "Brick Width"), 1.8)
+    p.set(S(brick.inputs, "Row Height"), 0.16)
+    wave = p.node("ShaderNodeTexWave", wave_type="BANDS", bands_direction="Y", wave_profile="SIN")
+    p.set(S(wave.inputs, "Vector"), co)
+    p.set(S(wave.inputs, "Scale"), 18.0)
+    p.set(S(wave.inputs, "Distortion"), 7.0)
+    p.set(S(wave.inputs, "Detail"), 3.0)
+    p.set(S(wave.inputs, "Detail Scale"), 1.5)
+    p.set(S(wave.inputs, "Detail Roughness"), 0.6)
+    grain = _pn_ramp(p, o(wave, "Fac"), [(0.0, (0.62, 0.62, 0.62)), (0.7, (0.95, 0.95, 0.95)),
+                                         (1.0, (1.0, 1.0, 1.0))])
+    base = _pn_mix(p, "RGBA", 1.0, o(brick, "Color"), grain, blend="MULTIPLY")
+    noise = p.node("ShaderNodeTexNoise", noise_dimensions="3D", noise_type="FBM", normalize=True)
+    p.set(S(noise.inputs, "Vector"), co)
+    p.set(S(noise.inputs, "Scale"), 3.0)
+    p.set(S(noise.inputs, "Detail"), 4.0)
+    rough = p.node("ShaderNodeMapRange", data_type="FLOAT", interpolation_type="SMOOTHSTEP", clamp=True)
+    p.set(S(rough.inputs, "Value"), o(noise, "Fac"))
+    p.set(S(rough.inputs, "From Min"), 0.35)
+    p.set(S(rough.inputs, "From Max"), 0.65)
+    p.set(S(rough.inputs, "To Min"), 0.35)
+    p.set(S(rough.inputs, "To Max"), 0.7)
+    height = p.math("ADD", p.math("MULTIPLY", o(brick, "Fac"), -1.0), p.math("MULTIPLY", o(wave, "Fac"), 0.15))
+    pr = _pn_principled(p, Base_Color=base, Roughness=o(rough, "Result"), Normal=_pn_bump(p, height, 0.4, 0.01))
+    p.set(S(out.inputs, "Surface"), o(pr, "BSDF"))
+    add_uv_mesh(sc, "Deck", [wall_quad(-6.0, 6.0, 0.0, 0.0, -3.0, 6.0, (0, 1, 0))], m)
+
+    # Wall: glazed tiles (Brick Texture, square, no offset), each tile's colour from its brick
+    # colour shifted by Hue/Saturation/Value; Mix Shader of the glaze and a diffuse grout.
+    m, p, out = _pn_material("pn_tiles")
+    uv = p.tc("UV")
+    tiles = p.node("ShaderNodeTexBrick", offset=0.0, offset_frequency=1, squash=1.0, squash_frequency=1)
+    p.set(S(tiles.inputs, "Vector"), uv)
+    p.set(S(tiles.inputs, "Color1"), (0.10, 0.32, 0.45))
+    p.set(S(tiles.inputs, "Color2"), (0.08, 0.26, 0.40))
+    p.set(S(tiles.inputs, "Scale"), 4.0)
+    p.set(S(tiles.inputs, "Mortar Size"), 0.015)
+    p.set(S(tiles.inputs, "Mortar Smooth"), 0.3)
+    p.set(S(tiles.inputs, "Bias"), 0.0)
+    p.set(S(tiles.inputs, "Brick Width"), 0.5)
+    p.set(S(tiles.inputs, "Row Height"), 0.25)
+    hsv = p.node("ShaderNodeHueSaturation")
+    p.set(S(hsv.inputs, "Hue"), 0.52)
+    p.set(S(hsv.inputs, "Saturation"), 1.2)
+    p.set(S(hsv.inputs, "Value"), 1.1)
+    p.set(S(hsv.inputs, "Fac"), 1.0)
+    p.set(S(hsv.inputs, "Color"), o(tiles, "Color"))
+    tile_h = p.math("SUBTRACT", 1.0, o(tiles, "Fac"), clamp=True)   # Fac is 1 on the mortar
+    glaze = _pn_principled(p, Base_Color=o(hsv, "Color"), Roughness=0.2, Coat_Weight=0.5,
+                           Coat_Roughness=0.12, Normal=_pn_bump(p, tile_h, 0.6, 0.004))
+    grout = p.node("ShaderNodeBsdfDiffuse")
+    p.set(S(grout.inputs, "Color"), (0.55, 0.53, 0.5))
+    p.set(S(grout.inputs, "Roughness"), 0.5)
+    mix = p.node("ShaderNodeMixShader")
+    p.set(S(mix.inputs, 0), o(tiles, "Fac"))
+    p.set(S(mix.inputs, 1), o(glaze, "BSDF"))
+    p.set(S(mix.inputs, 2), o(grout, "BSDF"))
+    p.set(S(out.inputs, "Surface"), o(mix, "Shader"))
+    add_uv_mesh(sc, "TileWall", [wall_quad(-6.0, 6.0, 0.0, 4.0, -2.5, -2.5, (0, 0, 1))], m)
+
+    # Plinth: marble from a Wave Texture distorted by Noise through a Color Ramp; the veins are
+    # rougher; Layer Weight adds a clear coat at grazing angles.
+    m, p, out = _pn_material("pn_marble")
+    gen = p.tc("Object")
+    mn = p.node("ShaderNodeTexNoise", noise_dimensions="3D", noise_type="FBM", normalize=True)
+    p.set(S(mn.inputs, "Vector"), gen)
+    p.set(S(mn.inputs, "Scale"), 2.5)
+    p.set(S(mn.inputs, "Detail"), 8.0)
+    p.set(S(mn.inputs, "Roughness"), 0.6)
+    warped = p.vmath("MULTIPLY_ADD", o(mn, "Color"), (0.6, 0.6, 0.6), gen)
+    mw = p.node("ShaderNodeTexWave", wave_type="BANDS", bands_direction="DIAGONAL", wave_profile="SIN")
+    p.set(S(mw.inputs, "Vector"), warped)
+    p.set(S(mw.inputs, "Scale"), 3.0)
+    vein = p.math("ABSOLUTE", p.math("MULTIPLY", p.math("SUBTRACT", o(mw, "Fac"), 0.5), 2.0))
+    col = _pn_ramp(p, vein, [(0.0, (0.12, 0.12, 0.14)), (0.08, (0.45, 0.43, 0.42)), (0.25, (0.82, 0.8, 0.77)),
+                             (1.0, (0.93, 0.92, 0.9))])
+    lw = p.node("ShaderNodeLayerWeight")
+    p.set(S(lw.inputs, "Blend"), 0.3)
+    pr = _pn_principled(p, Base_Color=col, Roughness=p.math("MULTIPLY_ADD", vein, -0.3, 0.45),
+                        Coat_Weight=o(lw, "Facing"), Coat_Roughness=0.05)
+    p.set(S(out.inputs, "Surface"), o(pr, "BSDF"))
+    add_uv_mesh(sc, "Plinth", box_quads((-0.55, 0.0, -0.75), (0.55, 0.9, 0.35)), m)
+
+    # Rusted ball: Mix Shader of a metal and a rough diffuse rust by a Voronoi and Noise mask,
+    # rust colour from a Color Ramp, bump from the mask.
+    m, p, out = _pn_material("pn_rust")
+    ob_co = p.tc("Object")
+    vor = p.node("ShaderNodeTexVoronoi", voronoi_dimensions="3D", feature="F1", distance="EUCLIDEAN")
+    p.set(S(vor.inputs, "Vector"), ob_co)
+    p.set(S(vor.inputs, "Scale"), 6.0)
+    p.set(S(vor.inputs, "Randomness"), 1.0)
+    rn = p.node("ShaderNodeTexNoise", noise_dimensions="3D", noise_type="FBM", normalize=True)
+    p.set(S(rn.inputs, "Vector"), ob_co)
+    p.set(S(rn.inputs, "Scale"), 4.0)
+    p.set(S(rn.inputs, "Detail"), 6.0)
+    mask = p.math("ADD", p.math("MULTIPLY", o(vor, "Distance"), 0.6), p.math("MULTIPLY", o(rn, "Fac"), 0.8))
+    maskc = p.node("ShaderNodeMapRange", data_type="FLOAT", interpolation_type="LINEAR", clamp=True)
+    p.set(S(maskc.inputs, "Value"), mask)
+    p.set(S(maskc.inputs, "From Min"), 0.55)
+    p.set(S(maskc.inputs, "From Max"), 0.75)
+    rust_col = _pn_ramp(p, o(rn, "Fac"), [(0.2, (0.18, 0.06, 0.02)), (0.5, (0.45, 0.17, 0.05)),
+                                         (0.8, (0.30, 0.12, 0.05))])
+    metal = p.node("ShaderNodeBsdfMetallic", distribution="GGX", fresnel_type="PHYSICAL_CONDUCTOR")
+    p.set(S(metal.inputs, "Roughness"), 0.25)
+    rust = p.node("ShaderNodeBsdfDiffuse")
+    p.set(S(rust.inputs, "Color"), rust_col)
+    bump_n = _pn_bump(p, o(maskc, "Result"), 0.5, 0.005)
+    p.set(S(metal.inputs, "Normal"), bump_n)
+    p.set(S(rust.inputs, "Normal"), bump_n)
+    mix = p.node("ShaderNodeMixShader")
+    p.set(S(mix.inputs, 0), o(maskc, "Result"))
+    p.set(S(mix.inputs, 1), o(metal, "BSDF"))
+    p.set(S(mix.inputs, 2), o(rust, "BSDF"))
+    p.set(S(out.inputs, "Surface"), o(mix, "Shader"))
+    add_uv_sphere_uv(sc, "RustBall", (0.0, 1.32, -0.2), 0.42, m)
+
+    # Vase: glazed ceramic, Fresnel Mix Shader of a Diffuse BSDF coloured by a Magic Texture
+    # (through RGB Curves) and a sharp Glossy BSDF.
+    m, p, out = _pn_material("pn_vase")
+    mg = p.node("ShaderNodeTexMagic", turbulence_depth=3)
+    p.set(S(mg.inputs, "Vector"), p.tc("Object"))
+    p.set(S(mg.inputs, "Scale"), 3.0)
+    p.set(S(mg.inputs, "Distortion"), 1.5)
+    curves = p.node("ShaderNodeRGBCurve")
+    cm = curves.mapping
+    cm.curves[3].points[0].location = (0.0, 0.08)
+    cm.curves[3].points.new(0.5, 0.35)
+    cm.curves[2].points[1].location = (1.0, 0.6)
+    cm.update()
+    p.set(S(curves.inputs, "Color"), o(mg, "Color"))
+    p.set(S(curves.inputs, "Fac"), 1.0)
+    dif = p.node("ShaderNodeBsdfDiffuse")
+    p.set(S(dif.inputs, "Color"), o(curves, "Color"))
+    gl = p.node("ShaderNodeBsdfAnisotropic", distribution="GGX")
+    p.set(S(gl.inputs, "Roughness"), 0.15)
+    p.set(S(gl.inputs, "Color"), (1.0, 1.0, 1.0))
+    fr = p.node("ShaderNodeFresnel")
+    p.set(S(fr.inputs, "IOR"), 1.5)
+    mix = p.node("ShaderNodeMixShader")
+    p.set(S(mix.inputs, 0), o(fr, "Fac"))
+    p.set(S(mix.inputs, 1), o(dif, "BSDF"))
+    p.set(S(mix.inputs, 2), o(gl, "BSDF"))
+    p.set(S(out.inputs, "Surface"), o(mix, "Shader"))
+    vase = add_uv_sphere_uv(sc, "Vase", (-1.7, 0.55, 0.3), 0.55, m)
+    vase.scale = (0.8, 0.8, 1.15)
+
+    # Cushion: woven fabric, a Checker of two Wave Textures, Principled sheen, Gamma and
+    # Brightness/Contrast on the colour, bump from the weave.
+    m, p, out = _pn_material("pn_cushion")
+    uvw = p.tc("UV")
+    w1 = p.node("ShaderNodeTexWave", wave_type="BANDS", bands_direction="X", wave_profile="SIN")
+    w2 = p.node("ShaderNodeTexWave", wave_type="BANDS", bands_direction="Y", wave_profile="SIN")
+    for w in (w1, w2):
+        p.set(S(w.inputs, "Vector"), uvw)
+        p.set(S(w.inputs, "Scale"), 60.0)
+    chk = p.node("ShaderNodeTexChecker")
+    p.set(S(chk.inputs, "Vector"), uvw)
+    p.set(S(chk.inputs, "Scale"), 60.0)
+    weave = _pn_mix(p, "FLOAT", o(chk, "Fac"), o(w1, "Fac"), o(w2, "Fac"))
+    cloth = _pn_mix(p, "RGBA", weave, (0.55, 0.08, 0.12), (0.75, 0.25, 0.18))
+    gam = p.node("ShaderNodeGamma")
+    p.set(S(gam.inputs, "Color"), cloth)
+    p.set(S(gam.inputs, "Gamma"), 1.2)
+    bc = p.node("ShaderNodeBrightContrast")
+    p.set(S(bc.inputs, "Color"), o(gam, "Color"))
+    p.set(S(bc.inputs, "Bright"), 0.02)
+    p.set(S(bc.inputs, "Contrast"), 0.15)
+    pr = _pn_principled(p, Base_Color=o(bc, "Color"), Roughness=0.9, Sheen_Weight=1.0, Sheen_Roughness=0.4,
+                        Normal=_pn_bump(p, weave, 0.3, 0.003))
+    p.set(S(out.inputs, "Surface"), o(pr, "BSDF"))
+    add_uv_mesh(sc, "Cushion", box_faces((1.45, 0.22, 0.4), 0.44, -20.0), m)
+
+    # Paper lantern: Translucent plus a dim Emission coloured by Blackbody and shaded by a
+    # Gradient Texture (spherical) and Invert.
+    m, p, out = _pn_material("pn_lantern")
+    grad = p.node("ShaderNodeTexGradient", gradient_type="SPHERICAL")
+    p.set(S(grad.inputs, "Vector"), p.tc("Object"))
+    bb = p.node("ShaderNodeBlackbody")
+    p.set(S(bb.inputs, "Temperature"), 2700.0)
+    inv = p.node("ShaderNodeInvert")
+    p.set(S(inv.inputs, "Fac"), 0.4)
+    p.set(S(inv.inputs, "Color"), p.combine(o(grad, "Fac"), o(grad, "Fac"), o(grad, "Fac")))
+    em = p.node("ShaderNodeEmission")
+    p.set(S(em.inputs, "Color"), _pn_mix(p, "RGBA", 1.0, o(bb, "Color"), o(inv, "Color"), blend="MULTIPLY"))
+    p.set(S(em.inputs, "Strength"), 1.0)
+    tl = p.node("ShaderNodeBsdfTranslucent")
+    p.set(S(tl.inputs, "Color"), (0.9, 0.8, 0.6))
+    add = p.node("ShaderNodeAddShader")
+    p.set(S(add.inputs, 0), o(tl, "BSDF"))
+    p.set(S(add.inputs, 1), o(em, "Emission"))
+    p.set(S(out.inputs, "Surface"), o(add, "Shader"))
+    m.cycles.emission_sampling = "NONE"
+    lan = add_uv_sphere_uv(sc, "Lantern", (2.3, 1.4, -1.6), 0.35, m)
+    lan.scale = (1.0, 1.0, 1.3)
+
+    # Blocks: five painted blocks, colour from Object Info Random through a Color Ramp and
+    # Hue/Saturation; roughness from a Gabor Texture; a White Noise per block on the value.
+    m, p, out = _pn_material("pn_blocks")
+    oi = p.node("ShaderNodeObjectInfo")
+    hue = _pn_ramp(p, o(oi, "Random"), [(0.0, (0.8, 0.2, 0.1)), (0.33, (0.9, 0.75, 0.1)),
+                                       (0.66, (0.1, 0.55, 0.3)), (1.0, (0.15, 0.3, 0.8))])
+    wn = p.node("ShaderNodeTexWhiteNoise", noise_dimensions="3D")
+    p.set(S(wn.inputs, "Vector"), o(oi, "Location"))
+    hs = p.node("ShaderNodeHueSaturation")
+    p.set(S(hs.inputs, "Hue"), 0.5)
+    p.set(S(hs.inputs, "Saturation"), 0.9)
+    p.set(S(hs.inputs, "Value"), p.math("MULTIPLY_ADD", o(wn, "Value"), 0.4, 0.8))
+    p.set(S(hs.inputs, "Fac"), 1.0)
+    p.set(S(hs.inputs, "Color"), hue)
+    gab = p.node("ShaderNodeTexGabor", gabor_type="3D")
+    p.set(S(gab.inputs, "Vector"), p.tc("Object"))
+    p.set(S(gab.inputs, "Scale"), 12.0)
+    p.set(S(gab.inputs, "Frequency"), 3.0)
+    gr = p.math("MULTIPLY_ADD", o(gab, "Intensity"), 0.3, 0.3, clamp=True)
+    pr = _pn_principled(p, Base_Color=o(hs, "Color"), Roughness=gr)
+    p.set(S(out.inputs, "Surface"), o(pr, "BSDF"))
+    for i in range(5):
+        x = 0.55 + 0.32 * i
+        me_ob = add_uv_mesh(sc, "Block_%d" % i, box_faces((0.0, 0.0, 0.0), 0.24, 0.0), m)
+        me_ob.location = gl2bl((x, 0.12, 1.6 - 0.08 * i))
+        me_ob.rotation_euler = (0.0, 0.0, 0.25 * i)
+
+    # Poster on the wall: an image through Mapping (rotated, scaled), Brightness/Contrast and a
+    # Vector Rotate on the UV, as a satin print.
+    m, p, out = _pn_material("pn_poster")
+    vr = p.node("ShaderNodeVectorRotate", rotation_type="Z_AXIS")
+    p.set(S(vr.inputs, "Vector"), p.tc("UV"))
+    p.set(S(vr.inputs, "Center"), (0.5, 0.5, 0.0))
+    p.set(S(vr.inputs, "Angle"), 0.08)
+    mp = p.node("ShaderNodeMapping", vector_type="POINT")
+    p.set(S(mp.inputs, "Vector"), S(vr.outputs, "Vector"))
+    p.set(S(mp.inputs, "Scale"), (1.0, 1.0, 1.0))
+    img = bpy.data.images.load(str(TEX_DIR / "rt_planet.png"), check_existing=False)
+    img.colorspace_settings.name = "sRGB"
+    it = p.node("ShaderNodeTexImage", image=img, interpolation="Linear", extension="REPEAT")
+    p.set(S(it.inputs, "Vector"), S(mp.outputs, "Vector"))
+    sep = p.node("ShaderNodeSeparateColor", mode="HSV")
+    p.set(S(sep.inputs, "Color"), o(it, "Color"))
+    tint = p.combine(p.math("FRACT", p.math("ADD", o(sep, "Red"), 0.6)), o(sep, "Green"),
+                     o(sep, "Blue"), mode="HSV")
+    pr = _pn_principled(p, Base_Color=tint, Roughness=0.45)
+    p.set(S(out.inputs, "Surface"), o(pr, "BSDF"))
+    add_uv_mesh(sc, "Poster", [quad_gl((-0.9, 2.3, -2.49), (1, 0, 0), (0, 1, 0), 0.7, 0.5)], m)
+
+    # World: a Multiple Scattering sky without its disc; a sun lamp along the sky's sun.
+    w = bpy.data.worlds.new("World")
+    sc.world = w
+    nt = w.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    wp = _P(w)
+    wout = wp.node("ShaderNodeOutputWorld")
+    sky = wp.node("ShaderNodeTexSky", sky_type="MULTIPLE_SCATTERING", sun_disc=False,
+                  sun_elevation=PN_SUN_ELEV, sun_rotation=PN_SUN_ROT)
+    bg = wp.node("ShaderNodeBackground")
+    wp.set(S(bg.inputs, "Color"), o(sky, "Color"))
+    wp.set(S(bg.inputs, "Strength"), 0.04)
+    wp.set(S(wout.inputs, "Surface"), o(bg, "Background"))
+    # The sky's sun for elevation e and rotation r, Blender axes (kernel/svm/sky.h: the sun at
+    # azimuth -r - pi/2 from +X): (cos e sin r, cos e cos r, sin e).
+    e, r = PN_SUN_ELEV, PN_SUN_ROT
+    sun_bl = Vector((math.cos(e) * math.sin(r), math.cos(e) * math.cos(r), math.sin(e)))
+    # A soft sun (0.05 rad): glints of a 0.0095 rad sun on bumped glossy edges left the image
+    # 1.2% (block) from itself between seeds at 1024 spp.
+    add_light(sc, "Sun", "SUN", (0.0, 10.0, 0.0), tuple(-bl2gl(sun_bl)), 3.0, (1.0, 0.95, 0.88),
+              angle=0.05)
+
+    add_camera(sc, (0.3, 1.5, 5.2), (-0.1, 0.85, -0.6), 40.0)
+    zero_terminator_offsets(sc)
+    return sc, dict(hdri=None, world_color=None, world_strength=1.0,
+                    materials_note="Every material a procedural node graph (deck, tiles, marble, rust, vase, "
+                                   "cushion, lantern, blocks, poster); world a Multiple Scattering sky "
+                                   "(strength 0.04, no disc) and a sun lamp along the sky's sun",
+                    extra=dict(sun=dict(elevation=PN_SUN_ELEV, rotation=PN_SUN_ROT)))
+
+
 def all_builders():
-    return {"cornell": build_cornell, "hdri_spheres": build_hdri_spheres,
+    return {"caustics": build_caustics, "caustics_filter": build_caustics, "caustics_clamp": build_caustics,
+            "caustics_off": build_caustics, "caustics_norefl": build_caustics,
+"cornell": build_cornell, "hdri_spheres": build_hdri_spheres,
             "material_grid": build_material_grid, "textures": build_textures, "lights": build_lights,
             "dense": build_dense, "advanced": build_advanced, "sheen": build_sheen,
             "carpaint": build_carpaint, "subsurface": build_subsurface,
             "many_lights": build_many_lights, "volumes": build_volumes, "volume_grid": build_volume_grid,
             "production": build_production, "nodes_inputs": build_nodes_inputs,
+            "nodes_closures": build_nodes_closures, "nodes_textures": build_nodes_textures,
+            "nodes_context": build_nodes_context,
+            "nodes_world": build_nodes_world,
+            "nodes_sky": build_nodes_sky,
+            "nodes_sky_ms": build_nodes_sky_ms,
+            "nodes_volumes": build_nodes_volumes,
+            "lights_sized": build_lights_sized,
             "rtiow_cover": build_rtiow_cover, "rtnw_final": build_rtnw_final,
-            "rtrol_cornell": build_rtrol_cornell}
+            "rtrol_cornell": build_rtrol_cornell, "dof": build_dof, "dof_blades": lambda: build_dof(True),
+            "production_nodes": build_production_nodes}
 
 
 def main():
@@ -3219,6 +5355,8 @@ def main():
             sc, _ = builders[name]()
             configure_cycles(sc, cfg["res"], cfg["samples"])
             sc.cycles.volume_bounces = cfg.get("volume_bounces", 0)
+            for k, v in cfg.get("cycles", {}).items():   # caustics controls (docs/PLAN.md 3.11)
+                setattr(sc.cycles, k, v)
             save_blend(sc, name)
             print("@@BLEND", name, BLEND_DIR / f"{name}.blend")
         return
@@ -3233,6 +5371,8 @@ def main():
         sc, world = builders[name]()
         configure_cycles(sc, cfg["res"], cfg["samples"])
         sc.cycles.volume_bounces = cfg.get("volume_bounces", 0)
+        for k, v in cfg.get("cycles", {}).items():   # caustics controls (docs/PLAN.md 3.11)
+            setattr(sc.cycles, k, v)
         save_blend(sc, name)
         glb = OUT / f"{name}.glb"
         newer = cfg.get("export_lights", False)
@@ -3268,6 +5408,7 @@ def main():
                        "yfov_blender_angle_y": sc.camera.data.angle_y},
             "pixel_filter": {"type": "box", "width": 1.0},
             "seed": 0,
+            **cfg.get("cycles", {}),
             "materials": world.get("materials_note",
                                    "Principled BSDF as pure Lambert (metallic 0, roughness 1, specular IOR level 0, "
                                    "diffuse roughness 0); emitters black base + two-sided emission"),

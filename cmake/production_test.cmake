@@ -17,11 +17,13 @@ set(DIR ${CMAKE_CURRENT_BINARY_DIR}/production)
 file(MAKE_DIRECTORY ${DIR})
 set(EXR ${DIR}/production.exr)
 set(PNG ${DIR}/production.png)
+# Full size: at half size the glints spread below the 5 cut and the mean
+# outside them varies 0.27% between seeds, above its 0.2% bound.
 set(REF ${SCENES}/production_cycles.exr)
 file(REMOVE ${EXR} ${PNG})
 
 execute_process(
-  COMMAND ${HELIOS} --manifest ${SCENES}/production.json
+  COMMAND ${PARHELION} --manifest ${SCENES}/production.json
           --adaptive-threshold 0.01 --denoiser oidn --passes all --exr ${EXR} --out ${PNG}
   RESULT_VARIABLE rc OUTPUT_VARIABLE so ERROR_VARIABLE se)
 message("${so}${se}")
@@ -30,13 +32,13 @@ if(NOT rc EQUAL 0)
     message("OIDN not found: skipped")
     cmake_language(EXIT 77)
   endif()
-  message(FATAL_ERROR "helios failed on production")
+  message(FATAL_ERROR "parhelion failed on production")
 endif()
 if(NOT EXISTS ${PNG})
   message(FATAL_ERROR "no PNG written")
 endif()
 
-# Each layer must be present (helios-diff exits 2 on a missing layer).
+# Each layer must be present (parhelion-diff exits 2 on a missing layer).
 foreach(layer Depth Position Normal "Denoising Albedo" "Denoising Normal" "Noisy Image")
   execute_process(COMMAND ${DIFF} ${EXR} ${EXR} --layer "${layer}" --max-abs 0
                   RESULT_VARIABLE rc OUTPUT_QUIET)
@@ -45,7 +47,7 @@ foreach(layer Depth Position Normal "Denoising Albedo" "Denoising Normal" "Noisy
   endif()
 endforeach()
 
-# Runs helios-diff, prints its output, fails with `what` on a non-zero exit;
+# Runs parhelion-diff, prints its output, fails with `what` on a non-zero exit;
 # sets <prefix>_rmse.
 function(check prefix what)
   execute_process(COMMAND ${DIFF} ${ARGN} OUTPUT_VARIABLE o RESULT_VARIABLE rc)

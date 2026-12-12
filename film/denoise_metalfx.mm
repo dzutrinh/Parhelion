@@ -1,6 +1,6 @@
 // MetalFX temporal denoised scaler as a final-frame denoiser: one frame,
 // no history, input and output at the same size. MetalFX is built for
-// real-time frames of a few samples; HELIOS has no roughness or specular
+// real-time frames of a few samples; PARHELION has no roughness or specular
 // albedo passes, so roughness is 1 and specular albedo 0 (the Denoising
 // Albedo pass already carries the specular tint, kernel/passes.h).
 //
@@ -15,7 +15,7 @@
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 
-namespace helios {
+namespace parhelion {
 
 namespace {
 
@@ -171,4 +171,4 @@ std::unique_ptr<Denoiser> create_metalfx_denoiser(std::string* error)
     return d;
 }
 
-} // namespace helios
+} // namespace parhelion

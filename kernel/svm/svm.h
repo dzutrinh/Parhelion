@@ -8,13 +8,29 @@
 // glTF space (Y up): blender = (x, -z, y), glTF = (x, z, -y), in world and
 // object space alike (the glTF exporter converts both).
 
-#ifndef HELIOS_KERNEL_SVM_SVM_H
-#define HELIOS_KERNEL_SVM_SVM_H
+#ifndef PARHELION_KERNEL_SVM_SVM_H
+#define PARHELION_KERNEL_SVM_SVM_H
 
+#ifndef K_MSL
+#ifndef KG_PARAMS
+#include "device/cpu/cpu_intersect.h" // KG_PARAMS, intersect_* (tracing nodes)
+#endif
+#endif
+#include "../bsdf.h"
 #include "../geometry.h"
+#include "../grid.h"
+#include "../phase.h"
+#include "../rng.h"
+#include "../sample_pattern.h"
 #include "../texture.h"
+#include "gabor.h"
 #include "math.h"
+#include "noise.h"
+#include "radial_tiling.h"
+#include "sky.h"
+#include "textures.h"
 #include "types.h"
+#include "voronoi.h"
 
 K_NAMESPACE_BEGIN
 
@@ -40,15 +56,131 @@ K_INLINE SvmNormals svm_normals_none()
     return n;
 }
 
+// What a closure tree produced besides its BSDF closures
+// (K_MATF_SVM_CLOSURE; kernel/svm/closure.h). All in glTF world space.
+struct SvmClosureOut {
+    float pw;           // Principled BSDF weight (0: no Principled lobes)
+    float3 emission;    // Emission and Background closures
+    float3 transparent; // Transparent BSDFs (Principled alpha not included)
+    float3 portal;      // Ray Portal BSDFs
+    float3 portal_P;
+    float3 portal_D;
+    // Subsurface Scattering node (one per shader): sss_weight 0 means none.
+    float3 sss_weight;
+    float3 sss_albedo;
+    float3 sss_radius;
+    float3 sss_N;
+    float sss_ior;
+    float sss_alpha;
+    float sss_aniso;
+    uint sss_method; // K_SSS_METHOD_*
+};
+
+K_INLINE SvmClosureOut svm_closure_out_none()
+{
+    SvmClosureOut c;
+    c.pw = 0.0f;
+    c.emission = make_float3(0.0f, 0.0f, 0.0f);
+    c.transparent = c.emission;
+    c.portal = c.emission;
+    c.portal_P = c.emission;
+    c.portal_D = c.emission;
+    c.sss_weight = c.emission;
+    c.sss_albedo = c.emission;
+    c.sss_radius = c.emission;
+    c.sss_N = c.emission;
+    c.sss_ior = 1.0f;
+    c.sss_alpha = 1.0f;
+    c.sss_aniso = 0.0f;
+    c.sss_method = 0u;
+    return c;
+}
+
 // What a shader produced: Principled inputs in a KMaterial (textures
-// unset) plus linked normals.
+// unset), linked normals and, for closure trees, the rest.
 struct SvmResult {
     KMaterial m;
     SvmNormals n;
+    SvmClosureOut c;
+    VolClosure v; // volume programs only (svm_eval_volume)
 };
+
+// Ray type bits of SvmPath::vis (Cycles' PATH_RAY_VISIBILITY_* and the
+// path flags the Light Path node reads).
+#define K_LP_CAMERA 1u
+#define K_LP_TRANSMIT 2u
+#define K_LP_DIFFUSE 4u
+#define K_LP_GLOSSY 8u
+#define K_LP_VOLUME 16u
+#define K_LP_SHADOW 32u
+#define K_LP_SINGULAR 64u
+#define K_LP_REFLECT 128u
+#define K_LP_EMISSION 256u // emission evaluated for light sampling (one bounce further)
+#define K_LP_TRACE 512u    // the nodes may trace rays (path vertices only, as in Cycles)
+
+// The path at the shading point, for the nodes that read it or trace rays
+// (M5 step 6; Cycles' path state, sd->ray_length and sd->dP).
+struct SvmPath {
+    uint sobol;      // Sobol index of the path's sample
+    uint sobol_len;  // 0: PCG sampler (numbers by hashing rng)
+    uint rng;        // PCG state at this vertex
+    uint dim;        // the vertex's dimension set (path_dim_base)
+    uint bounce;     // Ray Depth before Cycles' +1 for shadow and emission
+    uint transparent; // Transparent Depth
+    uint depths;     // diffuse | glossy << 8 | transmission << 16 | portal << 24
+    uint vis;        // K_LP_*
+    float ray_length;
+    float dP;        // compact differential of the shading point (Cycles' sd->dP)
+    float min_ray_pdf; // smallest BSDF pdf so far on the path (Bevel)
+};
+
+K_INLINE SvmPath svm_path_none()
+{
+    SvmPath p;
+    p.sobol = 0u;
+    p.sobol_len = 0u;
+    p.rng = 0u;
+    p.dim = 0u;
+    p.bounce = 0u;
+    p.transparent = 0u;
+    p.depths = 0u;
+    p.vis = K_LP_CAMERA;
+    p.ray_length = 0.0f;
+    p.dP = 0.0f;
+    p.min_ray_pdf = 3.4e38f;
+    return p;
+}
+
+// A shadow ray crossing a surface (`t`: the segment's length).
+K_INLINE SvmPath svm_path_shadow(float t)
+{
+    SvmPath p = svm_path_none();
+    p.vis = K_LP_SHADOW;
+    p.ray_length = t;
+    return p;
+}
+
+// Sample `branch` of `branches` drawn at one vertex (AO, Bevel): Cycles'
+// path_branched_rng_2D, which takes sample index sample * branches + branch
+// of the pixel's sequence, so the branches of a vertex are stratified
+// together (this changes the mean of Bevel's normalised sum, not only its
+// noise). sp.sobol is sample + rng_pixel * sobol_len (blue-noise indexing,
+// sobol_len a power of two).
+K_INLINE float2 svm_path_rng_2d(SvmPath sp, uint dim, uint branch, uint branches)
+{
+    if (sp.sobol_len != 0u) {
+        uint sample = sp.sobol & (sp.sobol_len - 1u);
+        return sobol_burley_2d(sp.sobol - sample + sample * branches + branch, dim, 0u);
+    }
+    uint h = hash_u32(sp.rng ^ hash_u32(dim * 0x9E3779B9u + branch));
+    uint h2 = hash_u32(h + 0x632BE5ABu);
+    return make_float2(float(h >> 8u) * (1.0f / 16777216.0f), float(h2 >> 8u) * (1.0f / 16777216.0f));
+}
 
 K_INLINE float3 to_blender(float3 v) { return make_float3(v.x, -v.z, v.y); }
 K_INLINE float3 from_blender(float3 v) { return make_float3(v.x, v.z, -v.y); }
+
+#include "context.h"
 
 // ------------------------------------------------------------ operands
 
@@ -97,6 +229,10 @@ K_INLINE float svm_word_float(SvmProg pr, uint i) { return K_INT_AS_FLOAT(int(pr
 K_INLINE void svm_tri_vertices(KernelScene sc, Surface s, K_OUT(uint) i0, K_OUT(uint) i1, K_OUT(uint) i2)
 {
     KMesh mesh = sc.meshes[sc.instances[s.instance].mesh];
+    if (K_HAS2(K_FEAT2_HAIR) && (mesh.flags & K_MESH_CURVES) != 0u) {
+        i0 = i1 = i2 = 0u;
+        return;
+    }
     uint tri = mesh.first_triangle + s.prim;
     i0 = sc.indices[tri * 3u + 0u];
     i1 = sc.indices[tri * 3u + 1u];
@@ -382,7 +518,10 @@ K_INLINE float4 svm_image_box(KernelScene sc, Surface s, uint tex, float3 co, ui
 
 K_INLINE float3 svm_tex_coord(KernelScene sc, Camera cam, Surface s, float3 wi, uint kind, SvmProg pr, uint pc)
 {
-    switch (kind) {
+    // The world (K_TEXCO_BACKGROUND): s.p is the ray direction and Cycles
+    // takes the point camera + direction, so the offset from the camera is s.p.
+    bool bg = (kind & K_TEXCO_BACKGROUND) != 0u;
+    switch (kind & ~K_TEXCO_BACKGROUND) {
     case K_TEXCO_GENERATED: return svm_generated(sc, s);
     case K_TEXCO_NORMAL: return svm_object_inverse_normal(sc, s, s.ns);
     case K_TEXCO_OBJECT: return svm_object_position(sc, s);
@@ -398,11 +537,11 @@ K_INLINE float3 svm_tex_coord(KernelScene sc, Camera cam, Surface s, float3 wi, 
         return r;
     }
     case K_TEXCO_CAMERA: {
-        float3 d = s.p - cam.origin.xyz;
+        float3 d = bg ? s.p : s.p - cam.origin.xyz;
         return make_float3(dot(d, normalize(cam.right.xyz)), dot(d, normalize(cam.up.xyz)), dot(d, cam.forward.xyz));
     }
     case K_TEXCO_WINDOW: {
-        float3 d = s.p - cam.origin.xyz;
+        float3 d = bg ? s.p : s.p - cam.origin.xyz;
         float z = dot(d, cam.forward.xyz);
         if (z == 0.0f)
             return svm_f3(0.0f);
@@ -415,8 +554,45 @@ K_INLINE float3 svm_tex_coord(KernelScene sc, Camera cam, Surface s, float3 wi, 
     }
 }
 
+// Curves Info on a curve hit (Cycles' svm_node_hair_info, geom/curve.h);
+// 0 elsewhere. Intercept is per key in uvs.x (scene/pack.cpp pack_curves).
+K_INLINE float3 svm_curve_info(KernelScene sc, Surface s, float3 wi, uint kind)
+{
+    KInstance in = sc.instances[s.instance];
+    KMesh mesh = sc.meshes[in.mesh];
+    bool curve = K_HAS2(K_FEAT2_HAIR) && (mesh.flags & K_MESH_CURVES) != 0u;
+    if (kind == K_GEOM_CURVE_IS_STRAND)
+        return svm_f3(curve ? 1.0f : 0.0f);
+    if (!curve)
+        return svm_f3(0.0f);
+    uint seg = mesh.first_triangle + s.prim;
+    uint k0 = sc.indices[seg * 3u];
+    KCurve kc = sc.curves[sc.indices[seg * 3u + 1u]];
+    switch (kind) {
+    case K_GEOM_CURVE_INTERCEPT: return svm_f3(sc.uvs[k0].x + (sc.uvs[k0 + 1u].x - sc.uvs[k0].x) * s.bu);
+    case K_GEOM_CURVE_LENGTH: return svm_f3(kc.length);
+    case K_GEOM_CURVE_RANDOM: return svm_f3(kc.random);
+    case K_GEOM_CURVE_THICKNESS: {
+        float r0 = sc.positions[k0].w, r1 = sc.positions[k0 + 1u].w;
+        float d = 2.0f * (r0 + (r1 - r0) * s.bu) * (1.0f / 1.7320508f);
+        return svm_f3(length(xform_vector(in, make_float3(d, d, d))));
+    }
+    case K_GEOM_CURVE_TANGENT_NORMAL: {
+        float3 dPdu = s.t_obj;
+        float3 tgN = -(-wi - dPdu * (dot(dPdu, -wi) / dot(dPdu, dPdu)));
+        return to_blender(normalize(tgN));
+    }
+    default: return svm_f3(0.0f);
+    }
+}
+
 K_INLINE float3 svm_geometry(KernelScene sc, Surface s, float3 wi, uint kind)
 {
+    if (kind >= K_GEOM_CURVE_IS_STRAND)
+        return svm_curve_info(sc, s, wi, kind);
+    if (K_HAS2(K_FEAT2_HAIR) && kind == K_GEOM_TANGENT &&
+        (sc.meshes[sc.instances[s.instance].mesh].flags & K_MESH_CURVES) != 0u)
+        return to_blender(normalize(s.t_obj)); // Cycles: the curve's dPdu
     switch (kind) {
     case K_GEOM_POSITION: return to_blender(s.p);
     case K_GEOM_NORMAL: return to_blender(s.ns);
@@ -597,6 +773,10 @@ K_INLINE uint svm_principled(SvmProg pr, uint pc, K_THREAD float* stack, Surface
         r.m.thin_film_thickness = F();
     if (HAS(K_PRIN_FILM_IOR))
         r.m.thin_film_ior = F();
+    if (HAS(K_PRIN_DIFFUSE_ROUGHNESS))
+        r.m.diffuse_roughness = F();
+    if (HAS(K_PRIN_THIN_WALL))
+        r.m.thin_wall = F();
 #undef HAS
 #undef NEXT
 #undef F
@@ -604,323 +784,1096 @@ K_INLINE uint svm_principled(SvmProg pr, uint pc, K_THREAD float* stack, Surface
     return 1u + (n + 1u) / 2u;
 }
 
+#include "closure.h"
+#include "volume.h"
+
+// Principled Hair and Hair BSDF ops (Cycles' svm_node_closure_bsdf).
+K_INLINE uint svm_hair_closure(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* stack, Surface s, float3 wi,
+                               bool build, K_OUT(ClosureList) L)
+{
+    uint op = pr.p[pc];
+    uint kind = (op >> 8u) & 0xFFu;
+    uint opt = op >> 16u;
+    uint len = kind == K_CLN_HAIR ? 8u : 5u;
+    if (!K_HAS2(K_FEAT2_HAIR) || !K_HAS(K_FEAT_CL_EXTRA) || !build)
+        return len;
+    uint w1 = pr.p[pc + 1u];
+    float mix_w = svm_lo(w1) == K_SVM_NONE ? 1.0f : svm_load(pr, stack, svm_lo(w1));
+    if (mix_w == 0.0f)
+        return len;
+    KInstance in = sc.instances[s.instance];
+    uint mflags = sc.meshes[in.mesh].flags;
+    bool curve = (mflags & K_MESH_CURVES) != 0u;
+    uint w2 = pr.p[pc + 2u], w3 = pr.p[pc + 3u], w4 = pr.p[pc + 4u];
+    if (kind == K_CLN_HAIR_OLD) {
+        float3 col = svm_load3(pr, stack, svm_lo(w2));
+        Closure c = svm_closure_begin(col * mix_w, (opt & 1u) != 0u ? K_CL_HAIR_TRANSMISSION : K_CL_HAIR_REFLECTION,
+                                      K_FR_NONE, maybe_valid_specular_N(s.ng, wi, s.ns));
+        c.alpha = kclamp(svm_load(pr, stack, svm_lo(w3)), 0.001f, 1.0f);
+        c.alpha_y = kclamp(svm_load(pr, stack, svm_hi(w3)), 0.001f, 1.0f);
+        c.ior = -svm_load(pr, stack, svm_hi(w2));
+        if ((opt & 2u) != 0u)
+            c.T = normalize(from_blender(svm_load3(pr, stack, svm_lo(w4))));
+        else if (!curve) {
+            // Cycles: the triangle's dPdv, offset 0. Here the tangent's
+            // bitangent stands in (zero without tangents).
+            c.T = normalize(cross(s.ns, normalize(xform_vector(in, s.t_obj))));
+            c.ior = 0.0f;
+        } else
+            c.T = normalize(s.t_obj);
+        if (c.sample_weight > 0.0f)
+            bsdf_push(L, c);
+        return len;
+    }
+    uint w5 = pr.p[pc + 5u], w6 = pr.p[pc + 6u], w7 = pr.p[pc + 7u];
+    float tilt = svm_load(pr, stack, svm_hi(w4));
+    float ior = svm_load(pr, stack, svm_lo(w4));
+    // Random: the curve's Random unless the socket is linked.
+    float random = svm_load(pr, stack, svm_hi(w5));
+    if ((opt & K_HAIR_RANDOM_LINKED) == 0u && curve)
+        random = sc.curves[sc.indices[(sc.meshes[in.mesh].first_triangle + s.prim) * 3u + 1u]].random;
+    float f_rough = 1.0f + 2.0f * (random - 0.5f) * svm_load(pr, stack, svm_lo(w5));
+    float roughness = svm_load(pr, stack, svm_hi(w2)) * f_rough;
+    float radial = svm_load(pr, stack, svm_lo(w3)) * f_rough;
+    uint param = opt & 3u;
+    float3 sigma;
+    if (param == K_HAIR_PARAM_ABSORPTION) {
+        sigma = svm_load3(pr, stack, svm_lo(w2));
+    } else if (param == K_HAIR_PARAM_MELANIN) {
+        float melanin = svm_load(pr, stack, svm_lo(w6));
+        float redness = svm_load(pr, stack, svm_hi(w6));
+        float rc = saturatef(svm_load(pr, stack, svm_hi(w7)));
+        melanin *= 1.0f + 2.0f * (random - 0.5f) * rc;
+        melanin = -log(max(1.0f - melanin, 0.0001f));
+        float eu = melanin * (1.0f - redness), pheo = melanin * redness;
+        sigma = make_float3(0.506f, 0.841f, 1.653f) * eu + make_float3(0.343f, 0.733f, 1.924f) * pheo;
+        float3 tint = svm_load3(pr, stack, svm_lo(w7));
+        float x = radial;
+        float sc_r = (((((0.245f * x) + 5.574f) * x - 10.73f) * x + 2.532f) * x - 0.215f) * x + 5.969f;
+        float3 lt = make_float3(log(max(tint.x, 0.0f)), log(max(tint.y, 0.0f)), log(max(tint.z, 0.0f))) / sc_r;
+        sigma += lt * lt;
+    } else {
+        float3 col = svm_load3(pr, stack, svm_lo(w2));
+        float x = radial;
+        float sc_r = (((((0.245f * x) + 5.574f) * x - 10.73f) * x + 2.532f) * x - 0.215f) * x + 5.969f;
+        float3 lc = make_float3(log(max(col.x, 0.0f)), log(max(col.y, 0.0f)), log(max(col.z, 0.0f))) / sc_r;
+        sigma = lc * lc;
+    }
+    float m0 = 1.0f - saturatef(svm_load(pr, stack, svm_hi(w3)));
+    Closure c = svm_closure_begin(make_float3(mix_w, mix_w, mix_w), K_CL_HAIR_CHIANG, K_FR_NONE, s.ns);
+    bool ribbon = curve && (mflags & K_MESH_CURVE_RIBBON) != 0u;
+    c = hair_chiang_setup(c, s.t_obj, wi, s.ng, ribbon, s.bv, roughness, radial, m0, tilt, ior, sigma);
+    if (c.sample_weight > 0.0f)
+        bsdf_push(L, c);
+    return len;
+}
+
+
+// A Principled BSDF after the first in a closure tree (K_FEAT2_PRINCIPLED_N):
+// the first keeps the fixed lobes (kernel/shading.h); this one is set up at
+// its closure op from its own inputs (all inline, after the op's weight
+// word) and its lobes go into the closure list, as Cycles' closures do.
+// Its alpha adds to the tree's transparency, its emission to the tree's.
+K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 wi, SvmNormals ov, K_OUT(Bsdf) b,
+                                 K_OUT(ClosureList) L, uint caustics_off, float w0, bool pass);
+
+K_NOINLINE uint svm_principled_extra(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* stack, Surface s,
+                                     float3 wi, bool build, uint caustics_off, bool pass, K_OUT(SvmResult) r,
+                                     K_OUT(ClosureList) L)
+{
+    uint opt = pr.p[pc] >> 16u;
+    uint w1 = pr.p[pc + 1u];
+    float mix_w = svm_lo(w1) == K_SVM_NONE ? 1.0f : svm_load(pr, stack, svm_lo(w1));
+    SvmResult q;
+    q.m = r.m; // every Principled field is overwritten below; textures are unset in graphs
+    q.m.flags = (r.m.flags & ~(K_MATF_MULTISCATTER | K_MATF_CLOSURE_LIST | K_MATF_ALPHA_BLEND | K_MATF_ALPHA_MASK)) |
+                ((opt & K_CLN_PRIN_MULTI) != 0u ? K_MATF_MULTISCATTER : 0u);
+    q.m.flake_scale = 0.0f;
+    q.n = svm_normals_none();
+    uint len = 2u + svm_principled(pr, pc + 2u, stack, s, q);
+    if (!(mix_w > 0.0f))
+        return len;
+    float a = saturatef(q.m.base_color.w);
+    if (a < 1.0f)
+        r.c.transparent += svm_f3(mix_w * (1.0f - a));
+    float w0 = mix_w * a;
+    if (!(w0 > 0.0f))
+        return len;
+    Bsdf b;
+    ClosureList none;
+    none.n = 0u;
+    if (build) {
+        r.c.emission += principled_setup(sc, q.m, s, wi, q.n, b, L, caustics_off, w0, pass);
+        bsdf_move_lobes_to_list(b, L);
+    } else {
+        r.c.emission += principled_setup(sc, q.m, s, wi, q.n, b, none, caustics_off, w0, pass);
+    }
+    return len;
+}
+
+// ------------------------------------------------------------ textures, colour and vector nodes (step 5)
+
+// Cycles' rgb_ramp_lookup / float_ramp_lookup on a table of n entries of
+// `stride` floats at word `base`; channel `ch` of each entry.
+// IES Texture (M5 step 8): ported from Cycles 5.2 kernel/util/ies.h
+// (kernel_ies_interp, interpolate_ies_vertical; Apache-2.0). The table
+// follows the op's words at base: h_num angles, v_num angles, then the
+// values h-major.
+K_INLINE float svm_cubic_interp(float a, float b, float c, float d, float x)
+{
+    return 0.5f * (((d + 3.0f * (b - c) - a) * x + (2.0f * a - 5.0f * b + 4.0f * c - d)) * x + (c - a)) * x + b;
+}
+
+K_INLINE float svm_ies_vertical(SvmProg pr, uint ofs, bool wrap_vlow, bool wrap_vhigh, int v, int v_num, float v_frac,
+                                int h)
+{
+    uint row = ofs + uint(h * v_num);
+    float c = svm_word_float(pr, row + uint(v + 1));
+    float b = svm_word_float(pr, row + uint(v));
+    float a = b;
+    if (v > 0)
+        a = svm_word_float(pr, row + uint(v - 1));
+    else if (wrap_vlow)
+        a = svm_word_float(pr, row + 1u);
+    float d = c;
+    if (v + 2 < v_num)
+        d = svm_word_float(pr, row + uint(v + 2));
+    else if (wrap_vhigh)
+        d = svm_word_float(pr, row + uint(v_num - 2));
+    return svm_cubic_interp(a, b, c, d, v_frac);
+}
+
+K_INLINE float svm_ies(SvmProg pr, uint base, int h_num, int v_num, float h_angle, float v_angle)
+{
+    uint ha = base, va = base + uint(h_num);
+    float v_low = svm_word_float(pr, va), v_high = svm_word_float(pr, va + uint(v_num - 1));
+    float h_low = svm_word_float(pr, ha), h_high = svm_word_float(pr, ha + uint(h_num - 1));
+    if (v_angle < v_low || v_angle >= v_high || h_angle < h_low || h_angle >= h_high)
+        return 0.0f;
+    bool wrap_h = h_low < 1e-7f && h_high > 2.0f * K_PI - 1e-7f;
+    bool wrap_vlow = v_low < 1e-7f;
+    bool wrap_vhigh = v_high > K_PI - 1e-7f;
+    int h_i = 0, v_i = 0;
+    while (svm_word_float(pr, ha + uint(h_i + 1)) < h_angle)
+        h_i++;
+    while (svm_word_float(pr, va + uint(v_i + 1)) < v_angle)
+        v_i++;
+    float h0 = svm_word_float(pr, ha + uint(h_i)), v0 = svm_word_float(pr, va + uint(v_i));
+    float h_frac = (h_angle - h0) / (svm_word_float(pr, ha + uint(h_i + 1)) - h0);
+    float v_frac = (v_angle - v0) / (svm_word_float(pr, va + uint(v_i + 1)) - v0);
+    uint ofs = base + uint(h_num + v_num);
+    float b = svm_ies_vertical(pr, ofs, wrap_vlow, wrap_vhigh, v_i, v_num, v_frac, h_i);
+    float c = svm_ies_vertical(pr, ofs, wrap_vlow, wrap_vhigh, v_i, v_num, v_frac, h_i + 1);
+    float a = b;
+    if (h_i > 0)
+        a = svm_ies_vertical(pr, ofs, wrap_vlow, wrap_vhigh, v_i, v_num, v_frac, h_i - 1);
+    else if (wrap_h)
+        a = svm_ies_vertical(pr, ofs, wrap_vlow, wrap_vhigh, v_i, v_num, v_frac, h_num - 2);
+    float d = b;
+    if (h_i + 2 < h_num)
+        d = svm_ies_vertical(pr, ofs, wrap_vlow, wrap_vhigh, v_i, v_num, v_frac, h_i + 2);
+    else if (wrap_h)
+        d = svm_ies_vertical(pr, ofs, wrap_vlow, wrap_vhigh, v_i, v_num, v_frac, 1);
+    return max(svm_cubic_interp(a, b, c, d, h_frac), 0.0f);
+}
+
+K_INLINE float svm_table_lookup(SvmProg pr, uint base, uint n, uint stride, uint ch, float f, bool interpolate,
+                                bool extrapolate)
+{
+    if ((f < 0.0f || f > 1.0f) && extrapolate) {
+        float t0, dy;
+        if (f < 0.0f) {
+            t0 = svm_word_float(pr, base + ch);
+            dy = t0 - svm_word_float(pr, base + stride + ch);
+            f = -f;
+        } else {
+            t0 = svm_word_float(pr, base + (n - 1u) * stride + ch);
+            dy = t0 - svm_word_float(pr, base + (n - 2u) * stride + ch);
+            f = f - 1.0f;
+        }
+        return t0 + dy * f * float(n - 1u);
+    }
+    f = svm_saturate(f) * float(n - 1u);
+    int i = kclampi(int(f), 0, int(n) - 1); // clamped also for NaN
+    float t = f - float(i);
+    float a = svm_word_float(pr, base + uint(i) * stride + ch);
+    if (interpolate && t > 0.0f)
+        a = (1.0f - t) * a + t * svm_word_float(pr, base + uint(i + 1) * stride + ch);
+    return a;
+}
+
+// Cycles' svm_node_vector_transform, Blender world axes in and out.
+K_INLINE float3 svm_vector_transform(KernelScene sc, Camera cam, Surface s, uint type, uint from, uint to, float3 in)
+{
+    bool is_normal = type == K_VXF_NORMAL, is_direction = type == K_VXF_VECTOR;
+    KInstance inst = sc.instances[s.instance];
+    float3 R = normalize(cam.right.xyz), U = normalize(cam.up.xyz), F = cam.forward.xyz;
+    // world (Blender) <-> camera (x right, y up, z forward, as Cycles)
+    float3 v;
+#define K_TO_CAMERA()                                                                                          \
+    v = from_blender(in) - (is_normal || is_direction ? svm_f3(0.0f) : cam.origin.xyz);                     \
+    in = make_float3(dot(v, R), dot(v, U), dot(v, F));                                                       \
+    if (is_normal)                                                                                           \
+        in = normalize(in);
+#define K_FROM_CAMERA()                                                                                        \
+    v = R * in.x + U * in.y + F * in.z + (is_normal || is_direction ? svm_f3(0.0f) : cam.origin.xyz);        \
+    in = to_blender(is_normal ? normalize(v) : v);
+#define K_TO_OBJECT()                                                                                          \
+    if (is_normal)                                                                                           \
+        in = svm_object_inverse_normal(sc, s, from_blender(in));                                             \
+    else {                                                                                                   \
+        v = from_blender(in) -                                                                               \
+            (is_direction ? svm_f3(0.0f) : make_float3(inst.xform[0].w, inst.xform[1].w, inst.xform[2].w));  \
+        in = to_blender(inst.nxform[0].xyz * v.x + inst.nxform[1].xyz * v.y + inst.nxform[2].xyz * v.z);     \
+    }
+    if (from == K_VXF_WORLD) {
+        if (to == K_VXF_CAMERA) {
+            K_TO_CAMERA()
+        } else if (to == K_VXF_OBJECT) {
+            K_TO_OBJECT()
+        }
+    } else if (from == K_VXF_CAMERA) {
+        if (to == K_VXF_WORLD || to == K_VXF_OBJECT) {
+            K_FROM_CAMERA()
+        }
+        if (to == K_VXF_OBJECT) {
+            K_TO_OBJECT()
+        }
+    } else {
+        if (to == K_VXF_WORLD || to == K_VXF_CAMERA) {
+            if (is_normal)
+                in = to_blender(svm_object_normal_to_world(sc, s, in));
+            else if (is_direction)
+                in = to_blender(xform_vector(inst, from_blender(in)));
+            else
+                in = to_blender(xform_point(inst, from_blender(in)));
+        }
+        if (to == K_VXF_CAMERA) {
+            K_TO_CAMERA()
+        }
+    }
+#undef K_TO_CAMERA
+#undef K_FROM_CAMERA
+#undef K_TO_OBJECT
+    return in;
+}
+
+// Runs one node of step 5 at pc; returns its length in words, or 0 if the
+// node's group is not compiled in. OPC as in svm_step.
+template <uint OPC>
+K_INLINE uint svm_node_ext(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, SvmProg pr, uint pc, uint op,
+                           uint w1, uint w2, uint w3, uint w4, K_THREAD float* stack)
+{
+#define LF(w) svm_load(pr, stack, w)
+#define LV(w) svm_load3(pr, stack, w)
+#define W(k) ((k) == 2 ? w2 : (k) == 3 ? w3 : (k) == 4 ? w4 : pr.p[pc + (k)])
+    switch (OPC == K_SVM_DISPATCH ? (op & 0xFFu) : OPC) {
+    case K_SVM_TEX_NOISE: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float fac;
+        float3 color;
+        svm_noise_texture((op >> 8u) & 0xFu, (op >> 12u) & 0xFu, ((op >> 16u) & 1u) != 0u, ((op >> 17u) & 1u) != 0u,
+                          LV(svm_lo(w1)), LF(svm_hi(w1)), LF(svm_lo(w2)), LF(svm_hi(w2)), LF(svm_lo(W(3))),
+                          LF(svm_hi(W(3))), LF(svm_lo(W(4))), LF(svm_hi(W(4))), LF(svm_lo(W(5))), fac, color);
+        svm_store(stack, svm_hi(W(5)), fac);
+        svm_store3(stack, svm_lo(W(6)), color);
+        return 7u;
+    }
+    case K_SVM_TEX_WHITE_NOISE: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float value;
+        float3 color;
+        svm_white_noise((op >> 8u) & 0xFu, LV(svm_lo(w1)), LF(svm_hi(w1)), value, color);
+        svm_store(stack, svm_lo(w2), value);
+        svm_store3(stack, svm_hi(w2), color);
+        return 3u;
+    }
+    case K_SVM_TEX_VORONOI: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float distance, w_out, radius;
+        float3 color, position;
+        svm_voronoi_texture((op >> 8u) & 0xFu, (op >> 12u) & 0xFu, (op >> 16u) & 0xFu, ((op >> 20u) & 1u) != 0u,
+                            LV(svm_lo(w1)), LF(svm_hi(w1)), LF(svm_lo(w2)), LF(svm_hi(w2)), LF(svm_lo(W(3))),
+                            LF(svm_hi(W(3))), LF(svm_lo(W(4))), LF(svm_hi(W(4))), LF(svm_lo(W(5))), distance, color,
+                            position, w_out, radius);
+        svm_store(stack, svm_hi(W(5)), distance);
+        svm_store3(stack, svm_lo(W(6)), color);
+        svm_store3(stack, svm_hi(W(6)), position);
+        svm_store(stack, svm_lo(W(7)), w_out);
+        svm_store(stack, svm_hi(W(7)), radius);
+        return 8u;
+    }
+    case K_SVM_TEX_GABOR: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float value, phase, intensity;
+        svm_gabor_texture((op >> 8u) & 0xFu, LV(svm_lo(w1)), LF(svm_hi(w1)), LF(svm_lo(w2)), LF(svm_hi(w2)),
+                          LF(svm_lo(W(3))), LV(svm_hi(W(3))), value, phase, intensity);
+        svm_store(stack, svm_lo(W(4)), value);
+        svm_store(stack, svm_hi(W(4)), phase);
+        svm_store(stack, svm_lo(W(5)), intensity);
+        return 6u;
+    }
+    case K_SVM_TEX_WAVE: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float f = svm_wave((op >> 8u) & 0xFu, (op >> 12u) & 0xFu, (op >> 16u) & 0xFu, (op >> 20u) & 0xFu,
+                           LV(svm_lo(w1)) * LF(svm_hi(w1)), LF(svm_lo(w2)), LF(svm_hi(w2)), LF(svm_lo(W(3))),
+                           LF(svm_hi(W(3))), LF(svm_lo(W(4))));
+        svm_store(stack, svm_hi(W(4)), f);
+        svm_store3(stack, svm_lo(W(5)), svm_f3(f));
+        return 6u;
+    }
+    case K_SVM_TEX_MAGIC: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float3 c = svm_magic(LV(svm_lo(w1)), LF(svm_hi(w1)), int((op >> 8u) & 0xFFu), LF(svm_lo(w2)));
+        svm_store(stack, svm_hi(w2), svm_avg(c));
+        svm_store3(stack, svm_lo(W(3)), c);
+        return 4u;
+    }
+    case K_SVM_TEX_BRICK: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float3 color1 = LV(svm_hi(w1)), color2 = LV(svm_lo(w2)), mortar = LV(svm_hi(w2));
+        float2 f2 = svm_brick(LV(svm_lo(w1)) * LF(svm_lo(W(3))), LF(svm_hi(W(3))), LF(svm_lo(W(4))),
+                              LF(svm_hi(W(4))), LF(svm_lo(W(5))), LF(svm_hi(W(5))), svm_word_float(pr, pc + 7u),
+                              int((op >> 8u) & 0xFFu), svm_word_float(pr, pc + 8u), int((op >> 16u) & 0xFFu));
+        float tint = f2.x, f = f2.y;
+        if (f != 1.0f) {
+            float facm = 1.0f - tint;
+            color1 = facm * color1 + tint * color2;
+        }
+        svm_store(stack, svm_lo(W(6)), f);
+        svm_store3(stack, svm_hi(W(6)), color1 * (1.0f - f) + mortar * f);
+        return 9u;
+    }
+    case K_SVM_TEX_CHECKER: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float f = svm_checker(LV(svm_lo(w1)) * LF(svm_hi(w2)));
+        svm_store(stack, svm_lo(W(3)), f);
+        svm_store3(stack, svm_hi(W(3)), f == 1.0f ? LV(svm_hi(w1)) : LV(svm_lo(w2)));
+        return 4u;
+    }
+    case K_SVM_TEX_GRADIENT: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float f = svm_saturate(svm_gradient(LV(svm_lo(w1)), (op >> 8u) & 0xFu));
+        svm_store(stack, svm_hi(w1), f);
+        svm_store3(stack, svm_lo(w2), svm_f3(f));
+        return 3u;
+    }
+    case K_SVM_RADIAL_TILING: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float3 coords;
+        float id, width, rotation;
+        uint o_coords = svm_hi(w2), o_id = svm_lo(W(3)), o_width = svm_hi(W(3)), o_rot = svm_lo(W(4));
+        svm_radial_tiling(LV(svm_lo(w1)), LF(svm_hi(w1)), LF(svm_lo(w2)), ((op >> 8u) & 1u) != 0u,
+                          o_coords != K_SVM_NONE, o_id != K_SVM_NONE, o_width != K_SVM_NONE, o_rot != K_SVM_NONE,
+                          coords, id, width, rotation);
+        svm_store3(stack, o_coords, coords);
+        svm_store(stack, o_id, id);
+        svm_store(stack, o_width, width);
+        svm_store(stack, o_rot, rotation);
+        return 5u;
+    }
+    case K_SVM_RAMP: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        uint n = op >> 16u, base = pc + 3u;
+        bool interp = ((op >> 8u) & 1u) != 0u;
+        float f = LF(svm_lo(w1));
+        float3 c = make_float3(svm_table_lookup(pr, base, n, 4u, 0u, f, interp, false),
+                               svm_table_lookup(pr, base, n, 4u, 1u, f, interp, false),
+                               svm_table_lookup(pr, base, n, 4u, 2u, f, interp, false));
+        svm_store3(stack, svm_hi(w1), c);
+        if (svm_lo(w2) != K_SVM_NONE)
+            svm_store(stack, svm_lo(w2), svm_table_lookup(pr, base, n, 4u, 3u, f, interp, false));
+        return 3u + 4u * n;
+    }
+    case K_SVM_CURVES: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        uint n = op >> 16u, base = pc + 5u;
+        bool extrap = ((op >> 8u) & 1u) != 0u;
+        float fac = LF(svm_lo(w1));
+        float3 color = LV(svm_hi(w1));
+        float min_x = svm_word_float(pr, pc + 3u), range_x = svm_word_float(pr, pc + 4u) - min_x;
+        float3 relpos = (color - svm_f3(min_x)) / range_x;
+        float3 c = make_float3(svm_table_lookup(pr, base, n, 3u, 0u, relpos.x, true, extrap),
+                               svm_table_lookup(pr, base, n, 3u, 1u, relpos.y, true, extrap),
+                               svm_table_lookup(pr, base, n, 3u, 2u, relpos.z, true, extrap));
+        svm_store3(stack, svm_lo(w2), (1.0f - fac) * color + fac * c);
+        return 5u + 3u * n;
+    }
+    case K_SVM_FLOAT_CURVE: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        uint n = op >> 16u;
+        float fac = LF(svm_lo(w1)), in = LF(svm_hi(w1));
+        float min_x = svm_word_float(pr, pc + 3u), range = svm_word_float(pr, pc + 4u) - min_x;
+        float v = svm_table_lookup(pr, pc + 5u, n, 1u, 0u, (in - min_x) / range, true, ((op >> 8u) & 1u) != 0u);
+        svm_store(stack, svm_lo(w2), (1.0f - fac) * in + fac * v);
+        return 5u + n;
+    }
+    case K_SVM_HSV:
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        svm_store3(stack, svm_hi(W(3)),
+                   svm_hsv_node(LV(svm_lo(W(3))), LF(svm_lo(w1)), LF(svm_hi(w1)), LF(svm_lo(w2)), LF(svm_hi(w2))));
+        return 4u;
+    case K_SVM_GAMMA:
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        svm_store3(stack, svm_lo(w2), svm_gamma_color(LV(svm_lo(w1)), LF(svm_hi(w1))));
+        return 3u;
+    case K_SVM_BRIGHT_CONTRAST:
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        svm_store3(stack, svm_hi(w2), svm_brightness_contrast(LV(svm_lo(w1)), LF(svm_hi(w1)), LF(svm_lo(w2))));
+        return 3u;
+    case K_SVM_INVERT: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float fac = LF(svm_lo(w1));
+        float3 c = LV(svm_hi(w1));
+        svm_store3(stack, svm_lo(w2), make_float3(svm_invert1(c.x, fac), svm_invert1(c.y, fac), svm_invert1(c.z, fac)));
+        return 3u;
+    }
+    case K_SVM_BLACKBODY:
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        svm_store3(stack, svm_hi(w1), svm_blackbody(LF(svm_lo(w1))));
+        return 2u;
+    case K_SVM_IES: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        uint dims = W(3);
+        int h_num = int(dims & 0xFFFFu), v_num = int(dims >> 16u);
+        float3 vec = LV(svm_lo(w1));
+        float strength = LF(svm_hi(w1));
+        float fac;
+        if (uint(h_num) == K_IES_MISSING) {
+            fac = 100.0f * strength;
+            h_num = 0;
+            v_num = 0;
+        } else if (h_num < 2 || v_num < 2) {
+            fac = 0.0f;
+        } else {
+            float l = length(vec);
+            vec = l > 0.0f ? vec / l : vec;
+            float v_angle = acos(kclamp(-vec.z, -1.0f, 1.0f));
+            float h_angle = atan2(vec.x, vec.y) + K_PI;
+            fac = strength * svm_ies(pr, pc + 4u, h_num, v_num, h_angle, v_angle);
+        }
+        if (svm_lo(w2) != K_SVM_NONE)
+            svm_store(stack, svm_lo(w2), fac);
+        return 4u + uint(h_num + v_num + h_num * v_num);
+    }
+    case K_SVM_SKY: {
+        if (!K_HAS(K_FEAT_SVM_TEX))
+            return 0u;
+        float3 dir = LV(svm_lo(w1));
+        float w[K_SKY_PREETHAM_WORDS];
+        if (((op >> 8u) & 0xFu) == K_SKY_PREETHAM) {
+            for (uint i = 0u; i < K_SKY_PREETHAM_WORDS; i++)
+                w[i] = svm_word_float(pr, pc + 2u + i);
+            svm_store3(stack, svm_hi(w1), svm_sky_preetham(dir, w));
+            return 2u + K_SKY_PREETHAM_WORDS;
+        }
+        if (!K_HAS(K_FEAT_SVM_IMAGE))
+            return 0u;
+        for (uint i = 0u; i < K_SKY_NISHITA_WORDS; i++)
+            w[i] = svm_word_float(pr, pc + 3u + i);
+        float2 uv;
+        float3 xyz = svm_sky_nishita_disc(dir, w, uv);
+        float4 f = svm_image_lookup(sc, W(2), uv, (K_INTERP_LINEAR << K_IMGF_INTERP_SHIFT) | (K_EXT_EXTEND << K_IMGF_EXT_SHIFT));
+        svm_store3(stack, svm_hi(w1), svm_sky_rgb_clamped(xyz + f.xyz));
+        return 3u + K_SKY_NISHITA_WORDS;
+    }
+    case K_SVM_LIGHT_FALLOFF: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        float strength = LF(svm_lo(w1));
+        float rl = sp.ray_length;
+        if (rl < K_RAY_INF) { // distant lights: Cycles ignores the node
+            uint kind = (op >> 8u) & 0xFFu;
+            if (kind == K_FALLOFF_LINEAR)
+                strength *= rl;
+            else if (kind == K_FALLOFF_CONSTANT)
+                strength *= rl * rl;
+            float smooth = LF(svm_hi(w1));
+            if (smooth > 0.0f) {
+                float sq = rl * rl;
+                strength *= sq / (smooth + sq);
+            }
+        }
+        svm_store(stack, svm_lo(w2), strength);
+        return 3u;
+    }
+    case K_SVM_WAVELENGTH: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float t;
+        int i = svm_wavelength_index(LF(svm_lo(w1)), t);
+        float3 xyz = svm_f3(0.0f);
+        if (i >= 0 && i < 80) {
+            uint b = pc + 2u + uint(i) * 3u;
+            float3 c0 = make_float3(svm_word_float(pr, b), svm_word_float(pr, b + 1u), svm_word_float(pr, b + 2u));
+            float3 c1 =
+                make_float3(svm_word_float(pr, b + 3u), svm_word_float(pr, b + 4u), svm_word_float(pr, b + 5u));
+            xyz = c0 + t * (c1 - c0);
+        }
+        svm_store3(stack, svm_hi(w1), svm_wavelength_rgb(xyz));
+        return 2u + 243u;
+    }
+    case K_SVM_VECTOR_ROTATE:
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        svm_store3(stack, svm_hi(W(3)),
+                   svm_vector_rotate((op >> 8u) & 0xFu, ((op >> 12u) & 1u) != 0u, LV(svm_lo(w1)), LV(svm_hi(w1)),
+                                     LV(svm_lo(w2)), LF(svm_hi(w2)), LV(svm_lo(W(3)))));
+        return 4u;
+    case K_SVM_FRESNEL:
+    case K_SVM_LAYER_WEIGHT: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        uint nref = svm_hi(w1);
+        float3 N = nref == K_SVM_NONE ? s.ns : from_blender(LV(nref));
+        float cos_wn = dot(wi, N);
+        float f = (op & 0xFFu) == K_SVM_FRESNEL
+                      ? svm_fresnel_node(LF(svm_lo(w1)), cos_wn, s.backfacing)
+                      : svm_layer_weight(((op >> 8u) & 1u) != 0u, LF(svm_lo(w1)), cos_wn, s.backfacing);
+        svm_store(stack, svm_lo(w2), f);
+        return 3u;
+    }
+    case K_SVM_LIGHT_PATH:
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        svm_store(stack, svm_lo(w1), svm_light_path((op >> 8u) & 0xFFu, sp));
+        return 2u;
+    case K_SVM_WIREFRAME:
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        svm_store(stack, svm_hi(w1), svm_wireframe(sc, s, wi, sp.dP, LF(svm_lo(w1)), ((op >> 8u) & 1u) != 0u));
+        return 2u;
+    case K_SVM_BUMP: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        uint nref = svm_hi(W(3));
+        float3 N = nref == K_SVM_NONE ? to_blender(s.ns) : LV(nref);
+        float3 out = K_HAS2(K_FEAT2_DIFF) ? svm_bump(s, sp.dP, N, LF(svm_lo(w2)), LF(svm_hi(w2)), LF(svm_lo(W(3))),
+                                                     LF(svm_lo(w1)), LF(svm_hi(w1)), LF(svm_hi(W(4))),
+                                                     ((op >> 8u) & 1u) != 0u)
+                                          : N;
+        svm_store3(stack, svm_lo(W(4)), out);
+        return 5u;
+    }
+    case K_SVM_AO: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        uint nref = svm_lo(w2);
+        float3 N = nref == K_SVM_NONE ? to_blender(s.ns) : LV(nref);
+        float ao = 1.0f;
+        if (K_HAS2(K_FEAT2_TRACE))
+            ao = svm_ao(KG_ARGS, s, sp, N, LF(svm_hi(w1)), (op >> 8u) & 0xFFu, ((op >> 16u) & 1u) != 0u,
+                        ((op >> 17u) & 1u) != 0u);
+        svm_store(stack, svm_hi(w2), ao);
+        if (svm_lo(W(3)) != K_SVM_NONE)
+            svm_store3(stack, svm_lo(W(3)), LV(svm_lo(w1)) * ao);
+        return 4u;
+    }
+    case K_SVM_BEVEL: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        float3 N = to_blender(s.ns);
+        if (K_HAS2(K_FEAT2_TRACE)) {
+            float3 bn = svm_bevel(KG_ARGS, s, sp, LF(svm_lo(w1)), (op >> 8u) & 0xFFu);
+            uint nref = svm_hi(w1);
+            N = nref == K_SVM_NONE ? bn : normalize(LV(nref) + (bn - N));
+        }
+        svm_store3(stack, svm_lo(w2), N);
+        return 3u;
+    }
+    case K_SVM_RAYCAST: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        float len = LF(svm_lo(w2));
+        SvmRaycast rc;
+        rc.is_hit = 0.0f;
+        rc.self_hit = 0.0f;
+        rc.distance = len;
+        rc.position = make_float3(0.0f, 0.0f, 0.0f);
+        rc.normal = rc.position;
+        if (K_HAS2(K_FEAT2_TRACE))
+            rc = svm_raycast(KG_ARGS, s, sp, LV(svm_lo(w1)), LV(svm_hi(w1)), len, ((op >> 8u) & 1u) != 0u);
+        svm_store(stack, svm_hi(w2), rc.is_hit);
+        svm_store(stack, svm_lo(W(3)), rc.self_hit);
+        svm_store(stack, svm_hi(W(3)), rc.distance);
+        svm_store3(stack, svm_lo(W(4)), rc.position);
+        svm_store3(stack, svm_hi(W(4)), rc.normal);
+        return 5u;
+    }
+    case K_SVM_CAMERA_DATA: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        // Cycles' world-to-camera: x right, y up, z forward.
+        float3 d = s.p - cam.origin.xyz;
+        float3 v = make_float3(dot(d, normalize(cam.right.xyz)), dot(d, normalize(cam.up.xyz)),
+                               dot(d, normalize(cam.forward.xyz)));
+        svm_store3(stack, svm_lo(w1), normalize(v));
+        svm_store(stack, svm_hi(w1), v.z);
+        svm_store(stack, svm_lo(w2), length(v));
+        return 3u;
+    }
+    case K_SVM_VECTOR_TRANSFORM:
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        svm_store3(stack, svm_hi(w1),
+                   svm_vector_transform(sc, cam, s, (op >> 8u) & 0xFu, (op >> 12u) & 0xFu, (op >> 16u) & 0xFu,
+                                        LV(svm_lo(w1))));
+        return 2u;
+    default:
+        return 0u;
+    }
+#undef LF
+#undef LV
+#undef W
+}
+
+// One op of a shader program, at program index pc (the body of Cycles'
+// svm_eval_nodes loop). `op` and the operand words w1..w4 after it are
+// parameters: svm_run reads them from the program, and generated code
+// (scene/svm_msl.cpp, M5 step 9) passes them as literals, so both run this
+// one definition of every op. Words after w4 (matrices, tables, constants)
+// are read from the program at pc. Returns the op's length in words, or 0 to
+// stop (K_SVM_END, or a node group this kernel was specialised without).
+//
+// OPC is the opcode when the caller knows it (generated code), else
+// K_SVM_DISPATCH. A constant switch makes clang emit only the matching case,
+// before inlining, so a generated call carries one op's code, not all of
+// them (which made Metal's compile of generated code run out of hand).
+template <uint OPC>
+K_INLINE uint svm_step(KG_PARAMS, Camera cam, K_OUT(Surface) s, float3 wi, SvmPath sp, SvmProg pr, uint pc, uint op,
+                       uint w1, uint w2, uint w3, uint w4, K_THREAD float* stack, K_OUT(SvmResult) r,
+                       K_OUT(ClosureList) L, bool build, uint caustics_off)
+{
+    uint kind = (op >> 8u) & 0xFFu;
+    switch (OPC == K_SVM_DISPATCH ? (op & 0xFFu) : OPC) {
+    case K_SVM_END:
+        return 0u;
+    case K_SVM_MATH: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float v = svm_math(kind, svm_load(pr, stack, svm_lo(w1)), svm_load(pr, stack, svm_hi(w1)),
+                           svm_load(pr, stack, svm_lo(w2)));
+        if (((op >> 16u) & 1u) != 0u)
+            v = svm_saturate(v);
+        svm_store(stack, svm_hi(w2), v);
+        return 3u;
+    }
+    case K_SVM_VECTOR_MATH: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float value;
+        float3 vec;
+        svm_vector_math(kind, svm_load3(pr, stack, svm_lo(w1)), svm_load3(pr, stack, svm_hi(w1)),
+                        svm_load3(pr, stack, svm_lo(w2)), svm_load(pr, stack, svm_hi(w2)), value, vec);
+        svm_store(stack, svm_lo(w3), value);
+        svm_store3(stack, svm_hi(w3), vec);
+        return 4u;
+    }
+    case K_SVM_MIX_FLOAT: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float t = svm_load(pr, stack, svm_lo(w1));
+        if ((kind & 1u) != 0u)
+            t = svm_saturate(t);
+        float a = svm_load(pr, stack, svm_hi(w1)), b = svm_load(pr, stack, svm_lo(w2));
+        svm_store(stack, svm_hi(w2), a * (1.0f - t) + b * t);
+        return 3u;
+    }
+    case K_SVM_MIX_VECTOR: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float3 t = (kind & 2u) != 0u ? svm_load3(pr, stack, svm_lo(w1)) : svm_f3(svm_load(pr, stack, svm_lo(w1)));
+        if ((kind & 1u) != 0u)
+            t = svm_saturate3(t);
+        float3 a = svm_load3(pr, stack, svm_hi(w1)), b = svm_load3(pr, stack, svm_lo(w2));
+        svm_store3(stack, svm_hi(w2), a * (svm_f3(1.0f) - t) + b * t);
+        return 3u;
+    }
+    case K_SVM_MIX_COLOR: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float t = svm_load(pr, stack, svm_lo(w1));
+        if (((op >> 16u) & 1u) != 0u)
+            t = svm_saturate(t);
+        float3 c = svm_mix(kind, t, svm_load3(pr, stack, svm_hi(w1)), svm_load3(pr, stack, svm_lo(w2)));
+        if (((op >> 17u) & 1u) != 0u)
+            c = svm_saturate3(c);
+        svm_store3(stack, svm_hi(w2), c);
+        return 3u;
+    }
+    case K_SVM_CLAMP: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float v = svm_load(pr, stack, svm_lo(w1));
+        float lo = svm_load(pr, stack, svm_hi(w1)), hi = svm_load(pr, stack, svm_lo(w2));
+        float c = (kind == 1u && lo > hi) ? min(max(v, hi), lo) : min(max(v, lo), hi);
+        svm_store(stack, svm_hi(w2), c);
+        return 3u;
+    }
+    case K_SVM_MAP_RANGE: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        bool clamp_r = ((op >> 16u) & 1u) != 0u;
+        float v = svm_map_range(kind, clamp_r, svm_load(pr, stack, svm_lo(w1)), svm_load(pr, stack, svm_hi(w1)),
+                                svm_load(pr, stack, svm_lo(w2)), svm_load(pr, stack, svm_hi(w2)),
+                                svm_load(pr, stack, svm_lo(w3)), svm_load(pr, stack, svm_hi(w3)));
+        svm_store(stack, svm_lo(w4), v);
+        return 5u;
+    }
+    case K_SVM_MAP_RANGE_V: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        bool clamp_r = ((op >> 16u) & 1u) != 0u;
+        float3 v = svm_map_range_vector(kind, clamp_r, svm_load3(pr, stack, svm_lo(w1)),
+                                        svm_load3(pr, stack, svm_hi(w1)), svm_load3(pr, stack, svm_lo(w2)),
+                                        svm_load3(pr, stack, svm_hi(w2)), svm_load3(pr, stack, svm_lo(w3)),
+                                        svm_load3(pr, stack, svm_hi(w3)));
+        svm_store3(stack, svm_lo(w4), v);
+        return 5u;
+    }
+    case K_SVM_SEPARATE: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float3 c = svm_separate_color(kind, svm_load3(pr, stack, svm_lo(w1)));
+        svm_store(stack, svm_hi(w1), c.x);
+        svm_store(stack, svm_lo(w2), c.y);
+        svm_store(stack, svm_hi(w2), c.z);
+        return 3u;
+    }
+    case K_SVM_COMBINE: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float3 c = make_float3(svm_load(pr, stack, svm_lo(w1)), svm_load(pr, stack, svm_hi(w1)),
+                               svm_load(pr, stack, svm_lo(w2)));
+        svm_store3(stack, svm_hi(w2), svm_combine_color(kind, c));
+        return 3u;
+    }
+    case K_SVM_CONVERT: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        if (kind == K_CONVERT_FLOAT_TO_VECTOR)
+            svm_store3(stack, svm_hi(w1), svm_f3(svm_load(pr, stack, svm_lo(w1))));
+        else {
+            float3 v = svm_load3(pr, stack, svm_lo(w1));
+            svm_store(stack, svm_hi(w1), kind == K_CONVERT_COLOR_TO_FLOAT ? svm_gray(v) : svm_avg(v));
+        }
+        return 2u;
+    }
+    case K_SVM_TEX_COORD:
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        svm_store3(stack, svm_lo(w1), svm_tex_coord(sc, cam, s, wi, kind, pr, pc + 2u));
+        return kind == K_TEXCO_OBJECT_WITH_TRANSFORM ? 14u : 2u;
+    case K_SVM_GEOMETRY: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        float3 g = svm_geometry(sc, s, wi, kind);
+        if (kind == K_GEOM_BACKFACING || (kind >= K_GEOM_CURVE_IS_STRAND && kind != K_GEOM_CURVE_TANGENT_NORMAL))
+            svm_store(stack, svm_lo(w1), g.x);
+        else
+            svm_store3(stack, svm_lo(w1), g);
+        return 2u;
+    }
+    case K_SVM_ATTR: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        // Bit 16: a UV map, the default one when the mesh lacks it.
+        uint id = w1;
+        if (((op >> 16u) & 1u) != 0u && svm_find_attr(sc, s, id) == K_ATTR_NONE)
+            id = K_ATTR_UV;
+        float3 a = svm_attr(sc, s, id, kind);
+        if (kind == K_ATTR_OUT_FLOAT3)
+            svm_store3(stack, svm_lo(w2), a);
+        else
+            svm_store(stack, svm_lo(w2), a.x);
+        return 3u;
+    }
+    case K_SVM_VERTEX_COLOR: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        uint d = svm_find_attr(sc, s, w1);
+        float3 c = svm_f3(0.0f);
+        float alpha = 0.0f;
+        if (d != K_ATTR_NONE) {
+            float4 v = svm_attr_value(sc, s, d);
+            uint type = sc.attr_descs[d].type;
+            c = v.xyz;
+            alpha = (type == K_ATTR_FLOAT4 || type == K_ATTR_RGBA) ? v.w : 1.0f;
+        }
+        svm_store3(stack, svm_lo(w2), c);
+        svm_store(stack, svm_hi(w2), alpha);
+        return 3u;
+    }
+    case K_SVM_OBJECT_INFO: {
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        KObjectInfo oi = sc.object_info[s.instance];
+        KInstance in = sc.instances[s.instance];
+        if (kind == K_INFO_LOCATION)
+            svm_store3(stack, svm_lo(w1), to_blender(make_float3(in.xform[0].w, in.xform[1].w, in.xform[2].w)));
+        else if (kind == K_INFO_COLOR)
+            svm_store3(stack, svm_lo(w1), oi.color.xyz);
+        else {
+            float v = kind == K_INFO_ALPHA          ? oi.color.w
+                    : kind == K_INFO_OBJECT_INDEX   ? oi.pass_index
+                    : kind == K_INFO_MATERIAL_INDEX ? svm_word_float(pr, pc + 2u)
+                                                    : oi.random;
+            svm_store(stack, svm_lo(w1), v);
+        }
+        return 3u;
+    }
+    case K_SVM_TANGENT: {
+        if (!K_HAS(K_FEAT_SVM_NMAP))
+            return 0u;
+        float3 T;
+        if (kind != 0u)
+            T = svm_radial_tangent(sc, s, (op >> 16u) & 3u);
+        else {
+            uint d = w1 == K_ATTR_UV ? K_ATTR_NONE : svm_find_attr(sc, s, w1);
+            float3 t = d == K_ATTR_NONE ? s.t_obj : svm_attr_value(sc, s, d).xyz;
+            if (svm_is_zero3(t))
+                T = svm_f3(0.0f);
+            else {
+                t = xform_normal(sc.instances[s.instance], t);
+                T = cross(s.ns, normalize(cross(t, s.ns)));
+            }
+        }
+        svm_store3(stack, svm_lo(w2), to_blender(T));
+        return 3u;
+    }
+    case K_SVM_NORMAL_MAP: {
+        if (!K_HAS(K_FEAT_SVM_NMAP))
+            return 0u;
+        float3 n = svm_normal_map(sc, s, kind, ((op >> 16u) & 1u) != 0u, w3, svm_load3(pr, stack, svm_lo(w1)),
+                                  svm_load(pr, stack, svm_hi(w1)));
+        svm_store3(stack, svm_lo(w2), n);
+        return 4u;
+    }
+    case K_SVM_IMAGE: {
+        if (!K_HAS(K_FEAT_SVM_IMAGE))
+            return 0u;
+        uint flags = op >> 16u;
+        float3 co = svm_load3(pr, stack, svm_lo(w2));
+        float4 f;
+        if (K_HAS(K_FEAT_SVM_IMAGE_X) && kind == K_IMG_PROJ_BOX)
+            f = svm_image_box(sc, s, w1, co, flags, svm_word_float(pr, pc + 4u));
+        else {
+            float2 uv = !K_HAS(K_FEAT_SVM_IMAGE_X)    ? make_float2(co.x, co.y)
+                      : kind == K_IMG_PROJ_SPHERE ? svm_map_to_sphere((co - svm_f3(0.5f)) * 2.0f)
+                      : kind == K_IMG_PROJ_TUBE   ? svm_map_to_tube((co - svm_f3(0.5f)) * 2.0f)
+                                                  : make_float2(co.x, co.y);
+            f = svm_image_lookup(sc, w1, uv, flags);
+        }
+        svm_store3(stack, svm_hi(w2), f.xyz);
+        svm_store(stack, svm_lo(w3), f.w);
+        return 5u;
+    }
+    case K_SVM_ENVIRONMENT: {
+        if (!K_HAS(K_FEAT_SVM_IMAGE))
+            return 0u;
+        float3 co = svm_safe_normalize(svm_load3(pr, stack, svm_lo(w2)));
+        float2 uv = kind == K_ENV_MIRROR_BALL ? svm_direction_to_mirrorball(co) : svm_direction_to_equirect(co);
+        float4 f = svm_image_lookup(sc, w1, uv, op >> 16u);
+        svm_store3(stack, svm_hi(w2), f.xyz);
+        svm_store(stack, svm_lo(w3), f.w);
+        return 4u;
+    }
+    case K_SVM_MAPPING: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float3 v = svm_mapping(kind, svm_load3(pr, stack, svm_lo(w1)), svm_load3(pr, stack, svm_hi(w1)),
+                               svm_load3(pr, stack, svm_lo(w2)), svm_load3(pr, stack, svm_hi(w2)));
+        svm_store3(stack, svm_lo(w3), v);
+        return 4u;
+    }
+    case K_SVM_NORMAL: {
+        if (!K_HAS(K_FEAT_SVM_UTIL))
+            return 0u;
+        float3 dir = normalize(make_float3(svm_word_float(pr, pc + 3u), svm_word_float(pr, pc + 4u),
+                                           svm_word_float(pr, pc + 5u)));
+        svm_store3(stack, svm_hi(w1), dir);
+        svm_store(stack, svm_lo(w2), dot(dir, normalize(svm_load3(pr, stack, svm_lo(w1)))));
+        return 6u;
+    }
+    case K_SVM_PRINCIPLED:
+        return 1u + svm_principled(pr, pc + 1u, stack, s, r);
+    case K_SVM_EMISSION: {
+        float3 e = svm_load3(pr, stack, svm_lo(w1)) * svm_load(pr, stack, svm_hi(w1));
+        r.m.emission = make_float4(e.x, e.y, e.z, 0.0f);
+        return 2u;
+    }
+    case K_SVM_BUMP_OFFSET: {
+        // Bump height copies (Cycles' NODE_BUMP_OFFSET_DX/DY): save the
+        // point, move it one filter width along a dP axis; 0 restores.
+        if (!K_HAS(K_FEAT_SVM_COORD))
+            return 0u;
+        uint st = svm_hi(w1);
+        if (kind == 1u) {
+            stack[st] = s.p.x;
+            stack[st + 1u] = s.p.y;
+            stack[st + 2u] = s.p.z;
+            stack[st + 3u] = s.uv.x;
+            stack[st + 4u] = s.uv.y;
+            stack[st + 5u] = s.bu;
+            stack[st + 6u] = s.bv;
+        } else {
+            s.p = make_float3(stack[st], stack[st + 1u], stack[st + 2u]);
+            s.uv = make_float2(stack[st + 3u], stack[st + 4u]);
+            s.bu = stack[st + 5u];
+            s.bv = stack[st + 6u];
+        }
+        if (kind != 0u && K_HAS2(K_FEAT2_DIFF))
+            svm_bump_shift(sc, s, sp.dP * svm_load(pr, stack, svm_lo(w1)), kind == 2u);
+        return 2u;
+    }
+    case K_SVM_CLOSURE:
+        if (!K_HAS(K_FEAT_SVM_CLOSURE))
+            return 0u;
+        if (K_HAS2(K_FEAT2_PRINCIPLED_N) && kind == K_CLN_PRINCIPLED && ((op >> 16u) & K_CLN_PRIN_EXTRA) != 0u)
+            return svm_principled_extra(sc, pr, pc, stack, s, wi, build, caustics_off,
+                                        sp.bounce > 0u || (sp.vis & K_LP_SHADOW) != 0u, r, L);
+        if (kind == K_CLN_HAIR || kind == K_CLN_HAIR_OLD)
+            return svm_hair_closure(sc, pr, pc, stack, s, wi, build, L);
+        return svm_closure(pr, pc, stack, s, wi, sc.lut, build, caustics_off, r, L);
+    case K_SVM_VOLUME:
+        if (!K_HAS2(K_FEAT2_VOLUME))
+            return 0u;
+        return svm_volume(sc, pr, pc, stack, s, r);
+    default: {
+        if (!K_HAS(K_FEAT_SVM_TEX | K_FEAT_SVM_UTIL | K_FEAT_SVM_COORD))
+            return 0u;
+        uint len = svm_node_ext<OPC>(KG_ARGS, cam, s, wi, sp, pr, pc, op, w1, w2, w3, w4, stack);
+        if (len == 0u)
+            return 0u;
+        return len;
+    }
+    }
+}
+
+// svm_step as a real call, one per opcode: generated code runs the large
+// ops (Principled, closures, volumes) through it, so each is compiled once
+// rather than at every use.
+template <uint OPC>
+K_NOINLINE uint svm_step_call(KG_PARAMS, Camera cam, K_OUT(Surface) s, float3 wi, SvmPath sp, SvmProg pr, uint pc,
+                              uint op, uint w1, uint w2, uint w3, uint w4, K_THREAD float* stack, K_OUT(SvmResult) r,
+                              K_OUT(ClosureList) L, bool build, uint caustics_off)
+{
+    return svm_step<OPC>(KG_ARGS, cam, s, wi, sp, pr, pc, op, w1, w2, w3, w4, stack, r, L, build, caustics_off);
+}
+
+// Generated code for the scene's programs (M5 step 9, scene/svm_msl.cpp):
+// one straight-line run of svm_step per program, appended to the kernel
+// source of a per-scene Metal library and enabled by function constant 3.
+// Returns false for a program it does not cover, which the interpreter then
+// runs. Metal's base library defines it as `return false`
+// (kSvmGenStub); the CPU build has no generated code.
+#ifdef K_MSL
+constant bool k_svm_gen [[function_constant(3)]];
+#define K_SVM_GEN k_svm_gen
+K_NOINLINE bool svm_gen_run(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(SvmResult) r,
+                            K_OUT(ClosureList) L, bool build, uint caustics_off);
+#else
+#define K_SVM_GEN false
+K_INLINE bool svm_gen_run(KG_PARAMS, Camera, Surface, float3, SvmPath, K_OUT(SvmResult), K_OUT(ClosureList), bool,
+                          uint)
+{
+    (void)sc;
+    return false;
+}
+#endif
+
 // Runs the program at sc.svm[r.m.svm_offset] on `stack`. The graph
 // compiler also runs it on the host, on nodes that read no scene data, to
-// fold constants.
-K_INLINE void svm_run(KernelScene sc, Camera cam, Surface s, float3 wi, K_THREAD float* stack, K_OUT(SvmResult) r)
+// fold constants. Closure nodes append to L when `build` (closure trees).
+// Every program ends in K_SVM_END and four zero words, so w1..w4 can be read
+// for any op.
+K_INLINE void svm_run(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_THREAD float* stack,
+                      K_OUT(SvmResult) r, K_OUT(ClosureList) L, bool build, uint caustics_off)
 {
+    if (K_SVM_GEN && svm_gen_run(KG_ARGS, cam, s, wi, sp, r, L, build, caustics_off))
+        return;
     SvmProg pr;
     pr.p = sc.svm;
     uint start = r.m.svm_offset;
     pr.cbase = start + 1u;
     uint pc = pr.cbase + sc.svm[start];
     for (uint guard = 0u; guard < 4096u; guard++) {
-        uint op = sc.svm[pc];
-        uint kind = (op >> 8u) & 0xFFu;
-        uint w1 = sc.svm[pc + 1u];
-        uint w2 = sc.svm[pc + 2u];
-        switch (op & 0xFFu) {
-        case K_SVM_END:
+        uint len = svm_step<K_SVM_DISPATCH>(KG_ARGS, cam, s, wi, sp, pr, pc, sc.svm[pc], sc.svm[pc + 1u], sc.svm[pc + 2u],
+                            sc.svm[pc + 3u], sc.svm[pc + 4u], stack, r, L, build, caustics_off);
+        if (len == 0u)
             return;
-        case K_SVM_MATH: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float v = svm_math(kind, svm_load(pr, stack, svm_lo(w1)), svm_load(pr, stack, svm_hi(w1)),
-                               svm_load(pr, stack, svm_lo(w2)));
-            if (((op >> 16u) & 1u) != 0u)
-                v = svm_saturate(v);
-            svm_store(stack, svm_hi(w2), v);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_VECTOR_MATH: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            uint w3 = sc.svm[pc + 3u];
-            float value;
-            float3 vec;
-            svm_vector_math(kind, svm_load3(pr, stack, svm_lo(w1)), svm_load3(pr, stack, svm_hi(w1)),
-                            svm_load3(pr, stack, svm_lo(w2)), svm_load(pr, stack, svm_hi(w2)), value, vec);
-            svm_store(stack, svm_lo(w3), value);
-            svm_store3(stack, svm_hi(w3), vec);
-            pc += 4u;
-            break;
-        }
-        case K_SVM_MIX_FLOAT: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float t = svm_load(pr, stack, svm_lo(w1));
-            if ((kind & 1u) != 0u)
-                t = svm_saturate(t);
-            float a = svm_load(pr, stack, svm_hi(w1)), b = svm_load(pr, stack, svm_lo(w2));
-            svm_store(stack, svm_hi(w2), a * (1.0f - t) + b * t);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_MIX_VECTOR: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float3 t = (kind & 2u) != 0u ? svm_load3(pr, stack, svm_lo(w1)) : svm_f3(svm_load(pr, stack, svm_lo(w1)));
-            if ((kind & 1u) != 0u)
-                t = svm_saturate3(t);
-            float3 a = svm_load3(pr, stack, svm_hi(w1)), b = svm_load3(pr, stack, svm_lo(w2));
-            svm_store3(stack, svm_hi(w2), a * (svm_f3(1.0f) - t) + b * t);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_MIX_COLOR: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float t = svm_load(pr, stack, svm_lo(w1));
-            if (((op >> 16u) & 1u) != 0u)
-                t = svm_saturate(t);
-            float3 c = svm_mix(kind, t, svm_load3(pr, stack, svm_hi(w1)), svm_load3(pr, stack, svm_lo(w2)));
-            if (((op >> 17u) & 1u) != 0u)
-                c = svm_saturate3(c);
-            svm_store3(stack, svm_hi(w2), c);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_CLAMP: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float v = svm_load(pr, stack, svm_lo(w1));
-            float lo = svm_load(pr, stack, svm_hi(w1)), hi = svm_load(pr, stack, svm_lo(w2));
-            float c = (kind == 1u && lo > hi) ? min(max(v, hi), lo) : min(max(v, lo), hi);
-            svm_store(stack, svm_hi(w2), c);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_MAP_RANGE: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            uint w3 = sc.svm[pc + 3u], w4 = sc.svm[pc + 4u];
-            bool clamp_r = ((op >> 16u) & 1u) != 0u;
-            float v = svm_map_range(kind, clamp_r, svm_load(pr, stack, svm_lo(w1)), svm_load(pr, stack, svm_hi(w1)),
-                                    svm_load(pr, stack, svm_lo(w2)), svm_load(pr, stack, svm_hi(w2)),
-                                    svm_load(pr, stack, svm_lo(w3)), svm_load(pr, stack, svm_hi(w3)));
-            svm_store(stack, svm_lo(w4), v);
-            pc += 5u;
-            break;
-        }
-        case K_SVM_MAP_RANGE_V: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            uint w3 = sc.svm[pc + 3u], w4 = sc.svm[pc + 4u];
-            bool clamp_r = ((op >> 16u) & 1u) != 0u;
-            float3 v = svm_map_range_vector(kind, clamp_r, svm_load3(pr, stack, svm_lo(w1)),
-                                            svm_load3(pr, stack, svm_hi(w1)), svm_load3(pr, stack, svm_lo(w2)),
-                                            svm_load3(pr, stack, svm_hi(w2)), svm_load3(pr, stack, svm_lo(w3)),
-                                            svm_load3(pr, stack, svm_hi(w3)));
-            svm_store3(stack, svm_lo(w4), v);
-            pc += 5u;
-            break;
-        }
-        case K_SVM_SEPARATE: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float3 c = svm_separate_color(kind, svm_load3(pr, stack, svm_lo(w1)));
-            svm_store(stack, svm_hi(w1), c.x);
-            svm_store(stack, svm_lo(w2), c.y);
-            svm_store(stack, svm_hi(w2), c.z);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_COMBINE: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float3 c = make_float3(svm_load(pr, stack, svm_lo(w1)), svm_load(pr, stack, svm_hi(w1)),
-                                   svm_load(pr, stack, svm_lo(w2)));
-            svm_store3(stack, svm_hi(w2), svm_combine_color(kind, c));
-            pc += 3u;
-            break;
-        }
-        case K_SVM_CONVERT: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            if (kind == K_CONVERT_FLOAT_TO_VECTOR)
-                svm_store3(stack, svm_hi(w1), svm_f3(svm_load(pr, stack, svm_lo(w1))));
-            else {
-                float3 v = svm_load3(pr, stack, svm_lo(w1));
-                svm_store(stack, svm_hi(w1), kind == K_CONVERT_COLOR_TO_FLOAT ? svm_gray(v) : svm_avg(v));
-            }
-            pc += 2u;
-            break;
-        }
-        case K_SVM_TEX_COORD:
-            if (!K_HAS(K_FEAT_SVM_COORD))
-                return;
-            svm_store3(stack, svm_lo(w1), svm_tex_coord(sc, cam, s, wi, kind, pr, pc + 2u));
-            pc += kind == K_TEXCO_OBJECT_WITH_TRANSFORM ? 14u : 2u;
-            break;
-        case K_SVM_GEOMETRY: {
-            if (!K_HAS(K_FEAT_SVM_COORD))
-                return;
-            float3 g = svm_geometry(sc, s, wi, kind);
-            if (kind == K_GEOM_BACKFACING)
-                svm_store(stack, svm_lo(w1), g.x);
-            else
-                svm_store3(stack, svm_lo(w1), g);
-            pc += 2u;
-            break;
-        }
-        case K_SVM_ATTR: {
-            if (!K_HAS(K_FEAT_SVM_COORD))
-                return;
-            // Bit 16: a UV map, the default one when the mesh lacks it.
-            uint id = w1;
-            if (((op >> 16u) & 1u) != 0u && svm_find_attr(sc, s, id) == K_ATTR_NONE)
-                id = K_ATTR_UV;
-            float3 a = svm_attr(sc, s, id, kind);
-            if (kind == K_ATTR_OUT_FLOAT3)
-                svm_store3(stack, svm_lo(w2), a);
-            else
-                svm_store(stack, svm_lo(w2), a.x);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_VERTEX_COLOR: {
-            if (!K_HAS(K_FEAT_SVM_COORD))
-                return;
-            uint d = svm_find_attr(sc, s, w1);
-            float3 c = svm_f3(0.0f);
-            float alpha = 0.0f;
-            if (d != K_ATTR_NONE) {
-                float4 v = svm_attr_value(sc, s, d);
-                uint type = sc.attr_descs[d].type;
-                c = v.xyz;
-                alpha = (type == K_ATTR_FLOAT4 || type == K_ATTR_RGBA) ? v.w : 1.0f;
-            }
-            svm_store3(stack, svm_lo(w2), c);
-            svm_store(stack, svm_hi(w2), alpha);
-            pc += 3u;
-            break;
-        }
-        case K_SVM_OBJECT_INFO: {
-            if (!K_HAS(K_FEAT_SVM_COORD))
-                return;
-            KObjectInfo oi = sc.object_info[s.instance];
-            KInstance in = sc.instances[s.instance];
-            if (kind == K_INFO_LOCATION)
-                svm_store3(stack, svm_lo(w1), to_blender(make_float3(in.xform[0].w, in.xform[1].w, in.xform[2].w)));
-            else if (kind == K_INFO_COLOR)
-                svm_store3(stack, svm_lo(w1), oi.color.xyz);
-            else {
-                float v = kind == K_INFO_ALPHA          ? oi.color.w
-                        : kind == K_INFO_OBJECT_INDEX   ? oi.pass_index
-                        : kind == K_INFO_MATERIAL_INDEX ? svm_word_float(pr, pc + 2u)
-                                                        : oi.random;
-                svm_store(stack, svm_lo(w1), v);
-            }
-            pc += 3u;
-            break;
-        }
-        case K_SVM_TANGENT: {
-            if (!K_HAS(K_FEAT_SVM_NMAP))
-                return;
-            float3 T;
-            if (kind != 0u)
-                T = svm_radial_tangent(sc, s, (op >> 16u) & 3u);
-            else {
-                uint d = w1 == K_ATTR_UV ? K_ATTR_NONE : svm_find_attr(sc, s, w1);
-                float3 t = d == K_ATTR_NONE ? s.t_obj : svm_attr_value(sc, s, d).xyz;
-                if (svm_is_zero3(t))
-                    T = svm_f3(0.0f);
-                else {
-                    t = xform_normal(sc.instances[s.instance], t);
-                    T = cross(s.ns, normalize(cross(t, s.ns)));
-                }
-            }
-            svm_store3(stack, svm_lo(w2), to_blender(T));
-            pc += 3u;
-            break;
-        }
-        case K_SVM_NORMAL_MAP: {
-            if (!K_HAS(K_FEAT_SVM_NMAP))
-                return;
-            uint w3 = sc.svm[pc + 3u];
-            float3 n = svm_normal_map(sc, s, kind, ((op >> 16u) & 1u) != 0u, w3, svm_load3(pr, stack, svm_lo(w1)),
-                                      svm_load(pr, stack, svm_hi(w1)));
-            svm_store3(stack, svm_lo(w2), n);
-            pc += 4u;
-            break;
-        }
-        case K_SVM_IMAGE: {
-            if (!K_HAS(K_FEAT_SVM_IMAGE))
-                return;
-            uint w3 = sc.svm[pc + 3u];
-            uint flags = op >> 16u;
-            float3 co = svm_load3(pr, stack, svm_lo(w2));
-            float4 f;
-            if (K_HAS(K_FEAT_SVM_IMAGE_X) && kind == K_IMG_PROJ_BOX)
-                f = svm_image_box(sc, s, w1, co, flags, svm_word_float(pr, pc + 4u));
-            else {
-                float2 uv = !K_HAS(K_FEAT_SVM_IMAGE_X)    ? make_float2(co.x, co.y)
-                          : kind == K_IMG_PROJ_SPHERE ? svm_map_to_sphere((co - svm_f3(0.5f)) * 2.0f)
-                          : kind == K_IMG_PROJ_TUBE   ? svm_map_to_tube((co - svm_f3(0.5f)) * 2.0f)
-                                                      : make_float2(co.x, co.y);
-                f = svm_image_lookup(sc, w1, uv, flags);
-            }
-            svm_store3(stack, svm_hi(w2), f.xyz);
-            svm_store(stack, svm_lo(w3), f.w);
-            pc += 5u;
-            break;
-        }
-        case K_SVM_ENVIRONMENT: {
-            if (!K_HAS(K_FEAT_SVM_IMAGE))
-                return;
-            uint w3 = sc.svm[pc + 3u];
-            float3 co = svm_safe_normalize(svm_load3(pr, stack, svm_lo(w2)));
-            float2 uv = kind == K_ENV_MIRROR_BALL ? svm_direction_to_mirrorball(co) : svm_direction_to_equirect(co);
-            float4 f = svm_image_lookup(sc, w1, uv, op >> 16u);
-            svm_store3(stack, svm_hi(w2), f.xyz);
-            svm_store(stack, svm_lo(w3), f.w);
-            pc += 4u;
-            break;
-        }
-        case K_SVM_MAPPING: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            uint w3 = sc.svm[pc + 3u];
-            float3 v = svm_mapping(kind, svm_load3(pr, stack, svm_lo(w1)), svm_load3(pr, stack, svm_hi(w1)),
-                                   svm_load3(pr, stack, svm_lo(w2)), svm_load3(pr, stack, svm_hi(w2)));
-            svm_store3(stack, svm_lo(w3), v);
-            pc += 4u;
-            break;
-        }
-        case K_SVM_NORMAL: {
-            if (!K_HAS(K_FEAT_SVM_UTIL))
-                return;
-            float3 dir = normalize(make_float3(svm_word_float(pr, pc + 3u), svm_word_float(pr, pc + 4u),
-                                               svm_word_float(pr, pc + 5u)));
-            svm_store3(stack, svm_hi(w1), dir);
-            svm_store(stack, svm_lo(w2), dot(dir, normalize(svm_load3(pr, stack, svm_lo(w1)))));
-            pc += 6u;
-            break;
-        }
-        case K_SVM_PRINCIPLED:
-            pc += 1u + svm_principled(pr, pc + 1u, stack, s, r);
-            break;
-        case K_SVM_EMISSION: {
-            float3 e = svm_load3(pr, stack, svm_lo(w1)) * svm_load(pr, stack, svm_hi(w1));
-            r.m.emission = make_float4(e.x, e.y, e.z, 0.0f);
-            pc += 2u;
-            break;
-        }
-        default:
-            return;
-        }
+        pc += len;
     }
 }
 
 // Runs the shader of material r.m (svm_offset) at s, seen from direction
 // wi (glTF world, towards the viewer). r.m must hold the packed material;
 // closure nodes overwrite its Principled inputs.
-K_INLINE void svm_eval(KernelScene sc, Camera cam, Surface s, float3 wi, K_OUT(SvmResult) r)
+K_INLINE void svm_eval(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(SvmResult) r,
+                      K_OUT(ClosureList) L, bool build, uint caustics_off)
 {
     float stack[K_SVM_STACK_SIZE];
     r.n = svm_normals_none();
-    svm_run(sc, cam, s, wi, stack, r);
+    r.c = svm_closure_out_none();
+    svm_run(KG_ARGS, cam, s, wi, sp, stack, r, L, build, caustics_off);
+}
+
+// Runs a medium's volume program (KMaterial::vol_svm) at point p (glTF
+// world) on a ray travelling along d: Cycles' shader_setup_from_volume,
+// N = Ng = I = -d, no surface parametrisation, the object the medium
+// belongs to (KMaterial::vol_instance) for object coordinates.
+K_INLINE VolClosure svm_eval_volume(KG_PARAMS, KMaterial m, uint id, float3 p, float3 d)
+{
+    Surface s;
+    s.p = p;
+    s.ng = -d;
+    s.ns = -d;
+    s.n_obj = -d;
+    s.t_obj = make_float3(0.0f, 0.0f, 0.0f);
+    s.t_sign = 1.0f;
+    s.instance = m.vol_instance;
+    s.uv = make_float2(0.0f, 0.0f);
+    s.backfacing = false;
+    s.material = id;
+    s.prim = 0u;
+    s.bu = 0.0f;
+    s.bv = 0.0f;
+    s.p_err = 0.0f;
+    Camera cam;
+    cam.origin = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    cam.forward = cam.origin;
+    cam.right = cam.origin;
+    cam.up = cam.origin;
+    SvmResult r;
+    r.m = m;
+    r.m.svm_offset = m.vol_svm;
+    r.n = svm_normals_none();
+    r.c = svm_closure_out_none();
+    r.v = vol_closure_none();
+    ClosureList L;
+    L.n = 0u;
+    float stack[K_SVM_STACK_SIZE];
+    svm_run(KG_ARGS, cam, s, -d, svm_path_none(), stack, r, L, false, 0u);
+    return r.v;
 }
 
 K_NAMESPACE_END

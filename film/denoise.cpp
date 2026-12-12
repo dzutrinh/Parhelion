@@ -1,7 +1,7 @@
 #include "film/denoise.h"
 
 #include "film/exr.h"
-#include "film/helios_denoise.h"
+#include "film/parhelion_denoise.h"
 
 #include <dlfcn.h>
 #include <spawn.h>
@@ -16,7 +16,7 @@
 
 extern char** environ;
 
-namespace helios {
+namespace parhelion {
 
 namespace {
 
@@ -93,7 +93,7 @@ std::string find_oidn(const std::string& given)
 {
     if (!given.empty())
         return given;
-    if (const char* env = std::getenv("HELIOS_OIDN"); env && *env)
+    if (const char* env = std::getenv("PARHELION_OIDN"); env && *env)
         return env;
     for (const char* p : {"/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib",
                           "/opt/homebrew/lib/libOpenImageDenoise.dylib", "/usr/local/lib/libOpenImageDenoise.dylib"})
@@ -200,7 +200,7 @@ std::unique_ptr<Denoiser> create_oidn(const std::string& given, std::string* err
 {
     std::string path = find_oidn(given);
     if (path.empty()) {
-        set_error(error, "oidn: no libOpenImageDenoise.dylib found (pass oidn:/path, set HELIOS_OIDN, or install "
+        set_error(error, "oidn: no libOpenImageDenoise.dylib found (pass oidn:/path, set PARHELION_OIDN, or install "
                          "Blender or Homebrew's open-image-denoise)");
         return nullptr;
     }
@@ -220,7 +220,7 @@ std::unique_ptr<Denoiser> create_oidn(const std::string& given, std::string* err
 }
 
 // --------------------------------------------------------------------------
-// Plugins (film/helios_denoise.h).
+// Plugins (film/parhelion_denoise.h).
 
 std::vector<float> packed(const std::vector<float3>& v)
 {
@@ -236,7 +236,7 @@ std::vector<float> packed(const std::vector<float3>& v)
 class PluginDenoiser final : public Denoiser {
 public:
     void* lib = nullptr;
-    HeliosDenoiseFn fn = nullptr;
+    ParhelionDenoiseFn fn = nullptr;
     std::string path;
 
     ~PluginDenoiser() override
@@ -250,8 +250,8 @@ public:
     {
         std::vector<float> color = packed(in.color), albedo = packed(in.albedo), normal = packed(in.normal);
         std::vector<float> result(color.size(), 0.0f);
-        HeliosDenoiseImages im{};
-        im.abi_version = HELIOS_DENOISE_ABI_VERSION;
+        ParhelionDenoiseImages im{};
+        im.abi_version = PARHELION_DENOISE_ABI_VERSION;
         im.width = in.width;
         im.height = in.height;
         im.color = color.data();
@@ -280,9 +280,9 @@ std::unique_ptr<Denoiser> create_plugin(const std::string& path, std::string* er
         set_error(error, std::string("plugin: cannot load ") + path + ": " + dlerror());
         return nullptr;
     }
-    d->fn = reinterpret_cast<HeliosDenoiseFn>(dlsym(d->lib, "helios_denoise_v1"));
+    d->fn = reinterpret_cast<ParhelionDenoiseFn>(dlsym(d->lib, "parhelion_denoise_v1"));
     if (!d->fn) {
-        set_error(error, "plugin: " + path + " does not export helios_denoise_v1");
+        set_error(error, "plugin: " + path + " does not export parhelion_denoise_v1");
         return nullptr;
     }
     return d;
@@ -321,7 +321,7 @@ public:
 
     bool denoise(const DenoiseImages& in, std::vector<float3>& out, std::string* error) override
     {
-        std::string tmpl = (fs::temp_directory_path() / "helios-denoise-XXXXXX").string();
+        std::string tmpl = (fs::temp_directory_path() / "parhelion-denoise-XXXXXX").string();
         if (!mkdtemp(tmpl.data())) {
             set_error(error, "cmd: cannot create a temporary directory");
             return false;
@@ -401,4 +401,4 @@ std::unique_ptr<Denoiser> create_denoiser(const std::string& spec, std::string* 
     return nullptr;
 }
 
-} // namespace helios
+} // namespace parhelion

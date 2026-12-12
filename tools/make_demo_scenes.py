@@ -1,4 +1,4 @@
-"""Convert downloaded third-party demo scenes into HELIOS scenes with a Cycles reference.
+"""Convert downloaded third-party demo scenes into PARHELION scenes with a Cycles reference.
 
 The raw downloads live in external/scenes/ (git-ignored; sources and licences in
 docs/scene-sources.md). Each scene is opened (.blend) or imported (glTF) in Blender 5.2,
@@ -11,14 +11,14 @@ Run (headless):
     /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
         --python-exit-code 1 --python tools/make_demo_scenes.py -- [--no-render] [--scenes spaceship ...]
 
-Changes made to the originals so HELIOS can follow them (recorded in each manifest under
-"demo_changes"): depth of field off (HELIOS has a pinhole camera), Cycles' clamping, Filter
+Changes made to the originals so PARHELION can follow them (recorded in each manifest under
+"demo_changes"): depth of field off (PARHELION has a pinhole camera), Cycles' clamping, Filter
 Glossy and Gaussian/Blackman-Harris pixel filter replaced by the reference settings, and
 the resolution set below. Everything else is the scene as published.
 
-Scenes whose materials need shader nodes HELIOS does not have yet (bmw27, classroom: Mix
+Scenes whose materials need shader nodes PARHELION does not have yet (bmw27, classroom: Mix
 Shader, Anisotropic/Glass/Diffuse BSDFs, Bump, Displacement, procedural textures, area
-lights) are converted for later M5 steps; HELIOS renders them with glTF materials until then.
+lights) are converted for later M5 steps; PARHELION renders them with glTF materials until then.
 """
 
 import sys
@@ -49,6 +49,14 @@ def _import_gltf(path):
     assert cams, f"{path}: no camera"
     sc.camera = cams[0]
     return sc
+
+
+def _open_converted(name):
+    """The glTF originals (gltf-research-scenes, extended variant) were deleted on
+    12-Dec-2026 to save space; external/scenes/<name>/<name>.blend is this script's
+    earlier output from them (blend/<name>.blend), so it is opened instead."""
+    bpy.ops.wm.open_mainfile(filepath=str(EXT / name / f"{name}.blend"))
+    return _scene_after_load()
 
 
 def _set_world_color(sc, rgb):
@@ -94,7 +102,7 @@ def _no_dof(sc):
 
 
 def build_spaceship():
-    sc = _import_gltf(EXT / "spaceship" / "spaceship_extended.gltf")
+    sc = _open_converted("spaceship")
     _set_world_color(sc, (0.3, 0.3, 0.3))     # pbrt infinite light, radiance 0.3 (conversion.yaml)
     return sc, dict(hdri=None, world_color=[0.3, 0.3, 0.3], world_strength=1.0,
                     materials_note="Blender glTF importer: Principled BSDF; glass with Volume Absorption "
@@ -105,7 +113,7 @@ def build_spaceship():
 
 
 def build_coffee_maker():
-    sc = _import_gltf(EXT / "coffee_maker" / "coffee_maker_extended.gltf")
+    sc = _open_converted("coffee_maker")
     _set_world_color(sc, (0.0, 0.0, 0.0))
     return sc, dict(hdri=None, world_color=[0.0, 0.0, 0.0], world_strength=0.0,
                     materials_note="Blender glTF importer: Principled BSDF; glass with Volume Absorption "
@@ -125,16 +133,16 @@ def _open_blend(path):
 
 
 def build_bmw27():
-    sc, changes, wc = _open_blend(EXT / "bmw27" / "bmw27" / "main.blend")
+    sc, changes, wc = _open_blend(EXT / "bmw27" / "main.blend")
     return sc, dict(hdri=None, world_color=wc, world_strength=1.0,
-                    materials_note="original Cycles node graphs (needs M5 steps 4-8 for HELIOS)",
+                    materials_note="original Cycles node graphs (needs M5 steps 4-8 for PARHELION)",
                     extra=dict(source="BMW27 by Mike Pan, Blender Benchmark 2.0 (CC0)", demo_changes=changes))
 
 
 def build_classroom():
-    sc, changes, wc = _open_blend(EXT / "classroom" / "classroom" / "main.blend")
+    sc, changes, wc = _open_blend(EXT / "classroom" / "main.blend")
     return sc, dict(hdri=None, world_color=wc, world_strength=1.0,
-                    materials_note="original Cycles node graphs (needs M5 steps 4-8 for HELIOS)",
+                    materials_note="original Cycles node graphs (needs M5 steps 4-8 for PARHELION)",
                     extra=dict(source="Classroom by Christophe Seux, Blender Benchmark 2.0 (CC0)",
                                demo_changes=changes))
 

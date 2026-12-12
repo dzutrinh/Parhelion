@@ -1,11 +1,11 @@
 // Shader bytecode (M5, docs/PLAN.md 3.10): the layout the graph compiler
 // (scene/svm_compiler.cpp) writes and the interpreter (kernel/svm/svm.h)
 // reads. Node semantics follow Cycles 5.2's SVM (kernel/svm/*.h, Apache-2.0);
-// the encoding is HELIOS's own.
+// the encoding is PARHELION's own.
 //
 // A shader is a run of uints in KernelScene::svm starting at
 // KMaterial::svm_offset:
-//   [C] [C constant floats] [node] [node] ... [K_SVM_END]
+//   [C] [C constant floats] [node] [node] ... [K_SVM_END] [0] [0] [0] [0]
 // A node is an opcode word (opcode in bits 0-7, node options above) and a
 // fixed number of operand words per opcode. Operands are 16-bit references,
 // two per word (low half first): below K_SVM_CONST a stack slot (a float3
@@ -14,10 +14,12 @@
 // the interpreter converts geometry from and closure normals to the
 // kernel's glTF space (Y up).
 
-#ifndef HELIOS_KERNEL_SVM_TYPES_H
-#define HELIOS_KERNEL_SVM_TYPES_H
+#ifndef PARHELION_KERNEL_SVM_TYPES_H
+#define PARHELION_KERNEL_SVM_TYPES_H
 
 #define K_SVM_STACK_SIZE 255u
+// Not an opcode (those are 8 bits): svm_step dispatches on the op word.
+#define K_SVM_DISPATCH 0x100u
 #define K_SVM_CONST 0x8000u
 #define K_SVM_NONE 0xFFFFu
 #define K_NO_SVM 0xFFFFFFFFu
@@ -50,7 +52,63 @@
                                // in K_PRIN_* order, two per word. Inputs not set keep the packed material's
                                // value; Subsurface Radius and Scale, Emission Color and Strength come in pairs.
 #define K_SVM_EMISSION 24u     // | color|strength
-#define K_SVM_WORDS_MAX 18u
+#define K_SVM_CLOSURE 25u      // op: kind<<8, options<<16 | weight|N, then the kind's operands (K_CLN_*;
+                               // kernel/svm/closure.h). Closure trees only (K_MATF_SVM_CLOSURE).
+// M5 step 5: procedural textures (K_FEAT_SVM_TEX; kernel/svm/noise.h,
+// voronoi.h, gabor.h, radial_tiling.h, textures.h). Options in the op word.
+#define K_SVM_TEX_NOISE 26u     // op: dims<<8, type<<12, normalize<<16, want_color<<17 | co|w, scale|detail,
+                                // roughness|lacunarity, offset|gain, distortion|fac_out, color_out|-
+#define K_SVM_TEX_WHITE_NOISE 27u // op: dims<<8 | co|w, value_out|color_out
+#define K_SVM_TEX_VORONOI 28u   // op: dims<<8, feature<<12, metric<<16, normalize<<20 | co|w, scale|detail,
+                                // roughness|lacunarity, smoothness|exponent, randomness|distance_out,
+                                // color_out|position_out, w_out|radius_out
+#define K_SVM_TEX_GABOR 29u     // op: type<<8 | co|scale, frequency|anisotropy, orientation_2d|orientation_3d,
+                                // value_out|phase_out, intensity_out|-
+#define K_SVM_TEX_WAVE 30u      // op: type<<8, bands<<12, rings<<16, profile<<20 | co|scale, distortion|detail,
+                                // dscale|droughness, phase|fac_out, color_out|-
+#define K_SVM_TEX_MAGIC 31u     // op: depth<<8 | co|scale, distortion|fac_out, color_out|-
+#define K_SVM_TEX_BRICK 32u     // op: offset_frequency<<8, squash_frequency<<16 | co|color1, color2|mortar,
+                                // scale|mortar_size, mortar_smooth|bias, brick_width|row_height,
+                                // fac_out|color_out, offset_amount (float), squash_amount (float)
+#define K_SVM_TEX_CHECKER 33u   // | co|color1, color2|scale, fac_out|color_out
+#define K_SVM_TEX_GRADIENT 34u  // op: type<<8 | co|fac_out, color_out|-
+#define K_SVM_RADIAL_TILING 35u // op: normalize<<8 | vector|sides, roundness|coordinates_out,
+                                // segment_id_out|width_out, rotation_out|-
+// M5 step 5: colour and vector nodes (K_FEAT_SVM_UTIL).
+#define K_SVM_RAMP 36u          // op: interpolate<<8, n<<16 | fac|color_out, alpha_out|-, n RGBA entries
+#define K_SVM_CURVES 37u        // op: extrapolate<<8, n<<16 | fac|color, out|-, min_x, max_x, n RGB entries
+                                // (RGB and Vector Curves)
+#define K_SVM_FLOAT_CURVE 38u   // op: extrapolate<<8, n<<16 | fac|value, out|-, min_x, max_x, n entries
+#define K_SVM_HSV 39u           // | hue|saturation, value|fac, color|out
+#define K_SVM_GAMMA 40u         // | color|gamma, out|-
+#define K_SVM_BRIGHT_CONTRAST 41u // | color|bright, contrast|out
+#define K_SVM_INVERT 42u        // | fac|color, out|-
+#define K_SVM_BLACKBODY 43u     // | temperature|out
+#define K_SVM_WAVELENGTH 44u    // | wavelength|out, 81 x 3 CIE colour-matching floats
+#define K_SVM_VECTOR_ROTATE 45u // op: type<<8, invert<<12 | vector|center, axis|angle, rotation|out
+#define K_SVM_VECTOR_TRANSFORM 46u // op: type<<8, from<<12, to<<16 | vector|out
+// M5 step 6: shading-context inputs (K_FEAT_SVM_COORD). Normal refs may be
+// K_SVM_NONE: the shading normal.
+#define K_SVM_FRESNEL 47u       // | ior|normal, out|-
+#define K_SVM_LAYER_WEIGHT 48u  // op: facing<<8 | blend|normal, out|-
+#define K_SVM_CAMERA_DATA 49u   // | vector_out|zdepth_out, distance_out|-
+#define K_SVM_LIGHT_PATH 50u    // op: output<<8 | out|-
+#define K_SVM_WIREFRAME 51u     // op: pixel_size<<8 | size|out
+#define K_SVM_BUMP_OFFSET 52u   // op: which<<8 (0 restore, 1 dx, 2 dy) | filter_width(const ref)|-
+#define K_SVM_BUMP 53u          // op: invert<<8 | object_space<<9 | strength|distance, h_c|h_x, h_y|normal, out|filter_width
+#define K_SVM_AO 54u            // op: samples<<8 | inside<<16 | local<<17 | color|dist, normal|ao_out, color_out|-
+#define K_SVM_BEVEL 55u         // op: samples<<8 | radius|normal, out|-
+#define K_SVM_RAYCAST 56u       // op: local<<8 | position|direction, length|hit, self|distance, position_out|normal_out
+#define K_SVM_VOLUME 57u        // op: kind<<8, phase<<16 (K_VCL_*, kernel/svm/volume.h; volume programs only)
+#define K_SVM_IES 58u           // | vector|strength, fac_out|-, h_num|v_num<<16, h angles, v angles, values (M5 step 8)
+#define K_SVM_LIGHT_FALLOFF 59u // op: kind<<8 (K_FALLOFF_*) | strength|smooth, out|-
+#define K_SVM_SKY 60u           // op: kind<<8 (K_SKY_*) | dir|out, then the sky's table (kernel/svm/sky.h)
+
+#define K_IES_MISSING 0xFFFFu // h_num of an IES Texture without a file: Cycles outputs 100
+#define K_FALLOFF_QUADRATIC 0u
+#define K_FALLOFF_LINEAR 1u
+#define K_FALLOFF_CONSTANT 2u
+#define K_SVM_WORDS_MAX 18u // fixed-size ops; ramps, curves and Wavelength carry tables after their operands
 
 // Principled BSDF operand order (two per word).
 #define K_PRIN_BASE_COLOR 0u
@@ -82,7 +140,61 @@
 #define K_PRIN_EMISSION_STRENGTH 26u
 #define K_PRIN_FILM_THICKNESS 27u
 #define K_PRIN_FILM_IOR 28u
-#define K_PRIN_COUNT 29u
+#define K_PRIN_DIFFUSE_ROUGHNESS 29u
+#define K_PRIN_THIN_WALL 30u
+#define K_PRIN_COUNT 31u
+
+// Closure nodes (K_SVM_CLOSURE kinds). Operand words after weight|N, as
+// pairs; options in the op word bits 16+.
+// K_SVM_VOLUME kinds (M5 step 7). Operands (a|b = two refs in one word):
+//   PRINCIPLED:   mix|color, density|anisotropy, absorption|emission_strength,
+//                 emission_color|blackbody, tint|temperature,
+//                 density grid|temperature grid (raw KGrid indices, K_SVM_NONE: none)
+//   ABSORPTION:   mix|color, density|-
+//   SCATTER:      mix|color, density|param1, param_extra|-   (phase: K_PHASE_*)
+//   COEFFICIENTS: mix|scatter, absorption|emission, param1|param_extra
+//   EMISSION:     mix|color, strength|-
+//   ATTR:         grid|out   (phase field: 0 colour, 1 vector, 2 factor, 3 alpha)
+#define K_VCL_PRINCIPLED 0u
+#define K_VCL_ABSORPTION 1u
+#define K_VCL_SCATTER 2u
+#define K_VCL_COEFFICIENTS 3u
+#define K_VCL_EMISSION 4u
+#define K_VCL_ATTR 5u
+
+#define K_CLN_PRINCIPLED 0u  // Principled BSDF weight (N unused); its inputs come from K_SVM_PRINCIPLED.
+                             // Option K_CLN_PRIN_EXTRA: a further Principled, its K_SVM_PRINCIPLED words inline
+#define K_CLN_PRIN_EXTRA 1u  // option bit: expand this Principled into the closure list here
+#define K_CLN_PRIN_MULTI 2u  // option bit: its distribution is Multiscatter GGX
+#define K_CLN_DIFFUSE 1u     // color|roughness
+#define K_CLN_TRANSLUCENT 2u // color|-
+#define K_CLN_TRANSPARENT 3u // color|- (N unused)
+#define K_CLN_GLOSSY 4u      // opt: K_CLD_*; color|roughness, anisotropy|rotation, tangent|-
+#define K_CLN_REFRACTION 5u  // opt: K_CLD_*; color|roughness, ior|-
+#define K_CLN_GLASS 6u       // opt: K_CLD_*; color|roughness, ior|film thickness, film ior|-
+#define K_CLN_METALLIC 7u    // opt: K_CLD_* | 4 physical conductor; base (color or n)|edge tint (or k),
+                             // roughness|anisotropy, rotation|tangent, film thickness|film ior
+#define K_CLN_TOON 8u        // opt: 1 glossy; color|size, smooth|-
+#define K_CLN_SHEEN 9u       // opt: 1 Ashikhmin velvet; color|roughness
+#define K_CLN_SSS 10u        // opt: K_SSS_METHOD_*; color|scale, radius|ior, roughness|anisotropy
+#define K_CLN_EMISSION 11u   // color|strength (N unused; Emission and Background)
+#define K_CLN_PORTAL 12u     // color|position, direction|- (N unused)
+#define K_CLN_HOLDOUT 13u    // no operands besides weight (PARHELION has no film alpha: absorbs)
+#define K_CLN_HAIR 14u       // Principled Hair (Chiang), K_FEAT2_HAIR. opt: K_HAIR_PARAM_* | K_HAIR_RANDOM_LINKED;
+                             // color (or absorption)|roughness, radial roughness|coat, ior|offset,
+                             // random roughness|random, melanin|melanin redness, tint|random color
+#define K_CLN_HAIR_OLD 15u   // Hair BSDF, K_FEAT2_HAIR. opt: 1 transmission | 2 tangent linked;
+                             // color|offset, roughness u|roughness v, tangent|-
+#define K_HAIR_PARAM_ABSORPTION 0u
+#define K_HAIR_PARAM_MELANIN 1u
+#define K_HAIR_PARAM_COLOR 2u
+#define K_HAIR_RANDOM_LINKED 4u
+
+// Microfacet distribution option of closure nodes.
+#define K_CLD_GGX 0u
+#define K_CLD_BECKMANN 1u
+#define K_CLD_ASHIKHMIN_SHIRLEY 2u
+#define K_CLD_MULTI_GGX 3u
 
 // Math (Cycles' NodeMathType order).
 #define K_MATH_ADD 0u
@@ -200,6 +312,7 @@
 #define K_TEXCO_CAMERA 4u
 #define K_TEXCO_WINDOW 5u
 #define K_TEXCO_REFLECTION 6u
+#define K_TEXCO_BACKGROUND 0x80u // with CAMERA, WINDOW: the world (the point is camera + direction)
 
 #define K_GEOM_POSITION 0u
 #define K_GEOM_NORMAL 1u
@@ -208,6 +321,13 @@
 #define K_GEOM_INCOMING 4u
 #define K_GEOM_PARAMETRIC 5u
 #define K_GEOM_BACKFACING 6u
+// Curves Info (Cycles' Hair Info): scalars except the tangent normal.
+#define K_GEOM_CURVE_IS_STRAND 7u
+#define K_GEOM_CURVE_INTERCEPT 8u
+#define K_GEOM_CURVE_LENGTH 9u
+#define K_GEOM_CURVE_THICKNESS 10u
+#define K_GEOM_CURVE_TANGENT_NORMAL 11u
+#define K_GEOM_CURVE_RANDOM 12u
 
 // Attribute outputs (Cycles' NodeAttributeOutputType).
 #define K_ATTR_OUT_FLOAT3 0u

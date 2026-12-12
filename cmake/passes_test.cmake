@@ -10,11 +10,11 @@ set(REF ${SCENES}/${SCENE}_cycles_passes.exr)
 foreach(pair "wavefront;${W}" "mega;${M}")
   list(GET pair 0 integrator)
   list(GET pair 1 out)
-  execute_process(COMMAND ${HELIOS} --manifest ${SCENES}/${SCENE}.json --spp 1024 --passes all
+  execute_process(COMMAND ${PARHELION} --manifest ${SCENES}/${SCENE}.json --spp 1024 --passes all
                           --integrator ${integrator} --exr ${out}
                   RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "helios (${integrator}) failed on ${SCENE}")
+    message(FATAL_ERROR "parhelion (${integrator}) failed on ${SCENE}")
   endif()
 endforeach()
 
@@ -29,7 +29,7 @@ check("Normal vs Cycles" ${W} ${REF} --layer Normal --ref-layer ViewLayer.Normal
 check("Position vs Cycles" ${W} ${REF} --layer Position --ref-layer ViewLayer.Position --gltf-to-blender --max-abs 0.01)
 check("Depth vs Cycles" ${W} ${REF} --layer Depth --ref-layer ViewLayer.Depth --ignore-above 1e9 --max-abs 0.02)
 check("Denoising Normal vs Cycles" ${W} ${REF} --layer "Denoising Normal" --ref-layer "ViewLayer.Denoising Normal" --max-abs 0.002)
-# Albedo: HELIOS' per-lobe albedo is an approximation of Cycles' (kernel/passes.h).
+# Albedo: PARHELION' per-lobe albedo is an approximation of Cycles' (kernel/passes.h).
 check("Denoising Albedo vs Cycles" ${W} ${REF} --layer "Denoising Albedo" --ref-layer "ViewLayer.Denoising Albedo" --max-abs 0.01)
 foreach(layer Normal Position Depth "Denoising Normal" "Denoising Albedo")
   check("${layer} wavefront vs megakernel" ${W} ${M} --layer "${layer}" --max-abs 0.00001)

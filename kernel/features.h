@@ -8,8 +8,8 @@
 // scene/pack.cpp (scene_features) decides this from the packed materials
 // and lights.
 
-#ifndef HELIOS_KERNEL_FEATURES_H
-#define HELIOS_KERNEL_FEATURES_H
+#ifndef PARHELION_KERNEL_FEATURES_H
+#define PARHELION_KERNEL_FEATURES_H
 
 #define K_FEAT_COAT 1u          // coat weight > 0
 #define K_FEAT_METAL 2u         // metallic > 0
@@ -41,17 +41,42 @@
 #define K_FEAT_SVM_IMAGE 16777216u // Image and Environment Texture
 #define K_FEAT_SVM_NMAP 33554432u  // Normal Map, Tangent
 #define K_FEAT_SVM_IMAGE_X 67108864u // images with Closest or Cubic filtering, or Box, Sphere, Tube projection
+#define K_FEAT_CAUSTICS 134217728u // Filter Glossy, sample clamping or a caustics toggle is in use
+                                   // (docs/PLAN.md 3.11); set by the device, not by the scene
+// M5 step 4: node closures.
+#define K_FEAT_CL_EXTRA 268435456u     // closure-list types beyond Lambert, GGX and sheen (kernel/bsdf.h)
+#define K_FEAT_SVM_CLOSURE 536870912u  // closure nodes, Mix and Add Shader in the interpreter (kernel/svm/closure.h)
+#define K_FEAT_BURLEY 1073741824u      // Christensen-Burley subsurface (disk sampling)
+// M5 step 5. The last free bit: later steps need a wider feature set.
+#define K_FEAT_SVM_TEX 2147483648u     // procedural textures in the interpreter (Noise, Voronoi, Gabor, ...)
 #define K_FEAT_SVM_ANY \
-    (K_FEAT_SVM | K_FEAT_SVM_UTIL | K_FEAT_SVM_COORD | K_FEAT_SVM_IMAGE | K_FEAT_SVM_NMAP | K_FEAT_SVM_IMAGE_X)
+    (K_FEAT_SVM | K_FEAT_SVM_UTIL | K_FEAT_SVM_COORD | K_FEAT_SVM_IMAGE | K_FEAT_SVM_NMAP | K_FEAT_SVM_IMAGE_X | \
+     K_FEAT_SVM_CLOSURE | K_FEAT_SVM_TEX)
 #define K_FEAT_ALL 0xffffffffu
+
+// Second feature word (function constant 2; M5 step 6). One set per scene.
+#define K_FEAT2_LIGHT_PATH 1u // Light Path node: ray type and per-type depths in the path state
+#define K_FEAT2_DIFF 2u       // ray differentials in the path state (Bump, Wireframe pixel size)
+#define K_FEAT2_TRACE 4u      // Ambient Occlusion, Bevel, Raycast: the interpreter traces rays
+#define K_FEAT2_WORLD 8u      // the world is a node graph, evaluated per ray (M5 step 7)
+#define K_FEAT2_VOLUME 16u    // media with node graphs (kernel/svm/volume.h, M5 step 7)
+#define K_FEAT2_LIGHTS 32u    // lights with size, spread or node graphs (kernel/lights.h, M5 step 8)
+#define K_FEAT2_PRINCIPLED_N 64u // closure trees with more than one Principled BSDF (kernel/svm/svm.h)
+#define K_FEAT2_BOUNCES 128u  // per-type bounce limits (diffuse, glossy, transmission): depths in the path state
+#define K_FEAT2_HAIR 256u     // curve geometry (K_MESH_CURVES) and the hair BSDFs
+#define K_FEAT2_CTX (K_FEAT2_LIGHT_PATH | K_FEAT2_DIFF | K_FEAT2_BOUNCES) // path state kept in the wavefront ctx array
+#define K_FEAT2_ALL 0xffffffffu
 
 #define K_FEAT_MICROFACET (K_FEAT_COAT | K_FEAT_METAL | K_FEAT_GLASS | K_FEAT_SPECULAR)
 
 #ifdef K_MSL
 constant uint k_features [[function_constant(0)]];
 #define K_HAS(f) ((k_features & (f)) != 0u)
+constant uint k_features2 [[function_constant(2)]];
+#define K_HAS2(f) ((k_features2 & (f)) != 0u)
 #else
 #define K_HAS(f) true
+#define K_HAS2(f) true
 #endif
 
 #endif

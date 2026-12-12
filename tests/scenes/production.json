@@ -41,7 +41,7 @@
     "width": 1.0
   },
   "seed": 0,
-  "materials": "Principled BSDF (GGX): car paint with flakes (add_flakes), random-walk subsurface, thin film, anisotropy, glass with an absorbing volume; Principled Volume haze and a VDB smoke plume (helios_volume)",
+  "materials": "Principled BSDF (GGX): car paint with flakes (add_flakes), random-walk subsurface, thin film, anisotropy, glass with an absorbing volume; Principled Volume haze and a VDB smoke plume (parhelion_volume)",
   "blender_version": "5.2.3 LTS",
   "layout": {
     "set": "floor 7 x 8.5 m (checker), ceiling y = 3.6, back wall z = -2.5, left wall x = -3 with a window y 1.2..2.8, z -1.6..0.2; sun through the window",
@@ -675,7 +675,7 @@
         "Coat IOR 1.5 not written (KHR_materials_clearcoat has a fixed IOR 1.5, equal here)",
         "Coat Tint white: no glTF field, matches the implicit untinted clearcoat"
       ],
-      "helios_flakes": {
+      "parhelion_flakes": {
         "scale": 250.0,
         "density": 0.15,
         "spread": 0.25,
@@ -1118,9 +1118,9 @@
       },
       "links": [],
       "unrepresentable_in_gltf": [
-        "volume-only material (no surface shader): the glTF material is a placeholder; HELIOS reads helios_volume and treats the mesh as the boundary of the medium"
+        "volume-only material (no surface shader): the glTF material is a placeholder; PARHELION reads parhelion_volume and treats the mesh as the boundary of the medium"
       ],
-      "helios_volume": {
+      "parhelion_volume": {
         "no_surface": true,
         "color": [
           0.7,
@@ -1335,7 +1335,7 @@
       "unrepresentable_in_gltf": [
         "solid refracting body: exported as KHR_materials_transmission without KHR_materials_volume (glTF reads that as thin-walled); Cycles refracts into a closed solid (Thin Wall off)"
       ],
-      "helios_volume": {
+      "parhelion_volume": {
         "no_surface": false,
         "color": [
           0.0,
@@ -2124,9 +2124,9 @@
       },
       "links": [],
       "unrepresentable_in_gltf": [
-        "volume-only material (no surface shader): the glTF material is a placeholder; HELIOS reads helios_volume and treats the mesh as the boundary of the medium"
+        "volume-only material (no surface shader): the glTF material is a placeholder; PARHELION reads parhelion_volume and treats the mesh as the boundary of the medium"
       ],
-      "helios_volume": {
+      "parhelion_volume": {
         "no_surface": true,
         "color": [
           0.9,
@@ -2262,7 +2262,7 @@
     "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
     "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
     "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
-    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
   },
   "cycles_settings": {
     "engine": "CYCLES",
@@ -2341,7 +2341,7 @@
         1.0
       ],
       "env": {
-        "image": "/Users/dzutrinh/Developer/GitHub/helios/tests/scenes/forest.exr",
+        "image": "/Users/dzutrinh/Developer/GitHub/parhelion/tests/scenes/forest.exr",
         "colorspace": "Linear Rec.709",
         "interpolation": "Linear",
         "projection": "EQUIRECTANGULAR",

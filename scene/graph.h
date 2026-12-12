@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-namespace helios {
+namespace parhelion {
 
 struct ShaderNode {
     int id = -1;
@@ -55,6 +55,13 @@ struct SceneGraphs {
     // index, random number, world matrix). Null when absent.
     json::Value meshes;
     json::Value objects;
+    json::Value scene_time; // {"frame", "seconds"} (Scene Time node); null when absent
+    // The world's node graph (world.use_nodes), else empty (M5 step 7).
+    std::vector<ShaderGraph> world;
+    // Light objects (M5 step 8, tools/export_scene.py light_objects): when
+    // present they replace the glTF lights. Node graphs by light data name.
+    json::Value light_objects;
+    std::map<std::string, ShaderGraph> lights;
     std::filesystem::path base_dir; // image paths are relative to it
 };
 bool parse_scene_graphs(const json::Value& graphs, const std::filesystem::path& base_dir, SceneGraphs& out,
@@ -92,4 +99,4 @@ bool principled_from_graph(const ShaderGraph& g, const std::filesystem::path& ba
 // textures compare by image content and wrap.
 std::string material_differences(const Scene& scene, const Material& a, const Material& b);
 
-} // namespace helios
+} // namespace parhelion

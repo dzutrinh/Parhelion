@@ -1,9 +1,9 @@
-// helios-diff: compares two EXR renders of the same scene.
+// parhelion-diff: compares two EXR renders of the same scene.
 //
-//   helios-diff test.exr reference.exr [--block N] [--max-mean X]
+//   parhelion-diff test.exr reference.exr [--block N] [--max-mean X]
 //               [--max-block X] [--heatmap out.png] [--layer NAME]
 //               [--ref-layer NAME] [--gltf-to-blender] [--ignore-above X]
-//               [--max-abs X]
+//               [--max-abs X] [--json report.json|-]
 //
 // Two independent Monte Carlo renders never agree per pixel, so per-pixel
 // RMSE mostly measures noise. Bias shows up in averages: the image mean and
@@ -25,8 +25,12 @@
 // (Depth: Cycles writes 1e10 for the background). --max-abs X fails if
 // mean abs exceeds X.
 //
+// --json PATH writes the numbers as one JSON object ("-": standard output,
+// the text then goes to standard error); tools/analysis.py reads it.
+//
 // Exit status 1 if a threshold is given and exceeded, 2 on bad input.
 
+#include "app/json_writer.h"
 #include "film/exr.h"
 #include "film/image_io.h"
 
@@ -36,7 +40,7 @@
 #include <cstdlib>
 #include <string>
 
-using namespace helios;
+using namespace parhelion;
 
 // Reads layer `layer` of an EXR as RGB ("" = the R, G, B channels).
 static bool load_layer(const std::string& path, const std::string& layer, ImageRGB& out, std::string& err)
@@ -75,7 +79,7 @@ static bool load_layer(const std::string& path, const std::string& layer, ImageR
 
 int main(int argc, char** argv)
 {
-    std::string a_path, b_path, heatmap, layer, ref_layer;
+    std::string a_path, b_path, heatmap, layer, ref_layer, json_path;
     bool have_ref_layer = false, to_blender = false;
     double ignore_above = -1, max_abs = -1;
     unsigned block = 16;
@@ -94,6 +98,7 @@ int main(int argc, char** argv)
         else if (s == "--gltf-to-blender") to_blender = true;
         else if (s == "--ignore-above" && i + 1 < argc) ignore_above = std::atof(argv[++i]);
         else if (s == "--max-abs" && i + 1 < argc) max_abs = std::atof(argv[++i]);
+        else if (s == "--json" && i + 1 < argc) json_path = argv[++i];
         else if (s == "--ref-layer" && i + 1 < argc) {
             ref_layer = argv[++i];
             if (ref_layer == "-")
@@ -103,36 +108,45 @@ int main(int argc, char** argv)
         else if (a_path.empty()) a_path = s;
         else if (b_path.empty()) b_path = s;
         else {
-            std::fprintf(stderr, "usage: helios-diff test.exr ref.exr [--block N] [--max-mean X] [--max-block X] [--heatmap x.png]\n"
+            std::fprintf(stderr, "usage: parhelion-diff test.exr ref.exr [--block N] [--max-mean X] [--max-block X] [--heatmap x.png]\n"
                          "                   [--layer NAME] [--ref-layer NAME] [--gltf-to-blender]\n"
-                         "                   [--ignore-above X] [--max-abs X]\n");
+                         "                   [--ignore-above X] [--max-abs X] [--json report.json|-]\n");
             return 2;
         }
     }
-    if (b_path.empty() || block == 0) {
-        std::fprintf(stderr, "usage: helios-diff test.exr ref.exr [--block N] [--max-mean X] [--max-block X] [--heatmap x.png]\n"
-                         "                   [--layer NAME] [--ref-layer NAME] [--gltf-to-blender]\n"
-                         "                   [--ignore-above X] [--max-abs X]\n");
+    JsonSink sink(json_path);
+    sink.redirect();
+    auto early = [&](const std::string& msg) {
+        JsonWriter w;
+        w.begin_object().kv("status", "error").kv("error", msg).end_object();
+        sink.write(w);
         return 2;
+    };
+    if (b_path.empty() || block == 0) {
+        std::fprintf(stderr, "usage: parhelion-diff test.exr ref.exr [--block N] [--max-mean X] [--max-block X] [--heatmap x.png]\n"
+                         "                   [--layer NAME] [--ref-layer NAME] [--gltf-to-blender]\n"
+                         "                   [--ignore-above X] [--max-abs X] [--json report.json|-]\n");
+        return early("usage");
     }
 
     ImageRGB a, b;
     std::string err;
     if (!load_layer(a_path, layer, a, err) || !load_layer(b_path, have_ref_layer ? ref_layer : layer, b, err)) {
         std::fprintf(stderr, "%s\n", err.c_str());
-        return 2;
+        return early(err);
     }
     if (to_blender)
         for (kernel::float3& v : a.pixels)
             v = kernel::float3{v.x, -v.z, v.y};
     if (a.width != b.width || a.height != b.height) {
         std::fprintf(stderr, "size differs: %ux%u vs %ux%u\n", a.width, a.height, b.width, b.height);
-        return 2;
+        return early("size differs");
     }
     size_t n = size_t(a.width) * a.height;
     size_t used = n; // pixels in "mean abs"
+    size_t kept = n;
     if (ignore_above > 0) {
-        size_t kept = 0;
+        kept = 0;
         for (size_t i = 0; i < n; i++) {
             bool skip = false;
             for (int c = 0; c < 3; c++)
@@ -217,7 +231,34 @@ int main(int argc, char** argv)
 
     bool ok = !bad && (max_mean < 0 || mean_rel <= max_mean) && (max_block < 0 || block_rel <= max_block) &&
               (max_abs < 0 || mean_abs <= max_abs);
-    if (max_mean >= 0 || max_block >= 0 || max_abs >= 0)
+    bool checked = max_mean >= 0 || max_block >= 0 || max_abs >= 0;
+    if (checked)
         std::printf("%s\n", ok ? "PASS" : "FAIL");
+
+    JsonWriter w;
+    w.begin_object().kv("status", "ok").kv("test", a_path).kv("ref", b_path);
+    w.kv("layer", layer).kv("ref_layer", have_ref_layer ? ref_layer : layer);
+    w.kv("width", a.width).kv("height", a.height).kv("block", block);
+    w.kv("pixels_compared", kept).kv("pixels_total", n);
+    w.key("test_mean").begin_array().value(ma[0]).value(ma[1]).value(ma[2]).end_array();
+    w.key("ref_mean").begin_array().value(mb[0]).value(mb[1]).value(mb[2]).end_array();
+    w.kv("mean_rel", mean_rel).kv("block_rel", block_rel).kv("mean_abs", mean_abs);
+    w.kv("pixel_rmse", std::sqrt(se / (3.0 * n))).kv("non_finite", bad);
+    if (checked) {
+        w.key("limits").begin_object();
+        if (max_mean >= 0)
+            w.kv("max_mean", max_mean);
+        if (max_block >= 0)
+            w.kv("max_block", max_block);
+        if (max_abs >= 0)
+            w.kv("max_abs", max_abs);
+        w.end_object();
+        w.kv("pass", ok);
+    }
+    w.end_object();
+    if (!sink.write(w)) {
+        std::fprintf(stderr, "could not write %s\n", json_path.c_str());
+        return 2;
+    }
     return ok ? 0 : 1;
 }

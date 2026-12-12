@@ -347,9 +347,9 @@
       },
       "links": [],
       "unrepresentable_in_gltf": [
-        "volume-only material (no surface shader): the glTF material is a placeholder; HELIOS reads helios_volume and treats the mesh as the boundary of the medium"
+        "volume-only material (no surface shader): the glTF material is a placeholder; PARHELION reads parhelion_volume and treats the mesh as the boundary of the medium"
       ],
-      "helios_volume": {
+      "parhelion_volume": {
         "no_surface": true,
         "color": [
           0.9,
@@ -675,7 +675,7 @@
     "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
     "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
     "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
-    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
   },
   "cycles_settings": {
     "engine": "CYCLES",

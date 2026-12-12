@@ -22,8 +22,8 @@
 //
 // Requires KG_PARAMS / KG_ARGS and intersect_local (scene_data.h).
 
-#ifndef HELIOS_KERNEL_SUBSURFACE_H
-#define HELIOS_KERNEL_SUBSURFACE_H
+#ifndef PARHELION_KERNEL_SUBSURFACE_H
+#define PARHELION_KERNEL_SUBSURFACE_H
 
 #include "bssrdf.h"
 #include "rng.h"
@@ -154,6 +154,7 @@ struct SssWalk {
     uint bounce;       // bounces done
     uint have_opposite_interface;
     uint instance;     // the object walked in
+    uint disk;         // Christensen-Burley disk probe instead of a walk: 1, or 2 if the entry was backfacing
 };
 
 #define K_SSS_RUNNING 0u // bounce budget used up, walk not finished
@@ -168,9 +169,9 @@ K_INLINE bool subsurface_walk_setup(Bsdf b, float3 P, float3 o, float3 D, uint i
                                     K_OUT(float3) dir, K_OUT(float3) throughput, K_OUT(SssWalk) w)
 {
     float anisotropy = b.sss_aniso;
-    // Cycles' Random Walk always uses the van de Hulst remap; skin uses
-    // Christensen's unless the anisotropy is negative.
-    bool van_de_hulst = b.sss_skin == 0u || anisotropy < 0.0f;
+    // Cycles' Random Walk always uses the van de Hulst remap; skin and
+    // legacy use Christensen's unless the anisotropy is negative.
+    bool van_de_hulst = b.sss_method == K_SSS_METHOD_RANDOM_WALK || anisotropy < 0.0f;
 
     float st0, st1, st2, a0, a1, a2;
     subsurface_remap(b.sss_albedo.x, b.sss_radius.x, anisotropy, van_de_hulst, st0, a0);
@@ -198,6 +199,7 @@ K_INLINE bool subsurface_walk_setup(Bsdf b, float3 P, float3 o, float3 D, uint i
     w.bounce = 0u;
     w.have_opposite_interface = 0u;
     w.instance = inst;
+    w.disk = 0u;
     pos = o;
     dir = D;
     return true;
@@ -337,6 +339,127 @@ K_INLINE uint subsurface_walk_steps(KG_PARAMS, K_OUT(Rng) rng, K_OUT(SssWalk) w,
     w.have_opposite_interface = have_opposite_interface ? 1u : 0u;
     w.opposite_distance = opposite_distance;
     return status;
+}
+
+// ---------------------------------------------------------------- Christensen-Burley
+
+// Christensen-Burley subsurface (Cycles' subsurface_disk.h, Apache-2.0):
+// BSSRDF importance sampling by disk projection (King et al. 2013). One
+// probe ray crosses a disk around the entry point along one of the three
+// axes of its frame; a hit on the same object is the exit. Runs as a
+// one-step walk (path_subsurface), so the wavefront stage handles it too.
+// The SssWalk fields hold: N the entry's geometric normal (facing the
+// incoming ray), sigma_t the profile radius (bssrdf_burley_radius).
+K_INLINE void subsurface_disk_setup(float3 P, float3 Ng, float3 radius, uint inst, bool backfacing,
+                                    K_OUT(SssWalk) w)
+{
+    w.P = P;
+    w.N = Ng;
+    w.sigma_t = radius;
+    w.alpha = make_float3(0.0f, 0.0f, 0.0f);
+    w.anisotropy = 0.0f;
+    w.opposite_distance = 0.0f;
+    w.bounce = 0u;
+    w.have_opposite_interface = 0u;
+    w.instance = inst;
+    w.disk = backfacing ? 2u : 1u;
+}
+
+#define K_BSSRDF_MAX_HITS 4u
+
+// Returns K_SSS_EXIT (`exit_hit`, reached at `pos` along `D`, which is the
+// exit's outward geometric normal) or K_SSS_LOST. `throughput` gets the
+// profile over its pdf; it already holds the lobe weight (with the albedo).
+K_INLINE uint subsurface_disk(KG_PARAMS, K_OUT(Rng) rng, SssWalk w, K_OUT(float3) pos, K_OUT(float3) D,
+                              K_OUT(float3) throughput, K_OUT(Hit) exit_hit)
+{
+    float u0 = rng_next(rng), u1 = rng_next(rng);
+    // A random axis of the local frame, half the time the normal.
+    float3 disk_N = w.N, disk_T, disk_B;
+    make_basis(disk_N, disk_T, disk_B);
+    float pick_N, pick_T, pick_B;
+    if (u1 < 0.5f) {
+        pick_N = 0.5f; pick_T = 0.25f; pick_B = 0.25f;
+        u1 *= 2.0f;
+    } else if (u1 < 0.75f) {
+        float3 t = disk_N; disk_N = disk_T; disk_T = t;
+        pick_N = 0.25f; pick_T = 0.5f; pick_B = 0.25f;
+        u1 = (u1 - 0.5f) * 4.0f;
+    } else {
+        float3 t = disk_N; disk_N = disk_B; disk_B = t;
+        pick_N = 0.25f; pick_T = 0.25f; pick_B = 0.5f;
+        u1 = (u1 - 0.75f) * 4.0f;
+    }
+    float phi = 2.0f * K_PI * u1;
+    float disk_r, disk_h;
+    bssrdf_sample(w.sigma_t, u0, disk_r, disk_h);
+    float3 o = w.P + disk_N * disk_h + (disk_T * cos(phi) + disk_B * sin(phi)) * disk_r;
+    float3 rd = -disk_N;
+    float tmax = 2.0f * disk_h;
+
+    // Every hit on the object along the chord, keeping a uniform random
+    // subset of at most K_BSSRDF_MAX_HITS (reservoir), as Cycles' local
+    // query does. Each query restarts just past the previous hit.
+    Hit hits[K_BSSRDF_MAX_HITS];
+    uint num_hits = 0u;
+    float t0 = 0.0f;
+    float eps = 1e-5f * (max3(abs3(o)) + tmax);
+    for (uint i = 0u; i < 16u && t0 < tmax; i++) {
+        Hit h;
+        if (!intersect_local(KG_ARGS, o + rd * t0, rd, tmax - t0, w.instance, h))
+            break;
+        h.t += t0;
+        uint slot = num_hits < K_BSSRDF_MAX_HITS ? num_hits : uint(rng_next(rng) * float(num_hits + 1u));
+        if (slot < K_BSSRDF_MAX_HITS)
+            hits[slot] = h;
+        num_hits++;
+        t0 = h.t + eps;
+    }
+    uint n = min(num_hits, K_BSSRDF_MAX_HITS);
+    if (n == 0u)
+        return K_SSS_LOST;
+
+    float pdf_disk = bssrdf_pdf(w.sigma_t, disk_r);
+    float3 weights[K_BSSRDF_MAX_HITS];
+    float3 ngs[K_BSSRDF_MAX_HITS];
+    float sum_weights = 0.0f;
+    for (uint k = 0u; k < n; k++) {
+        Surface s = surface_from_hit(sc, hits[k], make_float3(0.0f, 0.0f, 0.0f), rd);
+        float3 ng = s.backfacing ? -s.ng : s.ng; // the authored side
+        if (w.disk == 2u)
+            ng = -ng;
+        // MIS over the three axes (power heuristic; pdf_N cancels).
+        float pdf_N = pick_N * fabs(dot(disk_N, ng));
+        float pdf_T = pick_T * fabs(dot(disk_T, ng));
+        float pdf_B = pick_B * fabs(dot(disk_B, ng));
+        float mis = pdf_N / (sqr(pdf_N) + sqr(pdf_T) + sqr(pdf_B));
+        if (num_hits > K_BSSRDF_MAX_HITS)
+            mis *= float(num_hits) / float(K_BSSRDF_MAX_HITS);
+        float r = length(o + rd * hits[k].t - w.P);
+        float3 wt = pdf_disk > 0.0f ? bssrdf_eval(w.sigma_t, r) * (mis / pdf_disk) : make_float3(0.0f, 0.0f, 0.0f);
+        weights[k] = wt;
+        ngs[k] = ng;
+        sum_weights += avg3(abs3(wt));
+    }
+    if (sum_weights == 0.0f)
+        return K_SSS_LOST;
+
+    // One hit, in proportion to its weight.
+    float rr = rng_next(rng) * sum_weights;
+    float partial = 0.0f;
+    for (uint k = 0u; k < n; k++) {
+        float sw = avg3(abs3(weights[k]));
+        float next = partial + sw;
+        if (rr < next) {
+            throughput *= weights[k] * (sum_weights / sw);
+            exit_hit = hits[k];
+            pos = o + rd * hits[k].t;
+            D = ngs[k];
+            return K_SSS_EXIT;
+        }
+        partial = next;
+    }
+    return K_SSS_LOST;
 }
 
 K_NAMESPACE_END

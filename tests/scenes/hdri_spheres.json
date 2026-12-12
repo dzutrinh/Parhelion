@@ -109,7 +109,7 @@
         1.0
       ],
       "env": {
-        "image": "/Users/dzutrinh/Developer/GitHub/helios/tests/scenes/forest.exr",
+        "image": "/Users/dzutrinh/Developer/GitHub/parhelion/tests/scenes/forest.exr",
         "colorspace": "Linear Rec.709",
         "interpolation": "Linear",
         "projection": "EQUIRECTANGULAR",

@@ -1,15 +1,15 @@
-// Test denoiser plugin (film/helios_denoise.h): a cross-bilateral filter
+// Test denoiser plugin (film/parhelion_denoise.h): a cross-bilateral filter
 // guided by albedo and normal. Small and slow; it exists to exercise the
 // plugin ABI and the external-command path, not to denoise well.
 
-#include "film/helios_denoise.h"
+#include "film/parhelion_denoise.h"
 
 #include <cmath>
 #include <cstdio>
 
-extern "C" int helios_denoise_v1(const HeliosDenoiseImages* im, char* error, size_t error_size)
+extern "C" int parhelion_denoise_v1(const ParhelionDenoiseImages* im, char* error, size_t error_size)
 {
-    if (!im || im->abi_version != HELIOS_DENOISE_ABI_VERSION) {
+    if (!im || im->abi_version != PARHELION_DENOISE_ABI_VERSION) {
         std::snprintf(error, error_size, "ABI version mismatch");
         return 1;
     }

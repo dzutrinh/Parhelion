@@ -10,8 +10,8 @@
 // bilinear; MIS stays unbiased because the pdf only has to describe how
 // directions are sampled.
 
-#ifndef HELIOS_KERNEL_ENV_H
-#define HELIOS_KERNEL_ENV_H
+#ifndef PARHELION_KERNEL_ENV_H
+#define PARHELION_KERNEL_ENV_H
 
 #include "scene_data.h"
 

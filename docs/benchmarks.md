@@ -5,8 +5,8 @@ Samples per second on the reference scenes (`tests/scenes/`), Apple M4 Pro
 Target: at least 1.5x Cycles by the end of M3 (PLAN.md section 5.3).
 
 How the numbers are taken:
-- **HELIOS:** `tools/bench.py` gives the median over several runs of the
-  render-loop rate `helios` prints. Scene load and acceleration build are
+- **PARHELION:** `tools/bench.py` gives the median over several runs of the
+  render-loop rate `parhelion` prints. Scene load and acceleration build are
   excluded (they take 10 to 20 ms).
 - **Cycles:** `tools/bench_cycles.py` measures Blender 5.2.3 on Metal with
   hardware ray tracing and kernel optimisation FULL. It renders each scene
@@ -14,16 +14,62 @@ How the numbers are taken:
   samples, so scene sync, BVH build and kernel load cancel out. Rounds
   repeat until Cycles' background-specialised kernels are in use (two
   rounds within 3%).
-- **Noise:** HELIOS rates vary by up to about 30% between sessions
+- **Noise:** PARHELION rates vary by up to about 30% between sessions
   (GPU clocks), so compare runs from the same session.
 
 The M2 timings in PLAN.md section 10 compare against Cycles' whole
 `render()` call, which includes kernel specialisation. They understate
 Cycles; use this file instead.
 
+## Benchmark scene set (12-Dec-2026)
+
+Kept for timing; clean-ups leave these alone.
+- **Reference scenes**, `tests/scenes/` (36, each with Cycles references):
+  the per-feature scenes the tables below use.
+- **Well-known demo scenes**, `tests/scenes/demo/` (converted `.glb`,
+  `.json`, `.blend` and Cycles references), originals in `external/scenes/`:
+  `bmw27` and `classroom` (Blender's benchmark scenes; no test yet),
+  `spaceship` and `coffee_maker` (Bitterli's set; `cycles_demo_*` tests).
+  Both also as `external/scenes/<name>/<name>.blend` (copies of the
+  test conversions: the glTF with the reference Cycles settings). The
+  glTF originals were deleted 12-Dec-2026; `tools/make_demo_scenes.py`
+  now rebuilds these two from the `.blend` copies.
+- **pbrt-v4 scenes**, converted to `.blend`, each in its own
+  `external/scenes/<name>/` folder (git-ignored, never committed; textures
+  and volumes next to the file, relative paths): `contemporary-bathroom`,
+  `crown`, `dragon_50` (sssdragon), `head`, `explosion` (OpenVDB fire).
+  (`bmw-m6` was deleted 12-Dec-2026.) Parhelion and Cycles render the
+  same `.blend`, so these time the whole Blender path as well.
+- **Timing the `.blend` set:** `tools/bench.py --blend [NAME|PATH ...]
+  [--percentage P] [--samples N] [--cycles]` (names in its `BLENDS`;
+  all of them by default). Adaptive sampling and denoising are off in
+  both renderers; the table adds Parhelion's export and load times.
+  Not run yet.
+- **Production scenes** (downloaded 12-Dec-2026 with the owner's approval,
+  in `external/scenes/`, git-ignored, rendered from `.blend` directly;
+  `tools/bench.py` does not read `.blend` yet). First Parhelion renders
+  (25%, 16 spp unless noted):
+
+  | Scene | File | Size | Export / load | Parhelion gaps |
+  |---|---|---|---|---|
+  | Junk Shop (Blender benchmark, CC-BY) | `junkshop/main.blend` | 6.8M tris, 125 textures | 55 s / 7.1 s | 5 of 37 materials in viewport colours: legacy random-walk SSS, a packed float image in sRGB, Hair BSDF in a Mix; 2 particle-hair systems skipped |
+  | Barcelona Pavilion (Blender benchmark, CC-BY) | `barcelona_pavilion/main.blend` | 55M tris (20,726 instances) | 2 s / 0.4 s | displacement (grass, leaves); a BSDF on a Volume output |
+  | Monster Under the Bed (Metin Seven, CC-BY) | `monster/monster_under_the_bed_sss_demo_by_metin_seven.blend` | 1.7M tris | 6.5 s / 0.5 s | 16 of 19 materials in viewport colours: two Principled BSDFs in one Mix, legacy random-walk SSS, packed float images in sRGB, displacement |
+  | Bugatti Chiron (Bob Kimani / Kimz Auto; credit required, no licence stated; added by the owner) | `bugatti/bugatti.blend` | 5.2M tris, 41 materials | 2.8 s / 0.3 s | none beyond the pixel filter and per-type bounces |
+  | San Miguel 2.1 (McGuire archive) | `san_miguel/san_miguel.blend` | 10.0M tris, 270 textures | 8.4 s / 2.6 s | 1 material (a normal map in sRGB). 50%, 64 spp: 2.9 s, matches Cycles by eye |
+
+  San Miguel was converted here from `san-miguel.obj` (5 s import; the OBJ
+  files were deleted afterwards, so rebuilding needs a new download):
+  Windows paths in the MTL fixed, base-colour alpha linked on the 95
+  materials whose PNGs carry a matte, a courtyard camera (20 mm at
+  eye height), a sun and a Multiple Scattering sky, Cycles 1280x720.
+  Its archive licence reads "free for research and educational use with
+  attribution" (the download page says CC BY 3.0): local benchmarking
+  only, never published.
+
 ## M3 baseline (10-Dec-2026): M2 megakernel
 
-| Scene | HELIOS M samples/s | Cycles M samples/s | HELIOS / Cycles |
+| Scene | PARHELION M samples/s | Cycles M samples/s | PARHELION / Cycles |
 |---|---|---|---|
 | `cornell` | 49.7 | 44.3 | 1.12x |
 | `hdri_spheres` | 143.6 | 107.9 | 1.33x |
@@ -39,7 +85,7 @@ removed. Output is byte-identical to the generic pipeline (`specialise_*`
 tests). Compiling a specialisation takes 60 to 240 ms. Metal caches the
 result across launches.
 
-| Scene | Features | HELIOS M samples/s | Cycles M samples/s | HELIOS / Cycles |
+| Scene | Features | PARHELION M samples/s | Cycles M samples/s | PARHELION / Cycles |
 |---|---|---|---|---|
 | `cornell` | multiscatter | 97.8 | 44.3 | 2.21x |
 | `hdri_spheres` | env | 266.5 | 107.9 | 2.47x |
@@ -62,7 +108,7 @@ class (distinct K_FEAT_* set), otherwise the megakernel.
 
 Default settings, Cycles measured in the same session:
 
-| Scene | Integrator | HELIOS M samples/s | Cycles M samples/s | HELIOS / Cycles |
+| Scene | Integrator | PARHELION M samples/s | Cycles M samples/s | PARHELION / Cycles |
 |---|---|---|---|---|
 | `cornell` | megakernel | 123.8 | 45.1 | 2.74x |
 | `hdri_spheres` | megakernel | 300.0 | 109.7 | 2.74x |
@@ -98,7 +144,7 @@ Findings:
   2x on single-class scenes (step 1). See PLAN.md section 10.
 - **H3, path-state layout:** structure-of-arrays is 0 to 6% faster than
   array-of-structures. Pool size matters more than layout.
-- **Stage profile** (`HELIOS_WF_PROFILE=1`, `material_grid`): shade 45%,
+- **Stage profile** (`PARHELION_WF_PROFILE=1`, `material_grid`): shade 45%,
   intersect 28%, shadow 11%, init 6%, sort 5%.
 
 ## M3 step 3 (10-Dec-2026): less path-state traffic, `dense` scene
@@ -118,7 +164,7 @@ triangles, 960x540.
 Final M3 table, default settings, Cycles measured in the same session
 (`tools/bench.py --runs 3 --cycles`):
 
-| Scene | Integrator | HELIOS M samples/s | Cycles M samples/s | HELIOS / Cycles |
+| Scene | Integrator | PARHELION M samples/s | Cycles M samples/s | PARHELION / Cycles |
 |---|---|---|---|---|
 | `cornell` | megakernel | 122.1 | 44.3 | 2.75x |
 | `hdri_spheres` | megakernel | 296.7 | 107.9 | 2.75x |
@@ -162,7 +208,7 @@ samples (40). Cycles' error estimate: the full estimate against twice the
 even-sample half, per pixel, every 16-sample chunk, then the neighbour
 filter. Unconverged pixels are listed in 8x4 tile order and rendered from
 the list by both integrators. Errors are against the non-adaptive Cycles
-reference (`helios-diff` mean rel / block rel).
+reference (`parhelion-diff` mean rel / block rel).
 
 | Scene | spp | Full: time, error | Adaptive: time, samples taken, error |
 |---|---|---|---|
@@ -189,7 +235,7 @@ sample counts; the M4 scenes with `--samples 256` for both renderers (the
 rate does not depend on the count, and the volume scenes take minutes at
 theirs). Cycles' rate is steady-state, as above.
 
-| Scene | HELIOS M samples/s | Cycles M samples/s | HELIOS / Cycles | M3 |
+| Scene | PARHELION M samples/s | Cycles M samples/s | PARHELION / Cycles | M3 |
 |---|---|---|---|---|
 | `cornell` | 112.3 | 42.7 | 2.63x | 2.75x |
 | `hdri_spheres` | 289.6 | 99.0 | 2.92x | 2.75x |
@@ -224,7 +270,7 @@ Cycles' steady-state rate came out higher today than in the table above
 (78.4 to 84.0 against 68.9 on `subsurface`), so the ratios are against
 today's runs.
 
-| Scene | Before | Walk stage | + local query | Cycles | HELIOS / Cycles |
+| Scene | Before | Walk stage | + local query | Cycles | PARHELION / Cycles |
 |---|---|---|---|---|---|
 | `subsurface` | 39.1 | 75.1 | 106.1 | 84.0 | **1.26x** (was 0.57x) |
 | `advanced` | 145.0 | 176.9 | 178.2 | 169.4 | 1.05x (was 0.90x) |
@@ -275,3 +321,72 @@ entries. Now `iridescence_film` runs once per evaluation, and
 `iridescence_channel` sums both polarisations with one set of reads per
 order (36 table reads down to 18). Upper bound for comparison: one
 channel's worth of thin film for all three gives 201 M samples/s.
+
+## Equal-time error against Cycles (11-Dec-2026): Sobol sampler
+
+`tools/equal_time.py` (method in its docstring): PARHELION and Cycles render
+each scene for the same render-loop time (1 s and 4 s; Cycles' time per
+sample measured as in `tools/bench_cycles.py`, so scene sync, BVH build and
+kernel load are left out for both). The error is relMSE against two
+independent PARHELION references at 16 times the 4 s sample count, with the
+references' own noise subtracted. "Equal quality" = Cycles relMSE / PARHELION
+relMSE: above 1, PARHELION is ahead, and that is about how much longer
+Cycles would need for PARHELION's error. M4 Pro, idle GPU, one seed per
+render.
+
+| Scene | PARHELION spp (4 s) | Cycles spp (4 s) | Equal quality 1 s | Equal quality 4 s | Sobol vs PCG, noise per sample (4 s) |
+|---|---|---|---|---|---|
+| `cornell` | 1392 | 665 | 1.57x | 1.53x | 1.30x lower |
+| `hdri_spheres` | 4120 | 1843 | 1.26x | 1.36x | 3.57x lower |
+| `material_grid` | 1883 | 1131 | 1.39x | 1.93x | 1.36x lower |
+| `textures` | 1214 | 637 | 0.97x | 1.88x | 1.45x lower |
+| `lights` | 961 | 418 | 1.83x | 1.75x | 1.75x lower |
+| `dense` | 373 | 209 | 2.38x | 1.88x | 1.43x lower |
+| `many_lights` | 1927 | 627 | 0.87x | 2.57x | 1.94x lower |
+| `subsurface` | 1084 | 812 | 2.03x | 0.40x | (fireflies) |
+| `volumes` | 704 | 269 | 0.65x | 0.63x | 1.57x lower |
+| `production` | 69 | 25 | 4.21x | 0.72x | (fireflies) |
+| `caustics` | 1427 | 792 | 1.70x | 1.71x | 1.15x lower |
+
+- PARHELION takes 1.3 to 3 times as many samples as Cycles in the same time,
+  and is ahead at equal time on 8 of the 11 scenes, by 1.4 to 2.6x.
+- `volumes` is behind at both budgets: PARHELION's samples there are 4x
+  noisier than Cycles'. Cycles' volume sampling (equiangular and distance
+  sampling with MIS, its majorant grid) is the gap; roadmap item 6.
+  Update below: the homogeneous rework brings it to 0.85x.
+- `subsurface`, `production` and `textures` at 1 s swing between runs:
+  relMSE is dominated by a few fireflies at these sample counts. Several
+  seeds per render, or an outlier-robust metric, would make them stable.
+- The first run (10-Dec-26, PCG sampler) was taken while two test suites
+  shared the GPU; its timings are void. Its per-sample comparison showed
+  PARHELION 1.2 to 6x noisier per sample than Cycles.
+- Sobol against PCG (same binary, `--sampler pcg`): 1.15 to 3.6 times less
+  noise per sample (largest under the environment map and many lights),
+  for 0 to 10% fewer samples per second (the scrambling and the table
+  walk of the third dimension). Default since 11-Dec-26.
+
+### Homogeneous volume rework (11-Dec-2026)
+
+Homogeneous media are now integrated as Cycles 5.2 does (port of
+`volume_integrate_homogeneous`, D17; `kernel/integrator.h`,
+`volume_homogeneous_segment`): analytic transmittance and emission;
+a separate direct-light point per segment, sampled by distance or
+equiangular sampling (one-sample MIS, power heuristic) with its own
+shadow ray; scatter-or-transmit picked per channel with probability
+1 - T. Heterogeneous media (grids, node graphs) keep delta tracking.
+Same tool and method as above; idle GPU.
+
+| Scene | PARHELION spp (4 s) | Cycles spp (4 s) | Equal quality 1 s | Equal quality 4 s | Before (1 s / 4 s) |
+|---|---|---|---|---|---|
+| `volumes` | 598 | 276 | 0.85x | 0.85x | 0.65x / 0.63x |
+| `volume_grid` | 917 | 197 | 2.93x | 2.44x | (not measured) |
+
+- `volumes`: about 1.6x less noise per sample (relMSE x spp) for 15% fewer
+  samples per second; Cycles' samples are still 2.5x less noisy. Left:
+  the light-visible segment for equiangular sampling (Cycles'
+  `volume_valid_direct_ray_segment`), light picking for a segment rather
+  than a point, and Cycles' guided scatter probability (VSPG).
+- Against the Cycles reference at 4096 spp the block error drops from
+  0.23% to 0.13%. Scenes without media are byte-identical (the segment's
+  sampler dimensions are hashed apart from the vertex's).
+

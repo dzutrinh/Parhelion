@@ -4,8 +4,8 @@
 // util/math_float3.h, util/color.h; Apache-2.0). They read no scene data,
 // so the graph compiler can also run them on the CPU.
 
-#ifndef HELIOS_KERNEL_SVM_MATH_H
-#define HELIOS_KERNEL_SVM_MATH_H
+#ifndef PARHELION_KERNEL_SVM_MATH_H
+#define PARHELION_KERNEL_SVM_MATH_H
 
 #include "../compat.h"
 #include "types.h"

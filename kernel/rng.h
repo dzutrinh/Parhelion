@@ -2,8 +2,8 @@
 // the same sequence for the same (pixel, sample, seed).
 // Replaced by a blue-noise Sobol sampler later (docs/PLAN.md 3.6).
 
-#ifndef HELIOS_KERNEL_RNG_H
-#define HELIOS_KERNEL_RNG_H
+#ifndef PARHELION_KERNEL_RNG_H
+#define PARHELION_KERNEL_RNG_H
 
 #include "compat.h"
 

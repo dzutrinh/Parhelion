@@ -3,7 +3,7 @@
 #include "device/device.h"
 #include "film/view.h"
 
-namespace helios {
+namespace parhelion {
 
 struct MetalDeviceInfo {
     std::string gpu_name;
@@ -13,6 +13,8 @@ struct MetalDeviceInfo {
     double specialise_ms = 0.0;     // last k_render specialisation (0 if cached)
     size_t accel_bytes = 0;         // compacted acceleration structures
     size_t accel_bytes_uncompacted = 0;
+    size_t meshes_rebuilt = 0;      // last set_scene(): mesh structures built,
+    size_t meshes_reused = 0;       // and kept from the scene before (keep_mesh_structures)
 };
 
 // Metal compute device. Scene arrays and the accumulation live in
@@ -39,14 +41,20 @@ public:
 
     // set_scene() starts rendering with kernels compiled for all features
     // and builds the scene's specialised kernels in the background
-    // (HELIOS_SYNC_COMPILE=1: in set_scene). render() switches to them
+    // (PARHELION_SYNC_COMPILE=1: in set_scene). render() switches to them
     // when ready; the images are identical either way. wait_for_kernels()
     // blocks until they are in use.
     virtual void wait_for_kernels() = 0;
     virtual bool kernels_specialised() const = 0;
+
+    // Off by default. On: set_scene() keeps each mesh's acceleration structure for the next
+    // set_scene(), which reuses it for a mesh with the same triangles (same vertex positions
+    // and indices; a hash of them, so a scene edit that moves objects or changes materials
+    // rebuilds only the instance structure). The render server turns it on (app/serve.cpp).
+    virtual void keep_mesh_structures(bool on) = 0;
 };
 
 // Returns nullptr and fills `error` if Metal or the kernel is unavailable.
 std::unique_ptr<MetalDevice> create_metal_device(std::string* error = nullptr);
 
-} // namespace helios
+} // namespace parhelion

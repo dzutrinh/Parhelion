@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace helios {
+namespace parhelion {
 
 // Divides each pixel by its sample count. accum: rgb = sum, a = count.
 std::vector<kernel::float3> resolve(const std::vector<kernel::float4>& accum);
@@ -27,4 +27,4 @@ bool decode_image_rgba8(const uint8_t* data, size_t size, uint32_t& width, uint3
 bool write_pfm(const std::string& path, const std::vector<kernel::float3>& rgb, unsigned width,
                unsigned height);
 
-} // namespace helios
+} // namespace parhelion

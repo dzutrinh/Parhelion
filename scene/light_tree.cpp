@@ -5,7 +5,7 @@
 #include <cmath>
 #include <numeric>
 
-namespace helios {
+namespace parhelion {
 
 using kernel::float3;
 using kernel::float4;
@@ -306,7 +306,7 @@ LightTree build_light_tree(std::vector<kernel::KLight>& lights)
             float3 to_sun{l.e1.x, l.e1.y, l.e1.z};
             e.cone.axis = -to_sun; // direction the light travels
             e.cone.theta_o = 0.0f;
-            e.cone.theta_e = 0.0f;
+            e.cone.theta_e = l.e1.w; // half the sun's angular diameter (0: glTF and point-like suns)
             e.centroid = e.cone.axis; // split distant lights by direction
             e.energy = kernel::luminance(emission);
             distant.push_back(e);
@@ -314,6 +314,8 @@ LightTree build_light_tree(std::vector<kernel::KLight>& lights)
             e.box.grow(p0);
             e.centroid = p0;
             e.energy = kernel::luminance(emission);
+            if (type == K_LIGHT_AREA) // radiance times area: the intensity along the normal
+                e.energy *= simd::length(float3{l.e1.x, l.e1.y, l.e1.z}) * simd::length(float3{l.e2.x, l.e2.y, l.e2.z});
             if (type == K_LIGHT_SPOT) {
                 e.cone.axis = float3{l.e1.x, l.e1.y, l.e1.z};
                 e.cone.theta_o = 0.0f;
@@ -355,4 +357,4 @@ LightTree build_light_tree(std::vector<kernel::KLight>& lights)
     return tree;
 }
 
-} // namespace helios
+} // namespace parhelion

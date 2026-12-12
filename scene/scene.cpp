@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace helios {
+namespace parhelion {
 
 Environment Environment::constant(float3 color)
 {
@@ -59,16 +59,8 @@ OrbitCamera OrbitCamera::look(float3 origin, float3 forward, float pivot_distanc
 OrbitCamera OrbitCamera::for_scene(const Scene& scene)
 {
     Bounds b = scene.world_bounds();
-    if (scene.camera) {
-        const simd_float4x4& m = scene.camera->xform;
-        float3 origin{m.columns[3].x, m.columns[3].y, m.columns[3].z};
-        float3 forward = -simd::normalize(float3{m.columns[2].x, m.columns[2].y, m.columns[2].z});
-        // Pivot at the scene centre's depth along the view direction.
-        float pivot = b.valid() ? simd::dot(b.center() - origin, forward) : 5.0f;
-        if (pivot <= 1e-3f)
-            pivot = b.valid() ? std::max(b.radius(), 1.0f) : 5.0f;
-        return look(origin, forward, pivot, scene.camera->yfov);
-    }
+    if (scene.camera)
+        return from_xform(scene.camera->xform, scene.camera->yfov, b);
     OrbitCamera c;
     if (b.valid()) {
         c.target = b.center();
@@ -77,10 +69,31 @@ OrbitCamera OrbitCamera::for_scene(const Scene& scene)
     return c;
 }
 
+OrbitCamera OrbitCamera::from_xform(const simd_float4x4& m, float yfov, const Bounds& b)
+{
+    {
+        float3 origin{m.columns[3].x, m.columns[3].y, m.columns[3].z};
+        float3 forward = -simd::normalize(float3{m.columns[2].x, m.columns[2].y, m.columns[2].z});
+        // Pivot at the scene centre's depth along the view direction.
+        float pivot = b.valid() ? simd::dot(b.center() - origin, forward) : 5.0f;
+        if (pivot <= 1e-3f)
+            pivot = b.valid() ? std::max(b.radius(), 1.0f) : 5.0f;
+        OrbitCamera c = look(origin, forward, pivot, yfov);
+        // A camera rolled about its view axis (its right vector leaves the
+        // horizontal plane) keeps its own up; a level one keeps +Y, so its
+        // image is unchanged to the bit.
+        float3 right = simd::normalize(float3{m.columns[0].x, m.columns[0].y, m.columns[0].z});
+        if (std::fabs(right.y) > 1e-4f)
+            c.up = simd::normalize(float3{m.columns[1].x, m.columns[1].y, m.columns[1].z});
+        return c;
+    }
+}
+
 void OrbitCamera::orbit(float dyaw, float dpitch)
 {
     yaw += dyaw;
     pitch = std::clamp(pitch + dpitch, -1.55f, 1.55f);
+    up = float3{0.0f, 1.0f, 0.0f}; // orbiting levels the view
 }
 
 void OrbitCamera::dolly(float factor)
@@ -98,8 +111,8 @@ kernel::Camera OrbitCamera::to_kernel(uint32_t width, uint32_t height) const
 {
     float3 o = origin();
     float3 forward = simd::normalize(target - o);
-    float3 right = simd::normalize(simd::cross(forward, float3{0.0f, 1.0f, 0.0f}));
-    float3 up = simd::cross(right, forward);
+    float3 right = simd::normalize(simd::cross(forward, up));
+    float3 cam_up = simd::cross(right, forward);
 
     float th = std::tan(0.5f * fov_y);
     float aspect = float(width) / float(std::max(height, 1u));
@@ -108,7 +121,7 @@ kernel::Camera OrbitCamera::to_kernel(uint32_t width, uint32_t height) const
     c.origin = float4{o.x, o.y, o.z, 0.0f};
     c.forward = float4{forward.x, forward.y, forward.z, 0.0f};
     c.right = float4{right.x, right.y, right.z, 0.0f} * (th * aspect);
-    c.up = float4{up.x, up.y, up.z, 0.0f} * th;
+    c.up = float4{cam_up.x, cam_up.y, cam_up.z, 0.0f} * th;
     return c;
 }
 
@@ -243,4 +256,4 @@ Scene make_demo_scene()
     return s;
 }
 
-} // namespace helios
+} // namespace parhelion

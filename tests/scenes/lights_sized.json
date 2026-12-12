@@ -1,0 +1,3809 @@
+{
+  "scene": "lights_sized",
+  "gltf": "lights_sized.glb",
+  "reference": "lights_sized_cycles.exr",
+  "resolution": [
+    1000,
+    600
+  ],
+  "samples": 1024,
+  "max_bounces": 8,
+  "volume_bounces": 0,
+  "max_bounces_semantics": "Cycles: max_bounces = 0 means direct lighting only (camera hit + emission/NEE at first hit); N allows N indirect bounces after the first surface hit. Per-type limits: diffuse/glossy/transmission/transparent = 8, volume = 0. Russian roulette is used (unbiased).",
+  "hdri": null,
+  "hdri_strength": null,
+  "hdri_mapping": null,
+  "world_color": [
+    0.01,
+    0.012,
+    0.015
+  ],
+  "world_strength": 1.0,
+  "camera": {
+    "yfov": 0.8726646304130554,
+    "aspectRatio": 1.6666666666666667,
+    "znear": 0.009999999776482582,
+    "zfar": 1000,
+    "yfov_blender_angle_y": 0.8726646304130554,
+    "eye_gl": [
+      0.0,
+      1.0,
+      6.5
+    ],
+    "forward_gl": [
+      0.0,
+      -0.07974521815776825,
+      -0.9968152642250061
+    ]
+  },
+  "pixel_filter": {
+    "type": "box",
+    "width": 1.0
+  },
+  "seed": 0,
+  "caustics_reflective": false,
+  "caustics_refractive": false,
+  "materials": "Lambert floor and wall, mirror and rough metal spheres; lights with a size, spread, IES profile (Internal text, PARHELION's own Type C file) and a node graph (Light Falloff, Normal coordinate); AreaHidden is hidden from the camera",
+  "blender_version": "5.2.3 LTS",
+  "lights": [
+    {
+      "name": "SpherePoint",
+      "type": "POINT",
+      "position_gl": [
+        -4.2,
+        0.4,
+        -3.0
+      ],
+      "shadow_soft_size": 0.35
+    },
+    {
+      "name": "SoftPoint",
+      "type": "POINT",
+      "position_gl": [
+        -2.6,
+        1.8,
+        -3.4
+      ],
+      "shadow_soft_size": 0.3,
+      "use_soft_falloff": true
+    },
+    {
+      "name": "SphereSpot",
+      "type": "SPOT",
+      "position_gl": [
+        -0.6,
+        2.6,
+        -2.6
+      ],
+      "shadow_soft_size": 0.15,
+      "spot_size": 0.8726646259971648,
+      "spot_blend": 0.3
+    },
+    {
+      "name": "AreaRect",
+      "type": "AREA",
+      "position_gl": [
+        1.4,
+        2.2,
+        -2.2
+      ],
+      "shape": [
+        "R",
+        "E",
+        "C",
+        "T",
+        "A",
+        "N",
+        "G",
+        "L",
+        "E"
+      ],
+      "size": 1.2,
+      "size_y": 0.4
+    },
+    {
+      "name": "AreaSpread",
+      "type": "AREA",
+      "position_gl": [
+        3.6,
+        1.4,
+        -2.0
+      ],
+      "shape": [
+        "S",
+        "Q",
+        "U",
+        "A",
+        "R",
+        "E"
+      ],
+      "size": 0.6,
+      "spread": 0.6981317007977318
+    },
+    {
+      "name": "AreaDisk",
+      "type": "AREA",
+      "position_gl": [
+        -3.4,
+        2.8,
+        -0.6
+      ],
+      "shape": [
+        "D",
+        "I",
+        "S",
+        "K"
+      ],
+      "size": 0.7
+    },
+    {
+      "name": "AreaEllipse",
+      "type": "AREA",
+      "position_gl": [
+        4.6,
+        0.2,
+        -3.8
+      ],
+      "shape": [
+        "E",
+        "L",
+        "L",
+        "I",
+        "P",
+        "S",
+        "E"
+      ],
+      "size": 0.9,
+      "size_y": 0.45
+    },
+    {
+      "name": "AreaHidden",
+      "type": "AREA",
+      "position_gl": [
+        0.0,
+        3.2,
+        1.5
+      ],
+      "shape": [
+        "R",
+        "E",
+        "C",
+        "T",
+        "A",
+        "N",
+        "G",
+        "L",
+        "E"
+      ],
+      "size": 1.5,
+      "size_y": 0.6
+    },
+    {
+      "name": "Sun",
+      "type": "SUN",
+      "position_gl": [
+        0.0,
+        5.0,
+        0.0
+      ],
+      "angle": 0.3490658503988659
+    },
+    {
+      "name": "IESPoint",
+      "type": "POINT",
+      "position_gl": [
+        2.4,
+        2.4,
+        -3.6
+      ],
+      "shadow_soft_size": 0.05
+    },
+    {
+      "name": "GraphPoint",
+      "type": "POINT",
+      "position_gl": [
+        -1.8,
+        0.9,
+        -1.0
+      ],
+      "shadow_soft_size": 0.25
+    }
+  ],
+  "gltf_export_options": {
+    "export_format": "GLB",
+    "export_yup": true,
+    "export_cameras": true,
+    "export_apply": true,
+    "export_normals": true,
+    "export_materials": "EXPORT",
+    "export_animations": false,
+    "export_morph": false,
+    "export_skins": false,
+    "export_extras": false,
+    "export_texcoords": true,
+    "export_attributes": false,
+    "use_selection": false,
+    "use_visible": false,
+    "use_renderable": false,
+    "use_active_collection": false,
+    "use_active_scene": true,
+    "export_draco_mesh_compression_enable": false,
+    "export_lights": true,
+    "export_tangents": true,
+    "export_import_convert_lighting_mode": "SPEC",
+    "export_image_format": "AUTO"
+  },
+  "gltf_extensions_used": [
+    "KHR_materials_specular",
+    "KHR_lights_punctual"
+  ],
+  "material_records": {
+    "Floor": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.5,
+          0.5,
+          0.5,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.2,
+          0.1
+        ],
+        "Subsurface Scale": 0.05,
+        "Subsurface IOR": 1.4,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.5,
+          0.5,
+          0.5,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.20000000298023224,
+          0.10000000149011612
+        ],
+        "Subsurface Scale": 0.05000000074505806,
+        "Subsurface IOR": 1.399999976158142,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "Floor",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.5,
+            0.5,
+            0.5,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "Wall": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.6,
+          0.6,
+          0.6,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.2,
+          0.1
+        ],
+        "Subsurface Scale": 0.05,
+        "Subsurface IOR": 1.4,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.6000000238418579,
+          0.6000000238418579,
+          0.6000000238418579,
+          1.0
+        ],
+        "Metallic": 0.0,
+        "Roughness": 1.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.20000000298023224,
+          0.10000000149011612
+        ],
+        "Subsurface Scale": 0.05000000074505806,
+        "Subsurface IOR": 1.399999976158142,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.0,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "Specular IOR Level 0 -> specularFactor 0: no dielectric specular lobe in either model (exact)"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "extensions": {
+          "KHR_materials_specular": {
+            "specularFactor": 0
+          }
+        },
+        "name": "Wall",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.6000000238418579,
+            0.6000000238418579,
+            0.6000000238418579,
+            1
+          ],
+          "metallicFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "Mirror": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.95,
+          0.95,
+          0.95,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.2,
+          0.1
+        ],
+        "Subsurface Scale": 0.05,
+        "Subsurface IOR": 1.4,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.949999988079071,
+          0.949999988079071,
+          0.949999988079071,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.0,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.20000000298023224,
+          0.10000000149011612
+        ],
+        "Subsurface Scale": 0.05000000074505806,
+        "Subsurface IOR": 1.399999976158142,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "metal Fresnel: Blender uses F82-tint Schlick with Specular Tint as the F82 colour; with white tint this reduces to plain Schlick with F0 = base colour, as in glTF"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "Mirror",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.949999988079071,
+            0.949999988079071,
+            0.949999988079071,
+            1
+          ],
+          "roughnessFactor": 0
+        }
+      },
+      "gltf_textures": {}
+    },
+    "RoughMetal": {
+      "distribution": "GGX",
+      "subsurface_method": "RANDOM_WALK",
+      "cycles_emission_sampling": "NONE",
+      "inputs_set": {
+        "Base Color": [
+          0.9,
+          0.7,
+          0.5,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.25,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.2,
+          0.1
+        ],
+        "Subsurface Scale": 0.05,
+        "Subsurface IOR": 1.4,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.03,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.33
+      },
+      "inputs_read_back": {
+        "Base Color": [
+          0.8999999761581421,
+          0.699999988079071,
+          0.5,
+          1.0
+        ],
+        "Metallic": 1.0,
+        "Roughness": 0.25,
+        "IOR": 1.5,
+        "Alpha": 1.0,
+        "Thin Wall": false,
+        "Diffuse Roughness": 0.0,
+        "Subsurface Weight": 0.0,
+        "Subsurface Radius": [
+          1.0,
+          0.20000000298023224,
+          0.10000000149011612
+        ],
+        "Subsurface Scale": 0.05000000074505806,
+        "Subsurface IOR": 1.399999976158142,
+        "Subsurface Anisotropy": 0.0,
+        "Specular IOR Level": 0.5,
+        "Specular Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Anisotropic": 0.0,
+        "Anisotropic Rotation": 0.0,
+        "Transmission Weight": 0.0,
+        "Coat Weight": 0.0,
+        "Coat Roughness": 0.029999999329447746,
+        "Coat IOR": 1.5,
+        "Coat Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Sheen Weight": 0.0,
+        "Sheen Roughness": 0.5,
+        "Sheen Tint": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Emission Color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Emission Strength": 0.0,
+        "Thin Film Thickness": 0.0,
+        "Thin Film IOR": 1.3300000429153442
+      },
+      "links": [],
+      "unrepresentable_in_gltf": [
+        "metal Fresnel: Blender uses F82-tint Schlick with Specular Tint as the F82 colour; with white tint this reduces to plain Schlick with F0 = base colour, as in glTF"
+      ],
+      "gltf_material": {
+        "doubleSided": true,
+        "name": "RoughMetal",
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.8999999761581421,
+            0.699999988079071,
+            0.5,
+            1
+          ],
+          "roughnessFactor": 0.25
+        }
+      },
+      "gltf_textures": {}
+    }
+  },
+  "light_records": {
+    "GraphPoint": {
+      "blender_type": "POINT",
+      "energy": 1.0,
+      "energy_unit": "W",
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "shadow_soft_size": 0.25,
+      "position_gl": [
+        -1.8,
+        0.9,
+        -1.0
+      ],
+      "direction_gl": [
+        0.28221628069877625,
+        -0.9407208561897278,
+        0.18814417719841003
+      ],
+      "use_temperature": false,
+      "exposure": 0.0,
+      "normalize": true,
+      "node_tree": "default 5.2 light tree: Emission (Color (1,1,1,1), Strength 1) -> Light Output; Cycles emission = energy x color x 1",
+      "use_custom_distance": false,
+      "use_soft_falloff": false,
+      "cycles": {
+        "use_multiple_importance_sampling": true,
+        "max_bounces": 1024,
+        "is_caustics_light": false
+      },
+      "gltf_light": {
+        "color": [
+          1,
+          1,
+          1
+        ],
+        "intensity": 12.975444080196882,
+        "type": "point",
+        "name": "GraphPoint"
+      },
+      "gltf_node": {
+        "name": "GraphPoint",
+        "translation": [
+          -1.7999999523162842,
+          0.8999999761581421,
+          -1
+        ],
+        "rotation": [
+          -0.12238787859678268,
+          -0.851500928401947,
+          -0.2286839783191681,
+          0.45570945739746094
+        ]
+      },
+      "gltf_node_direction_minus_z": [
+        0.7200978,
+        -0.5009959,
+        0.4800652
+      ],
+      "expected_intensity_formula": "candela = P[W] / (4 pi) * 683",
+      "expected_intensity": 54.35141306588226,
+      "exported_matches_formula": false
+    },
+    "IESPoint": {
+      "blender_type": "POINT",
+      "energy": 1.0,
+      "energy_unit": "W",
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "shadow_soft_size": 0.05000000074505806,
+      "position_gl": [
+        2.4,
+        2.4,
+        -3.6
+      ],
+      "direction_gl": [
+        0.18814417719841003,
+        -0.9407208561897278,
+        0.28221628069877625
+      ],
+      "use_temperature": false,
+      "exposure": 0.0,
+      "normalize": true,
+      "node_tree": "default 5.2 light tree: Emission (Color (1,1,1,1), Strength 1) -> Light Output; Cycles emission = energy x color x 1",
+      "use_custom_distance": false,
+      "use_soft_falloff": false,
+      "cycles": {
+        "use_multiple_importance_sampling": true,
+        "max_bounces": 1024,
+        "is_caustics_light": false
+      },
+      "gltf_light": {
+        "color": [
+          1,
+          1,
+          1
+        ],
+        "intensity": 54.35141306588226,
+        "type": "point",
+        "name": "IESPoint"
+      },
+      "gltf_node": {
+        "name": "IESPoint",
+        "translation": [
+          2.4000000953674316,
+          2.4000000953674316,
+          -3.5999999046325684
+        ],
+        "rotation": [
+          -0.16657140851020813,
+          -0.7831743955612183,
+          -0.5501482486724854,
+          0.2371261566877365
+        ]
+      },
+      "gltf_node_direction_minus_z": [
+        0.1881443,
+        -0.9407209,
+        0.2822163
+      ],
+      "expected_intensity_formula": "candela = P[W] / (4 pi) * 683",
+      "expected_intensity": 54.35141306588226,
+      "exported_matches_formula": true
+    },
+    "SoftPoint": {
+      "blender_type": "POINT",
+      "energy": 30.0,
+      "energy_unit": "W",
+      "color": [
+        0.6,
+        0.8,
+        1.0
+      ],
+      "shadow_soft_size": 0.30000001192092896,
+      "position_gl": [
+        -2.6,
+        1.8,
+        -3.4
+      ],
+      "direction_gl": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "use_temperature": false,
+      "exposure": 0.0,
+      "normalize": true,
+      "node_tree": "default 5.2 light tree: Emission (Color (1,1,1,1), Strength 1) -> Light Output; Cycles emission = energy x color x 1",
+      "use_custom_distance": false,
+      "use_soft_falloff": true,
+      "cycles": {
+        "use_multiple_importance_sampling": true,
+        "max_bounces": 1024,
+        "is_caustics_light": false
+      },
+      "gltf_light": {
+        "color": [
+          0.6000000238418579,
+          0.800000011920929,
+          1
+        ],
+        "intensity": 1630.5423919764678,
+        "type": "point",
+        "name": "SoftPoint"
+      },
+      "gltf_node": {
+        "name": "SoftPoint",
+        "translation": [
+          -2.5999999046325684,
+          1.7999999523162842,
+          -3.4000000953674316
+        ],
+        "rotation": [
+          -0.7071068286895752,
+          0,
+          0,
+          0.7071068286895752
+        ]
+      },
+      "gltf_node_direction_minus_z": [
+        0.0,
+        -1.0000001,
+        0.0
+      ],
+      "expected_intensity_formula": "candela = P[W] / (4 pi) * 683",
+      "expected_intensity": 1630.5423919764678,
+      "exported_matches_formula": true
+    },
+    "SpherePoint": {
+      "blender_type": "POINT",
+      "energy": 40.0,
+      "energy_unit": "W",
+      "color": [
+        1.0,
+        0.8,
+        0.6
+      ],
+      "shadow_soft_size": 0.3499999940395355,
+      "position_gl": [
+        -4.2,
+        0.4,
+        -3.0
+      ],
+      "direction_gl": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "use_temperature": false,
+      "exposure": 0.0,
+      "normalize": true,
+      "node_tree": "default 5.2 light tree: Emission (Color (1,1,1,1), Strength 1) -> Light Output; Cycles emission = energy x color x 1",
+      "use_custom_distance": false,
+      "use_soft_falloff": false,
+      "cycles": {
+        "use_multiple_importance_sampling": true,
+        "max_bounces": 1024,
+        "is_caustics_light": false
+      },
+      "gltf_light": {
+        "color": [
+          1,
+          0.800000011920929,
+          0.6000000238418579
+        ],
+        "intensity": 2174.0565226352905,
+        "type": "point",
+        "name": "SpherePoint"
+      },
+      "gltf_node": {
+        "name": "SpherePoint",
+        "translation": [
+          -4.199999809265137,
+          0.4000000059604645,
+          -3
+        ],
+        "rotation": [
+          -0.7071068286895752,
+          0,
+          0,
+          0.7071068286895752
+        ]
+      },
+      "gltf_node_direction_minus_z": [
+        0.0,
+        -1.0000001,
+        0.0
+      ],
+      "expected_intensity_formula": "candela = P[W] / (4 pi) * 683",
+      "expected_intensity": 2174.0565226352905,
+      "exported_matches_formula": true
+    },
+    "SphereSpot": {
+      "blender_type": "SPOT",
+      "energy": 150.0,
+      "energy_unit": "W",
+      "color": [
+        1.0,
+        1.0,
+        0.9
+      ],
+      "shadow_soft_size": 0.15000000596046448,
+      "position_gl": [
+        -0.6,
+        2.6,
+        -2.6
+      ],
+      "direction_gl": [
+        0.1455213874578476,
+        -0.9701425433158875,
+        0.19402851164340973
+      ],
+      "use_temperature": false,
+      "exposure": 0.0,
+      "normalize": true,
+      "node_tree": "default 5.2 light tree: Emission (Color (1,1,1,1), Strength 1) -> Light Output; Cycles emission = energy x color x 1",
+      "use_custom_distance": false,
+      "use_soft_falloff": false,
+      "cycles": {
+        "use_multiple_importance_sampling": true,
+        "max_bounces": 1024,
+        "is_caustics_light": false
+      },
+      "spot_size": 0.8726646304130554,
+      "spot_size_deg": 50.0000002530119,
+      "spot_blend": 0.30000001192092896,
+      "use_square": false,
+      "gltf_light": {
+        "color": [
+          1,
+          1,
+          0.8999999761581421
+        ],
+        "intensity": 8152.711959882338,
+        "spot": {
+          "innerConeAngle": 0.30543261544308287,
+          "outerConeAngle": 0.4363323152065277
+        },
+        "type": "spot",
+        "name": "SphereSpot"
+      },
+      "gltf_node": {
+        "name": "SphereSpot",
+        "translation": [
+          -0.6000000238418579,
+          2.5999999046325684,
+          -2.5999999046325684
+        ],
+        "rotation": [
+          -0.19461028277873993,
+          -0.7477574348449707,
+          -0.583831250667572,
+          0.24925245344638824
+        ]
+      },
+      "gltf_node_direction_minus_z": [
+        0.1455216,
+        -0.9701425,
+        0.1940286
+      ],
+      "expected_intensity_formula": "candela = P[W] / (4 pi) * 683",
+      "expected_intensity": 8152.711959882338,
+      "exported_matches_formula": true,
+      "expected_outerConeAngle": 0.4363323152065277,
+      "expected_innerConeAngle": 0.30543261544308287
+    },
+    "Sun": {
+      "blender_type": "SUN",
+      "energy": 0.3,
+      "energy_unit": "W/m^2 (irradiance)",
+      "color": [
+        1.0,
+        0.95,
+        0.85
+      ],
+      "shadow_soft_size": 0.0,
+      "position_gl": [
+        0.0,
+        5.0,
+        0.0
+      ],
+      "direction_gl": [
+        -0.5976142883300781,
+        -0.7171371579170227,
+        -0.35856857895851135
+      ],
+      "use_temperature": false,
+      "exposure": 0.0,
+      "normalize": true,
+      "node_tree": "default 5.2 light tree: Emission (Color (1,1,1,1), Strength 1) -> Light Output; Cycles emission = energy x color x 1",
+      "use_custom_distance": false,
+      "use_soft_falloff": null,
+      "cycles": {
+        "use_multiple_importance_sampling": true,
+        "max_bounces": 1024,
+        "is_caustics_light": false
+      },
+      "angle": 0.3490658402442932,
+      "gltf_light": {
+        "color": [
+          1,
+          0.949999988079071,
+          0.8500000238418579
+        ],
+        "intensity": 204.90000814199448,
+        "type": "directional",
+        "name": "Sun"
+      },
+      "gltf_node": {
+        "name": "Sun",
+        "translation": [
+          0,
+          5,
+          0
+        ],
+        "rotation": [
+          -0.3387458324432373,
+          0.4538358151912689,
+          0.1917947381734848,
+          0.8015604019165039
+        ]
+      },
+      "gltf_node_direction_minus_z": [
+        -0.5976143,
+        -0.7171372,
+        -0.3585686
+      ],
+      "expected_intensity_formula": "lux = strength[W/m^2] * 683",
+      "expected_intensity": 204.9,
+      "exported_matches_formula": true
+    }
+  },
+  "gltf_model_notes": [
+    "Cycles Principled dielectric Fresnel is the exact dielectric Fresnel of IOR (scaled via Specular IOR Level / tinted via Specular Tint at normal incidence); glTF KHR_materials_specular/ior use Schlick with F0 = ((ior-1)/(ior+1))^2. Distribution is GGX in Cycles here (not multiscatter), matching glTF.",
+    "doubleSided: every material has use_backface_culling = False, so the exporter writes doubleSided: true; Cycles shades both sides of every face regardless.",
+    "Thin Wall (5.2 Principled input) is False everywhere; glTF transmission without KHR_materials_volume is thin-walled by spec, so a reader must treat these objects as solid refractors to match Cycles."
+  ],
+  "light_unit_conversion": {
+    "mode": "export_import_convert_lighting_mode = 'SPEC' (UI name 'Standard', the default: __init__.py:198-207)",
+    "constant": "PBR_WATTS_TO_LUMENS = 683 (blender/com/conversion.py:10)",
+    "point_spot_candela": "I[cd] = P[W] / (4 pi) * 683 * 2**exposure (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:133 energy (light with a node tree, as here; :148 for a light without one), :171 /4pi, :173 *683, :179 exposure); a spot uses the same formula as a point (cone size does not enter); normalize=False would additionally multiply by light.area() (:149)",
+    "sun_lux": "E[lux] = S[W/m^2] * 683 * 2**exposure (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:137 strength = Emission-node Strength (= energy during our export, see node_tree_quirk; :148 energy for a light without a node tree), :165-166 no 4pi, :173 *683, :179 exposure)",
+    "colour": "glTF color = light.color (x Emission-node Color if the light has a node tree, x temperature colour if use_temperature) (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:47-90)",
+    "node_tree_quirk": "Blender 5.2 gives every new light a node tree (Emission Strength 1 -> Light Output) and Cycles always uses it. When such an Emission node exists the exporter takes a SUN's intensity from the node's Strength socket and ignores light.energy (scripts/addons_core/io_scene_gltf2/blender/exp/lights.py:102-103, :136-137): a 3 W/m^2 sun would be written as 1 * 683 = 683 lux. Point/spot lights look for a Light Falloff node instead (:103-122); there is none, so they fall back to light.energy (:124-135, energy at :133, logs a warning). Workaround used here (export_glb): during the export only, each SUN's Emission Strength is set to light.energy (node Strength 1 x energy), then restored to 1 before rendering, so the glTF intensity is energy * 683.",
+    "outerConeAngle": "spot_size / 2 (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:47)",
+    "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
+    "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
+    "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+  },
+  "graphs": {
+    "format": 1,
+    "blender_version": "5.2.3 LTS",
+    "materials": {
+      "Floor": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.5,
+          0.5,
+          0.5,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.5,
+                  0.5,
+                  0.5,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.05000000074505806,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "Wall": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.6000000238418579,
+          0.6000000238418579,
+          0.6000000238418579,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.6000000238418579,
+                  0.6000000238418579,
+                  0.6000000238418579,
+                  1.0
+                ],
+                "Metallic": 0.0,
+                "Roughness": 1.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.05000000074505806,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.0,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "Mirror": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.949999988079071,
+          0.949999988079071,
+          0.949999988079071,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.949999988079071,
+                  0.949999988079071,
+                  0.949999988079071,
+                  1.0
+                ],
+                "Metallic": 1.0,
+                "Roughness": 0.0,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.05000000074505806,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      },
+      "RoughMetal": {
+        "use_nodes": true,
+        "cycles": {
+          "name": "",
+          "emission_sampling": "NONE",
+          "use_bump_map_correction": true,
+          "volume_sampling": "MULTIPLE_IMPORTANCE",
+          "volume_interpolation": "LINEAR",
+          "volume_step_rate": 1.0
+        },
+        "surface_render_method": "DITHERED",
+        "use_backface_culling": false,
+        "use_transparency_overlap": true,
+        "alpha_threshold": 0.5,
+        "pass_index": 0,
+        "diffuse_color": [
+          0.8999999761581421,
+          0.699999988079071,
+          0.5,
+          1.0
+        ],
+        "roughness": 0.4000000059604645,
+        "metallic": 0.0,
+        "graph": {
+          "nodes": [
+            {
+              "id": 0,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeBsdfPrincipled",
+              "name": "Principled BSDF",
+              "props": {
+                "distribution": "GGX",
+                "subsurface_method": "RANDOM_WALK"
+              },
+              "inputs": {
+                "Base Color": [
+                  0.8999999761581421,
+                  0.699999988079071,
+                  0.5,
+                  1.0
+                ],
+                "Metallic": 1.0,
+                "Roughness": 0.25,
+                "IOR": 1.5,
+                "Alpha": 1.0,
+                "Thin Wall": false,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Diffuse Roughness": 0.0,
+                "Subsurface Weight": 0.0,
+                "Subsurface Radius": [
+                  1.0,
+                  0.20000000298023224,
+                  0.10000000149011612
+                ],
+                "Subsurface Scale": 0.05000000074505806,
+                "Subsurface Anisotropy": 0.0,
+                "Specular IOR Level": 0.5,
+                "Specular Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Anisotropic": 0.0,
+                "Anisotropic Rotation": 0.0,
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Transmission Weight": 0.0,
+                "Coat Weight": 0.0,
+                "Coat Roughness": 0.029999999329447746,
+                "Coat IOR": 1.5,
+                "Coat Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Coat Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Sheen Weight": 0.0,
+                "Sheen Roughness": 0.5,
+                "Sheen Tint": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Emission Color": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "Emission Strength": 0.0,
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            }
+          ],
+          "links": [
+            [
+              1,
+              "BSDF",
+              0,
+              "Surface"
+            ]
+          ],
+          "output": 0
+        }
+      }
+    },
+    "objects": {
+      "Floor": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.2716825446746504,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "Wall": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.9693679860721733,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "MirrorBall": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.8365362619134915,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "RoughBall": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.2538619456472485,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "Post": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.7458499729972915,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "SpherePoint": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.5981420652470882,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -4.199999809265137,
+          0.0,
+          1.0,
+          0.0,
+          3.0,
+          0.0,
+          0.0,
+          1.0,
+          0.4000000059604645,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "SoftPoint": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.9845197547656763,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -2.5999999046325684,
+          0.0,
+          1.0,
+          0.0,
+          3.4000000953674316,
+          0.0,
+          0.0,
+          1.0,
+          1.7999999523162842,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "SphereSpot": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.7253538322926857,
+        "matrix_world": [
+          -0.8000002503395081,
+          0.5820854306221008,
+          -0.14552156627178192,
+          -0.6000000238418579,
+          -0.5999999642372131,
+          -0.776114284992218,
+          0.1940285563468933,
+          2.5999999046325684,
+          -1.5872959124862973e-07,
+          0.2425357848405838,
+          0.9701424837112427,
+          2.5999999046325684,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "AreaRect": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.5896357145601967,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          1.399999976158142,
+          0.0,
+          0.8944272398948669,
+          -0.44721347093582153,
+          2.200000047683716,
+          0.0,
+          0.44721347093582153,
+          0.8944272398948669,
+          2.200000047683716,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "AreaSpread": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.45065207906315385,
+        "matrix_world": [
+          0.9578262567520142,
+          0.054062824696302414,
+          -0.2822163701057434,
+          3.5999999046325684,
+          -0.2873479723930359,
+          0.18020927906036377,
+          -0.9407210946083069,
+          2.0,
+          3.760941069685941e-08,
+          0.9821416735649109,
+          0.1881440132856369,
+          1.399999976158142,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "AreaDisk": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.41186826755569045,
+        "matrix_world": [
+          0.7071067690849304,
+          0.6509445309638977,
+          -0.2761724591255188,
+          -3.4000000953674316,
+          -0.7071067690849304,
+          0.6509445309638977,
+          -0.27617236971855164,
+          0.6000000238418579,
+          3.765222444940264e-08,
+          0.39056679606437683,
+          0.9205746054649353,
+          2.799999952316284,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "AreaEllipse": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.2689338974349513,
+        "matrix_world": [
+          -0.9284769296646118,
+          -3.663375736095986e-08,
+          0.371390700340271,
+          4.599999904632568,
+          0.371390700340271,
+          -2.112212769134203e-07,
+          0.9284768104553223,
+          3.799999952316284,
+          -4.7526125257491e-09,
+          1.0000001192092896,
+          -4.567579736658445e-08,
+          0.20000000298023224,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "AreaHidden": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.9728709086712615,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.9284767508506775,
+          -0.37139052152633667,
+          -1.5,
+          0.0,
+          0.37139052152633667,
+          0.9284767508506775,
+          3.200000047683716,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "Sun": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.9874468548194149,
+        "matrix_world": [
+          0.5144956111907959,
+          -0.6149401664733887,
+          0.5976142883300781,
+          0.0,
+          0.8574930429458618,
+          0.3689638376235962,
+          -0.35856857895851135,
+          0.0,
+          1.479049416275302e-07,
+          0.6969320774078369,
+          0.7171371579170227,
+          5.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "IESPoint": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.7809143671255825,
+        "matrix_world": [
+          -0.8320504426956177,
+          0.5218179821968079,
+          -0.18814434111118317,
+          2.4000000953674316,
+          -0.5547001957893372,
+          -0.7827272415161133,
+          0.282216340303421,
+          3.5999999046325684,
+          -1.1784230480316182e-07,
+          0.33918190002441406,
+          0.940720796585083,
+          2.4000000953674316,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "GraphPoint": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.8942999033942586,
+        "matrix_world": [
+          -0.554700493812561,
+          0.41685378551483154,
+          -0.7200978994369507,
+          -1.7999999523162842,
+          -0.8320505023002625,
+          -0.27790284156799316,
+          0.48006513714790344,
+          1.0,
+          -1.1255789900133095e-07,
+          0.8654499053955078,
+          0.5009957551956177,
+          0.8999999761581421,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "Camera": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.9627795966721092,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.07974521815776825,
+          -0.9968152642250061,
+          -6.5,
+          0.0,
+          0.9968152642250061,
+          0.07974521815776825,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    },
+    "scene_time": {
+      "frame": 1.0,
+      "seconds": 0.041666666666666664
+    },
+    "world": {
+      "use_nodes": true,
+      "color": [
+        0.05000000074505806,
+        0.05000000074505806,
+        0.05000000074505806
+      ],
+      "cycles": {
+        "name": "",
+        "is_caustics_light": false,
+        "sampling_method": "AUTOMATIC",
+        "sample_map_resolution": 1024,
+        "max_bounces": 1024,
+        "volume_sampling": "EQUIANGULAR",
+        "volume_interpolation": "LINEAR",
+        "volume_step_size": 1.0,
+        "use_shadows": true
+      },
+      "graph": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputWorld",
+            "name": "World Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeBackground",
+            "name": "Background",
+            "props": {},
+            "inputs": {
+              "Color": [
+                0.009999999776482582,
+                0.012000000104308128,
+                0.014999999664723873,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Background",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      }
+    },
+    "lights": {
+      "SpherePoint": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "SoftPoint": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "SphereSpot": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "AreaRect": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "AreaSpread": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "AreaDisk": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "AreaEllipse": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "AreaHidden": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "Sun": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "IESPoint": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          },
+          {
+            "id": 2,
+            "type": "ShaderNodeMath",
+            "name": "Math",
+            "props": {
+              "operation": "MULTIPLY",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 8.0
+            }
+          },
+          {
+            "id": 3,
+            "type": "ShaderNodeTexIES",
+            "name": "IES Texture",
+            "props": {
+              "ies": {
+                "id": "lights_sized.ies",
+                "type": "Text",
+                "file": "texts/lights_sized_ies"
+              },
+              "filepath": "",
+              "mode": "INTERNAL"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Strength": 1.0
+            }
+          }
+        ],
+        "links": [
+          [
+            3,
+            "Fac",
+            2,
+            "Value"
+          ],
+          [
+            2,
+            "Value",
+            1,
+            "Strength"
+          ],
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      },
+      "GraphPoint": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          },
+          {
+            "id": 2,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.5,
+                0.5,
+                0.5
+              ],
+              "Vector_002": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            }
+          },
+          {
+            "id": 3,
+            "type": "ShaderNodeTexCoord",
+            "name": "Texture Coordinate",
+            "props": {
+              "from_instancer": false
+            },
+            "inputs": {}
+          },
+          {
+            "id": 4,
+            "type": "ShaderNodeLightFalloff",
+            "name": "Light Falloff",
+            "props": {},
+            "inputs": {
+              "Strength": 3.0,
+              "Smooth": 0.5
+            }
+          }
+        ],
+        "links": [
+          [
+            3,
+            "Normal",
+            2,
+            "Vector"
+          ],
+          [
+            2,
+            "Vector",
+            1,
+            "Color"
+          ],
+          [
+            4,
+            "Linear",
+            1,
+            "Strength"
+          ],
+          [
+            1,
+            "Emission",
+            0,
+            "Surface"
+          ]
+        ],
+        "output": 0
+      }
+    },
+    "light_objects": [
+      {
+        "name": "SpherePoint",
+        "data": "SpherePoint",
+        "type": "POINT",
+        "color": [
+          1.0,
+          0.800000011920929,
+          0.6000000238418579
+        ],
+        "energy": 40.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -4.199999809265137,
+          0.0,
+          1.0,
+          0.0,
+          3.0,
+          0.0,
+          0.0,
+          1.0,
+          0.4000000059604645,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "radius": 0.3499999940395355,
+        "use_soft_falloff": false
+      },
+      {
+        "name": "SoftPoint",
+        "data": "SoftPoint",
+        "type": "POINT",
+        "color": [
+          0.6000000238418579,
+          0.800000011920929,
+          1.0
+        ],
+        "energy": 30.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -2.5999999046325684,
+          0.0,
+          1.0,
+          0.0,
+          3.4000000953674316,
+          0.0,
+          0.0,
+          1.0,
+          1.7999999523162842,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "radius": 0.30000001192092896,
+        "use_soft_falloff": true
+      },
+      {
+        "name": "SphereSpot",
+        "data": "SphereSpot",
+        "type": "SPOT",
+        "color": [
+          1.0,
+          1.0,
+          0.8999999761581421
+        ],
+        "energy": 150.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          -0.8000002503395081,
+          0.5820854306221008,
+          -0.14552156627178192,
+          -0.6000000238418579,
+          -0.5999999642372131,
+          -0.776114284992218,
+          0.1940285563468933,
+          2.5999999046325684,
+          -1.5872959124862973e-07,
+          0.2425357848405838,
+          0.9701424837112427,
+          2.5999999046325684,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "radius": 0.15000000596046448,
+        "use_soft_falloff": false,
+        "spot_size": 0.8726646304130554,
+        "spot_blend": 0.30000001192092896,
+        "use_square": false
+      },
+      {
+        "name": "AreaRect",
+        "data": "AreaRect",
+        "type": "AREA",
+        "color": [
+          1.0,
+          0.8999999761581421,
+          0.800000011920929
+        ],
+        "energy": 40.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          1.399999976158142,
+          0.0,
+          0.8944272398948669,
+          -0.44721347093582153,
+          2.200000047683716,
+          0.0,
+          0.44721347093582153,
+          0.8944272398948669,
+          2.200000047683716,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "shape": "RECTANGLE",
+        "size": 1.2000000476837158,
+        "size_y": 0.4000000059604645,
+        "spread": 3.1415927410125732
+      },
+      {
+        "name": "AreaSpread",
+        "data": "AreaSpread",
+        "type": "AREA",
+        "color": [
+          0.800000011920929,
+          1.0,
+          0.800000011920929
+        ],
+        "energy": 30.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          0.9578262567520142,
+          0.054062824696302414,
+          -0.2822163701057434,
+          3.5999999046325684,
+          -0.2873479723930359,
+          0.18020927906036377,
+          -0.9407210946083069,
+          2.0,
+          3.760941069685941e-08,
+          0.9821416735649109,
+          0.1881440132856369,
+          1.399999976158142,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "shape": "SQUARE",
+        "size": 0.6000000238418579,
+        "size_y": 0.25,
+        "spread": 0.6981316804885864
+      },
+      {
+        "name": "AreaDisk",
+        "data": "AreaDisk",
+        "type": "AREA",
+        "color": [
+          1.0,
+          0.699999988079071,
+          0.8999999761581421
+        ],
+        "energy": 30.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          0.7071067690849304,
+          0.6509445309638977,
+          -0.2761724591255188,
+          -3.4000000953674316,
+          -0.7071067690849304,
+          0.6509445309638977,
+          -0.27617236971855164,
+          0.6000000238418579,
+          3.765222444940264e-08,
+          0.39056679606437683,
+          0.9205746054649353,
+          2.799999952316284,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "shape": "DISK",
+        "size": 0.699999988079071,
+        "size_y": 0.25,
+        "spread": 3.1415927410125732
+      },
+      {
+        "name": "AreaEllipse",
+        "data": "AreaEllipse",
+        "type": "AREA",
+        "color": [
+          0.8999999761581421,
+          0.8999999761581421,
+          1.0
+        ],
+        "energy": 25.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          -0.9284769296646118,
+          -3.663375736095986e-08,
+          0.371390700340271,
+          4.599999904632568,
+          0.371390700340271,
+          -2.112212769134203e-07,
+          0.9284768104553223,
+          3.799999952316284,
+          -4.7526125257491e-09,
+          1.0000001192092896,
+          -4.567579736658445e-08,
+          0.20000000298023224,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "shape": "ELLIPSE",
+        "size": 0.8999999761581421,
+        "size_y": 0.44999998807907104,
+        "spread": 3.1415927410125732
+      },
+      {
+        "name": "AreaHidden",
+        "data": "AreaHidden",
+        "type": "AREA",
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "energy": 20.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.9284767508506775,
+          -0.37139052152633667,
+          -1.5,
+          0.0,
+          0.37139052152633667,
+          0.9284767508506775,
+          3.200000047683716,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": false,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "shape": "RECTANGLE",
+        "size": 1.5,
+        "size_y": 0.6000000238418579,
+        "spread": 3.1415927410125732
+      },
+      {
+        "name": "Sun",
+        "data": "Sun",
+        "type": "SUN",
+        "color": [
+          1.0,
+          0.949999988079071,
+          0.8500000238418579
+        ],
+        "energy": 0.30000001192092896,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          0.5144956111907959,
+          -0.6149401664733887,
+          0.5976142883300781,
+          0.0,
+          0.8574930429458618,
+          0.3689638376235962,
+          -0.35856857895851135,
+          0.0,
+          1.479049416275302e-07,
+          0.6969320774078369,
+          0.7171371579170227,
+          5.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "angle": 0.3490658402442932
+      },
+      {
+        "name": "IESPoint",
+        "data": "IESPoint",
+        "type": "POINT",
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "energy": 1.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          -0.8320504426956177,
+          0.5218179821968079,
+          -0.18814434111118317,
+          2.4000000953674316,
+          -0.5547001957893372,
+          -0.7827272415161133,
+          0.282216340303421,
+          3.5999999046325684,
+          -1.1784230480316182e-07,
+          0.33918190002441406,
+          0.940720796585083,
+          2.4000000953674316,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "radius": 0.05000000074505806,
+        "use_soft_falloff": false
+      },
+      {
+        "name": "GraphPoint",
+        "data": "GraphPoint",
+        "type": "POINT",
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "energy": 1.0,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_nodes": true,
+        "matrix_world": [
+          -0.554700493812561,
+          0.41685378551483154,
+          -0.7200978994369507,
+          -1.7999999523162842,
+          -0.8320505023002625,
+          -0.27790284156799316,
+          0.48006513714790344,
+          1.0,
+          -1.1255789900133095e-07,
+          0.8654499053955078,
+          0.5009957551956177,
+          0.8999999761581421,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "visible_camera": true,
+        "visible_diffuse": true,
+        "visible_glossy": true,
+        "visible_transmission": true,
+        "visible_volume_scatter": true,
+        "use_shadow": true,
+        "use_temperature": false,
+        "use_mis": true,
+        "is_portal": false,
+        "max_bounces": 1024,
+        "radius": 0.25,
+        "use_soft_falloff": false
+      }
+    ]
+  },
+  "render_time_s": 11.01,
+  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
+  "mean_rgb": [
+    0.29155856319968804,
+    0.280043653556293,
+    0.2683440376329016
+  ],
+  "cycles_settings": {
+    "engine": "CYCLES",
+    "cycles": {
+      "device": "GPU",
+      "samples": 1024,
+      "use_adaptive_sampling": false,
+      "use_denoising": false,
+      "seed": 0,
+      "use_animated_seed": false,
+      "time_limit": 0.0,
+      "use_layer_samples": "IGNORE",
+      "max_bounces": 8,
+      "diffuse_bounces": 8,
+      "glossy_bounces": 8,
+      "transmission_bounces": 8,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 0.0,
+      "blur_glossy": 0.0,
+      "light_sampling_threshold": 0.0,
+      "caustics_reflective": false,
+      "caustics_refractive": false,
+      "pixel_filter_type": "BOX",
+      "filter_width": 1.0,
+      "use_pixel_jitter": false,
+      "film_exposure": 1.0,
+      "use_fast_gi": false,
+      "use_guiding": false,
+      "use_light_tree": true,
+      "direct_light_sampling_type": "MULTIPLE_IMPORTANCE_SAMPLING",
+      "sampling_pattern": "AUTOMATIC",
+      "texture_limit_render": "OFF"
+    },
+    "render": {
+      "resolution_x": 1000,
+      "resolution_y": 600,
+      "resolution_percentage": 100,
+      "pixel_aspect_x": 1.0,
+      "pixel_aspect_y": 1.0,
+      "film_transparent": false,
+      "use_motion_blur": false,
+      "use_compositing": false,
+      "use_sequencer": false,
+      "dither_intensity": 0.0,
+      "use_simplify": false,
+      "use_texture_cache": false,
+      "use_border": false
+    },
+    "compositing_node_group": null,
+    "view": {
+      "view_transform": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "use_curve_mapping": false
+    },
+    "display_device": "sRGB",
+    "image_settings": {
+      "media_type": "IMAGE",
+      "file_format": "OPEN_EXR",
+      "color_depth": "32",
+      "exr_codec": "ZIP",
+      "color_mode": "RGB"
+    },
+    "world": {
+      "background_strength": 1.0,
+      "background_color_linked": false,
+      "background_color": [
+        0.009999999776482582,
+        0.012000000104308128,
+        0.014999999664723873,
+        1.0
+      ]
+    },
+    "materials": {
+      "Floor": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "Mirror": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "RoughMetal": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      },
+      "Wall": {
+        "emission_sampling": "NONE",
+        "distribution": "GGX"
+      }
+    },
+    "objects_terminator_offsets": {
+      "Floor": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "Wall": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "MirrorBall": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "RoughBall": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "Post": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "lights": {
+      "SpherePoint": {
+        "type": "POINT",
+        "energy": 40.0,
+        "color": [
+          1.0,
+          0.800000011920929,
+          0.6000000238418579
+        ],
+        "shadow_soft_size": 0.3499999940395355,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": false,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          -4.199999809265137,
+          3.0,
+          0.4000000059604645
+        ],
+        "direction_gl": [
+          0.0,
+          -1.0,
+          -0.0
+        ]
+      },
+      "SoftPoint": {
+        "type": "POINT",
+        "energy": 30.0,
+        "color": [
+          0.6000000238418579,
+          0.800000011920929,
+          1.0
+        ],
+        "shadow_soft_size": 0.30000001192092896,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": true,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          -2.5999999046325684,
+          3.4000000953674316,
+          1.7999999523162842
+        ],
+        "direction_gl": [
+          0.0,
+          -1.0,
+          -0.0
+        ]
+      },
+      "SphereSpot": {
+        "type": "SPOT",
+        "energy": 150.0,
+        "color": [
+          1.0,
+          1.0,
+          0.8999999761581421
+        ],
+        "shadow_soft_size": 0.15000000596046448,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": false,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          -0.6000000238418579,
+          2.5999999046325684,
+          2.5999999046325684
+        ],
+        "direction_gl": [
+          0.14552156627178192,
+          -0.9701424837112427,
+          0.1940285563468933
+        ],
+        "spot_size": 0.8726646304130554,
+        "spot_blend": 0.30000001192092896,
+        "use_square": false
+      },
+      "AreaRect": {
+        "type": "AREA",
+        "energy": 40.0,
+        "color": [
+          1.0,
+          0.8999999761581421,
+          0.800000011920929
+        ],
+        "shadow_soft_size": 0.0,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": null,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          1.399999976158142,
+          2.200000047683716,
+          2.200000047683716
+        ],
+        "direction_gl": [
+          0.0,
+          -0.8944272398948669,
+          -0.44721347093582153
+        ]
+      },
+      "AreaSpread": {
+        "type": "AREA",
+        "energy": 30.0,
+        "color": [
+          0.800000011920929,
+          1.0,
+          0.800000011920929
+        ],
+        "shadow_soft_size": 0.0,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": null,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          3.5999999046325684,
+          2.0,
+          1.399999976158142
+        ],
+        "direction_gl": [
+          0.2822163701057434,
+          -0.1881440132856369,
+          -0.9407210946083069
+        ]
+      },
+      "AreaDisk": {
+        "type": "AREA",
+        "energy": 30.0,
+        "color": [
+          1.0,
+          0.699999988079071,
+          0.8999999761581421
+        ],
+        "shadow_soft_size": 0.0,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": null,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          -3.4000000953674316,
+          0.6000000238418579,
+          2.799999952316284
+        ],
+        "direction_gl": [
+          0.2761724591255188,
+          -0.9205746054649353,
+          -0.27617236971855164
+        ]
+      },
+      "AreaEllipse": {
+        "type": "AREA",
+        "energy": 25.0,
+        "color": [
+          0.8999999761581421,
+          0.8999999761581421,
+          1.0
+        ],
+        "shadow_soft_size": 0.0,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": null,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          4.599999904632568,
+          3.799999952316284,
+          0.20000000298023224
+        ],
+        "direction_gl": [
+          -0.371390700340271,
+          4.567579736658445e-08,
+          0.9284768104553223
+        ]
+      },
+      "AreaHidden": {
+        "type": "AREA",
+        "energy": 20.0,
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "shadow_soft_size": 0.0,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": null,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          0.0,
+          -1.5,
+          3.200000047683716
+        ],
+        "direction_gl": [
+          0.0,
+          -0.9284767508506775,
+          -0.37139052152633667
+        ]
+      },
+      "Sun": {
+        "type": "SUN",
+        "energy": 0.30000001192092896,
+        "color": [
+          1.0,
+          0.949999988079071,
+          0.8500000238418579
+        ],
+        "shadow_soft_size": 0.0,
+        "use_nodes": true,
+        "node_count": 2,
+        "use_soft_falloff": null,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          0.0,
+          0.0,
+          5.0
+        ],
+        "direction_gl": [
+          -0.5976142883300781,
+          -0.7171371579170227,
+          -0.35856857895851135
+        ],
+        "angle": 0.3490658402442932
+      },
+      "IESPoint": {
+        "type": "POINT",
+        "energy": 1.0,
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "shadow_soft_size": 0.05000000074505806,
+        "use_nodes": true,
+        "node_count": 4,
+        "use_soft_falloff": false,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          2.4000000953674316,
+          3.5999999046325684,
+          2.4000000953674316
+        ],
+        "direction_gl": [
+          0.18814434111118317,
+          -0.940720796585083,
+          0.282216340303421
+        ]
+      },
+      "GraphPoint": {
+        "type": "POINT",
+        "energy": 1.0,
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "shadow_soft_size": 0.25,
+        "use_nodes": true,
+        "node_count": 5,
+        "use_soft_falloff": false,
+        "use_shadow": true,
+        "exposure": 0.0,
+        "normalize": true,
+        "use_temperature": false,
+        "mis": true,
+        "max_bounces": 1024,
+        "location": [
+          -1.7999999523162842,
+          1.0,
+          0.8999999761581421
+        ],
+        "direction_gl": [
+          0.7200978994369507,
+          -0.5009957551956177,
+          0.48006513714790344
+        ]
+      }
+    },
+    "camera": {
+      "sensor_fit": "VERTICAL",
+      "lens": 25.73408317565918,
+      "sensor_height": 24.0,
+      "angle_y": 0.8726646304130554,
+      "angle_x": 1.220728874206543
+    }
+  }
+}

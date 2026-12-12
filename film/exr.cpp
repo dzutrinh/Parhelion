@@ -10,7 +10,7 @@
 #include <iterator>
 #include <map>
 
-namespace helios {
+namespace parhelion {
 
 namespace {
 
@@ -421,4 +421,4 @@ bool write_exr(const std::string& path, const ImageRGB& img, std::string* error)
     return write_exr_channels(path, im, error);
 }
 
-} // namespace helios
+} // namespace parhelion

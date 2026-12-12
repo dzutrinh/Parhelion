@@ -1,9 +1,11 @@
 #include "device/cpu/bvh.h"
 
+#include "device/cpu/curve_intersect.h"
+
 #include <algorithm>
 #include <cmath>
 
-namespace helios {
+namespace parhelion {
 
 using kernel::float3;
 
@@ -31,19 +33,53 @@ float area(float3 lo, float3 hi)
 void CpuBvh::build(const PackedScene& ps)
 {
     tris_.clear();
+    segs_.clear();
     nodes_.clear();
-    for (uint32_t i = 0; i < ps.instances.size(); i++) {
+    ribbon_steps_ = int(std::max(ps.curve_subdivisions, 1u));
+    for (uint32_t i = 0; i < ps.num_geometry_instances; i++) { // light frames follow (not geometry)
         const kernel::KInstance& in = ps.instances[i];
         const kernel::KMesh& m = ps.meshes[in.mesh];
         uint32_t mask = (m.flags & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : K_MASK_OPAQUE;
         if (m.flags & K_MESH_HAS_VOLUME_BOUND) // shadow rays find these with the closest-hit loop
             mask = K_MASK_VOLUME | ((m.flags & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : 0u);
+        if (m.flags & K_MESH_CURVES) {
+            // World space; the radius scales by the cube root of the
+            // transform's determinant (Cycles' Hair::apply_transform).
+            float3 c0{in.xform[0].x, in.xform[1].x, in.xform[2].x}, c1{in.xform[0].y, in.xform[1].y, in.xform[2].y},
+                c2{in.xform[0].z, in.xform[1].z, in.xform[2].z};
+            float scale = std::cbrt(std::fabs(simd::dot(simd::cross(c0, c1), c2)));
+            for (uint32_t t = 0; t < m.num_triangles; t++) {
+                uint32_t k0 = ps.indices[(m.first_triangle + t) * 3]; // absolute first key
+                Seg sg;
+                for (int k = 0; k < 4; k++) {
+                    kernel::float4 p = ps.positions[k0 - 1 + uint32_t(k)];
+                    float3 w = xform_point(in, p.xyz);
+                    sg.c[k] = kernel::float4{w.x, w.y, w.z, p.w * scale};
+                }
+                sg.flags = m.flags & (K_MESH_CURVE_RIBBON | K_MESH_CURVE_LINEAR);
+                // Bounds: Catmull-Rom stays in the hull of its four points
+                // only loosely, so the hull is padded by a third of its size.
+                float3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                float r = 0.0f;
+                for (int k = (sg.flags & K_MESH_CURVE_LINEAR) ? 1 : 0; k < ((sg.flags & K_MESH_CURVE_LINEAR) ? 3 : 4); k++) {
+                    lo = simd::min(lo, sg.c[k].xyz);
+                    hi = simd::max(hi, sg.c[k].xyz);
+                    r = std::max(r, sg.c[k].w);
+                }
+                float3 pad = (sg.flags & K_MESH_CURVE_LINEAR) ? float3{0, 0, 0} : (hi - lo) * (1.0f / 3.0f);
+                lo -= pad + r;
+                hi += pad + r;
+                tris_.push_back(Tri{lo, hi - lo, float3{0, 0, 0}, i, t, mask, uint32_t(segs_.size())});
+                segs_.push_back(sg);
+            }
+            continue;
+        }
         for (uint32_t t = 0; t < m.num_triangles; t++) {
             uint32_t tri = m.first_triangle + t;
             float3 p[3];
             for (int k = 0; k < 3; k++)
                 p[k] = xform_point(in, ps.positions[ps.indices[tri * 3 + k] + m.first_vertex].xyz);
-            tris_.push_back(Tri{p[0], p[1] - p[0], p[2] - p[0], i, t, mask});
+            tris_.push_back(Tri{p[0], p[1] - p[0], p[2] - p[0], i, t, mask, UINT32_MAX});
         }
     }
     if (tris_.empty())
@@ -182,6 +218,29 @@ bool CpuBvh::traverse(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::H
                 const Tri& t = tris_[i];
                 if ((t.mask & mask) == 0u || (instance != UINT32_MAX && t.instance != instance))
                     continue;
+                if (t.curve != UINT32_MAX) {
+                    if (instance != UINT32_MAX)
+                        continue; // local queries (subsurface) see triangles only
+                    const Seg& sg = segs_[t.curve];
+                    kernel::float4 c[4] = {sg.c[0], sg.c[1], sg.c[2], sg.c[3]};
+                    curve::CurveHit ch;
+                    bool ok = (sg.flags & K_MESH_CURVE_RIBBON)
+                                  ? curve::ribbon_intersect(ro, rd, 0.0f, tmax, ribbon_steps_, c, &ch)
+                              : (sg.flags & K_MESH_CURVE_LINEAR) ? curve::linear_curve_intersect(ro, rd, 0.0f, tmax, c, &ch)
+                                                                 : curve::curve_intersect_recursive(ro, rd, 0.0f, tmax, c, &ch);
+                    if (!ok || !(ch.t > 0.0f && ch.t < tmax))
+                        continue;
+                    if constexpr (AnyHit)
+                        return true;
+                    tmax = ch.t;
+                    hit->t = ch.t;
+                    hit->instance = t.instance;
+                    hit->prim = t.prim;
+                    hit->u = ch.u;
+                    hit->v = ch.v;
+                    found = true;
+                    continue;
+                }
                 float3 pv = simd::cross(rd, t.e2);
                 float det = simd::dot(t.e1, pv);
                 if (std::fabs(det) < 1e-20f)
@@ -240,4 +299,4 @@ bool CpuBvh::occluded(float3 ro, float3 rd, float tmax, uint32_t mask) const
     return traverse<true>(ro, rd, tmax, mask, nullptr);
 }
 
-} // namespace helios
+} // namespace parhelion

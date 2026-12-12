@@ -1,8 +1,8 @@
 // Computes the BSDF lookup tables in kernel/lut.h by Monte Carlo
-// integration of HELIOS's own GGX code (kernel/bsdf.h), on the grid Cycles
+// integration of PARHELION's own GGX code (kernel/bsdf.h), on the grid Cycles
 // 5.2 reads its tables with. Writes scene/bsdf_tables.inc.
 //
-//   helios-tables [out.inc] [--reuse old.inc]
+//   parhelion-tables [out.inc] [--reuse old.inc]
 //
 // --reuse copies the GGX/glass/Schlick tables (the slow ones) from an
 // earlier output and computes only THIN_FILM. The sheen table (Cycles' fitted
@@ -37,7 +37,7 @@
 #include <thread>
 #include <vector>
 
-using namespace helios::kernel;
+using namespace parhelion::kernel;
 
 namespace {
 

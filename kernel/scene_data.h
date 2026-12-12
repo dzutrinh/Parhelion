@@ -11,8 +11,8 @@
 //
 // Metal: kernel/intersect_metal.h. CPU: device/cpu/cpu_intersect.h.
 
-#ifndef HELIOS_KERNEL_SCENE_DATA_H
-#define HELIOS_KERNEL_SCENE_DATA_H
+#ifndef PARHELION_KERNEL_SCENE_DATA_H
+#define PARHELION_KERNEL_SCENE_DATA_H
 
 #include "types.h"
 
@@ -42,6 +42,8 @@ K_NAMESPACE_BEGIN
     X(uint, tri_lights)        /* per emissive instance triangle: light index or K_NO_LIGHT */ \
     X(KGrid, grids)            /* kernel/volume.h */                                      \
     X(float, grid_data)                                                                    \
+    X(KVolMajorant, vol_majorants) /* per material (volume stage B) */                     \
+    X(float2, vol_cells)       /* x: majorant, y: minorant per cell */                    \
     X(float4, env_pixels)      /* row 0 = top */                                          \
     X(float, env_marginal)     /* env_height + 1 */                                       \
     X(float, env_conditional)  /* env_height * (env_width + 1) */                       \
@@ -51,7 +53,9 @@ K_NAMESPACE_BEGIN
     X(KAttrDesc, attr_descs)                                                              \
     X(float4, attr_data)       /* per vertex of the meshes with attributes */             \
     X(KObjectInfo, object_info) /* per instance (node graphs only) */                     \
-    X(float4, texels_f)        /* float images (K_TEX_FLOAT), row 0 = top */
+    X(float4, texels_f)        /* float images (K_TEX_FLOAT), row 0 = top */            \
+    X(uint, lamps)             /* lights rays can hit (K_FEAT2_LIGHTS), indices into lights */ \
+    X(KCurve, curves)          /* curves of K_MESH_CURVES meshes */
 
 #ifdef K_MSL
 // A mesh's own primitive acceleration structure (its MTLResourceID).

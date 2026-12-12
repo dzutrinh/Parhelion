@@ -23,8 +23,8 @@
 // (scene/bsdf_tables.inc); the sheen table is appended by scene/pack.cpp.
 // Grid nodes are at i / (size - 1); z = sqrt(|(eta - 1) / (eta + 1)|).
 
-#ifndef HELIOS_KERNEL_LUT_H
-#define HELIOS_KERNEL_LUT_H
+#ifndef PARHELION_KERNEL_LUT_H
+#define PARHELION_KERNEL_LUT_H
 
 #include "scene_data.h"
 
@@ -42,7 +42,9 @@ K_NAMESPACE_BEGIN
 #define K_LUT_THIN_FILM_SIZE 512
 #define K_LUT_GENERATED_SIZE 21024
 #define K_LUT_SHEEN_LTC 21024
-#define K_LUT_SIZE 24096
+#define K_LUT_FILTER 24096 // pixel filter importance table (Cycles' filter_table), set by the device
+#define K_LUT_FILTER_SIZE 1024
+#define K_LUT_SIZE 25120
 
 K_INLINE float lut_read(const K_GLOBAL float* t, float x, int offset, int size)
 {

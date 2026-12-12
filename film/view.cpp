@@ -9,7 +9,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace helios {
+namespace parhelion {
 
 namespace fs = std::filesystem;
 
@@ -38,15 +38,27 @@ bool ViewTransform::load_agx(const std::string& path, std::string* error)
 {
     std::string p = path;
     if (p.empty())
-        if (const char* env = std::getenv("HELIOS_AGX_LUT"))
+        if (const char* env = std::getenv("PARHELION_AGX_LUT"))
             p = env;
     if (p.empty())
         p = find_blender_lut();
     if (p.empty()) {
         if (error)
-            *error = "AgX LUT not found (install Blender, or set HELIOS_AGX_LUT to AgX_Base_sRGB.cube)";
+            *error = "AgX LUT not found (install Blender, or set PARHELION_AGX_LUT to AgX_Base_sRGB.cube)";
         return false;
     }
+    return read_cube(p, error);
+}
+
+bool ViewTransform::load_lut(const std::string& p, float lo, float hi, std::string* error)
+{
+    lut_lo = lo;
+    lut_hi = hi;
+    return read_cube(p, error);
+}
+
+bool ViewTransform::read_cube(const std::string& p, std::string* error)
+{
     std::ifstream f(p);
     if (!f) {
         if (error)
@@ -89,7 +101,13 @@ kernel::DisplayParams ViewTransform::params(uint32_t width, uint32_t height) con
     dp.width = width;
     dp.height = height;
     dp.exposure = exposure;
-    dp.view = view == View::agx && lut_size ? K_VIEW_AGX : K_VIEW_STANDARD;
+    dp.view = view == View::filmic ? K_VIEW_FILMIC
+              : !lut_size         ? K_VIEW_STANDARD
+              : view == View::agx ? K_VIEW_AGX
+              : view == View::lut ? K_VIEW_LUT
+                                  : K_VIEW_STANDARD;
+    dp.lut_lo = lut_lo;
+    dp.lut_hi = lut_hi;
     dp.lut_size = lut_size;
     dp.edr = edr ? 1u : 0u;
 
@@ -124,9 +142,11 @@ bool parse_view(const std::string& s, View& v)
         v = View::standard;
     else if (s == "agx")
         v = View::agx;
+    else if (s == "filmic")
+        v = View::filmic;
     else
         return false;
     return true;
 }
 
-} // namespace helios
+} // namespace parhelion

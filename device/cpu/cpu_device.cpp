@@ -10,7 +10,7 @@
 #include <atomic>
 #include <thread>
 
-namespace helios {
+namespace parhelion {
 
 namespace {
 
@@ -37,11 +37,15 @@ public:
         K_SCENE_ARRAYS(K_POINT_AT)
 #undef K_POINT_AT
         ks_.bvh = &bvh_;
+        if (scene_.lut.size() >= K_LUT_SIZE)
+            write_filter_table(settings_, scene_.lut.data());
     }
 
     void reset(const RenderSettings& s) override
     {
         settings_ = s;
+        if (scene_.lut.size() >= K_LUT_SIZE)
+            write_filter_table(settings_, scene_.lut.data());
         accum_.assign(size_t(s.width) * s.height, kernel::float4{0, 0, 0, 0});
         samples_ = 0;
     }
@@ -58,6 +62,11 @@ public:
         kp.max_transparent_bounces = settings_.max_transparent_bounces;
         kp.max_volume_bounces = settings_.max_volume_bounces;
         kp.seed = settings_.seed;
+        fill_caustics_params(settings_, kp);
+        fill_sampler_params(settings_, kp);
+        fill_lens_params(settings_, kp);
+        fill_filter_params(settings_, kp);
+        fill_bounce_params(settings_, kp);
         scene_.fill_params(kp);
 
         std::atomic<uint32_t> next_row{0};
@@ -107,4 +116,4 @@ std::unique_ptr<Device> create_cpu_device(unsigned num_threads)
     return std::make_unique<CpuDevice>(num_threads);
 }
 
-} // namespace helios
+} // namespace parhelion

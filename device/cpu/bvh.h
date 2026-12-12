@@ -1,15 +1,17 @@
 #pragma once
 
-// CPU reference BVH over world-space triangles (instances flattened).
-// Binned SAH build, stack traversal, Möller-Trumbore triangle test whose
-// barycentrics follow Metal's convention (u weights p1, v weights p2).
+// CPU reference BVH over world-space triangles and curve segments
+// (instances flattened). Binned SAH build, stack traversal, Möller-Trumbore
+// triangle test whose barycentrics follow Metal's convention (u weights p1,
+// v weights p2); curves through Cycles' intersector (curve_intersect.h),
+// with u the curve parameter and v the ribbon's across-coordinate.
 
 #include "kernel/scene_data.h"
 #include "scene/pack.h"
 
 #include <vector>
 
-namespace helios {
+namespace parhelion {
 
 class CpuBvh {
 public:
@@ -26,10 +28,16 @@ public:
 
 private:
     struct Tri {
-        kernel::float3 p0, e1, e2;
+        kernel::float3 p0, e1, e2; // a curve segment: its box (p0 to p0 + e1; e2 = 0)
         uint32_t instance;
         uint32_t prim;
-        uint32_t mask; // K_MASK_* of the instance
+        uint32_t mask;  // K_MASK_* of the instance
+        uint32_t curve; // UINT32_MAX for a triangle, else index into segs_
+    };
+    // A world-space curve segment: Catmull-Rom control points (w = radius).
+    struct Seg {
+        kernel::float4 c[4];
+        uint32_t flags; // K_MESH_CURVE_RIBBON, K_MESH_CURVE_LINEAR
     };
     struct Node {
         kernel::float3 lo, hi;
@@ -43,7 +51,9 @@ private:
                   uint32_t instance = UINT32_MAX) const;
 
     std::vector<Tri> tris_;
+    std::vector<Seg> segs_;
     std::vector<Node> nodes_;
+    int ribbon_steps_ = 4; // Cycles' curve subdivisions
 };
 
-} // namespace helios
+} // namespace parhelion

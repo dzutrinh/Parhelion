@@ -3,13 +3,13 @@
 set(C ${CMAKE_CURRENT_BINARY_DIR}/${SCENE}_cpu.exr)
 set(G ${CMAKE_CURRENT_BINARY_DIR}/${SCENE}_metal.exr)
 set(ARGS --manifest ${SCENES}/${SCENE}.json --spp 8 --width 240 --height 135)
-execute_process(COMMAND ${HELIOS} ${ARGS} --device cpu --exr ${C} RESULT_VARIABLE rc)
+execute_process(COMMAND ${PARHELION} ${ARGS} --device cpu --exr ${C} RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "helios (cpu) failed on ${SCENE}")
+  message(FATAL_ERROR "parhelion (cpu) failed on ${SCENE}")
 endif()
-execute_process(COMMAND ${HELIOS} ${ARGS} --integrator mega --exr ${G} RESULT_VARIABLE rc)
+execute_process(COMMAND ${PARHELION} ${ARGS} --integrator mega --exr ${G} RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "helios (metal) failed on ${SCENE}")
+  message(FATAL_ERROR "parhelion (metal) failed on ${SCENE}")
 endif()
 # Float differences between the CPU and GPU (fma, transcendentals) may
 # change a few random walks; the images must still agree closely.

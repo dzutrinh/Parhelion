@@ -1,9 +1,10 @@
 // Subsurface closure setup, ported from Cycles 5.2 (closure/bssrdf.h,
-// integrator/subsurface.h): the skin radius adjustment and the refractive
-// entry bounce. The random walk itself is in kernel/subsurface.h.
+// integrator/subsurface.h; Apache-2.0): the skin radius adjustment, the
+// Christensen-Burley profile and the refractive entry bounce. The random
+// walk and the Burley disk probe are in kernel/subsurface.h.
 
-#ifndef HELIOS_KERNEL_BSSRDF_H
-#define HELIOS_KERNEL_BSSRDF_H
+#ifndef PARHELION_KERNEL_BSSRDF_H
+#define PARHELION_KERNEL_BSSRDF_H
 
 #include "bsdf.h"
 
@@ -51,6 +52,88 @@ K_INLINE float3 bssrdf_skin_radius(float3 radius, float3 albedo, float ior)
     return r;
 }
 
+// ---------------------------------------------------------------- Christensen-Burley
+
+// Approximate Reflectance Profiles (Christensen and Burley 2015), as
+// Cycles samples it: per channel a normalised profile of scaled radius d,
+// truncated at 16 d. The albedo is in the lobe weight, not here.
+#define K_BURLEY_TRUNCATE 16.0f
+#define K_BURLEY_TRUNCATE_CDF 0.9963790093708328f // cdf(K_BURLEY_TRUNCATE)
+
+// Cycles' bssrdf_setup_radius: scaled so Burley looks like it did before.
+K_INLINE float3 bssrdf_burley_radius(float3 radius) { return radius * (0.25f * K_INV_PI); }
+
+K_INLINE float bssrdf_burley_eval(float d, float r)
+{
+    if (r >= K_BURLEY_TRUNCATE * d)
+        return 0.0f;
+    float exp_r_3_d = exp(-r / (3.0f * d));
+    float exp_r_d = exp_r_3_d * exp_r_3_d * exp_r_3_d;
+    return (exp_r_d + exp_r_3_d) / (4.0f * d);
+}
+
+K_INLINE float bssrdf_burley_pdf(float d, float r)
+{
+    if (r == 0.0f)
+        return 0.0f;
+    return bssrdf_burley_eval(d, r) * (1.0f / K_BURLEY_TRUNCATE_CDF);
+}
+
+// Radius (in units of d) at which the profile's CDF is xi: Newton-Raphson
+// from a fitted first guess.
+K_INLINE float bssrdf_burley_root_find(float xi)
+{
+    float r = xi <= 0.9f ? exp(xi * xi * 2.4f) - 1.0f : 15.0f;
+    for (int i = 0; i < 10; i++) {
+        float exp_r_3 = exp(-r / 3.0f);
+        float exp_r = exp_r_3 * exp_r_3 * exp_r_3;
+        float f = 1.0f - 0.25f * exp_r - 0.75f * exp_r_3 - xi;
+        float f_ = 0.25f * exp_r + 0.25f * exp_r_3;
+        if (fabs(f) < 1e-6f || f_ == 0.0f)
+            break;
+        r = max(r - f / f_, 0.0f);
+    }
+    return r;
+}
+
+K_INLINE float bssrdf_num_channels(float3 radius)
+{
+    return (radius.x > 0.0f ? 1.0f : 0.0f) + (radius.y > 0.0f ? 1.0f : 0.0f) + (radius.z > 0.0f ? 1.0f : 0.0f);
+}
+
+// Disk radius r and half chord h (h^2 + r^2 = (16 d)^2) for a channel
+// picked uniformly among those with a radius.
+K_INLINE void bssrdf_sample(float3 radius, float xi, K_OUT(float) r, K_OUT(float) h)
+{
+    xi *= bssrdf_num_channels(radius);
+    float d = 0.0f, sum = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        float ci = i == 0 ? radius.x : (i == 1 ? radius.y : radius.z);
+        if (ci > 0.0f) {
+            if (xi < sum + 1.0f) {
+                xi -= sum;
+                d = ci;
+                break;
+            }
+            sum += 1.0f;
+        }
+    }
+    float Rm = K_BURLEY_TRUNCATE * d;
+    r = bssrdf_burley_root_find(xi * K_BURLEY_TRUNCATE_CDF) * d;
+    h = sqrt(max(Rm * Rm - r * r, 0.0f));
+}
+
+K_INLINE float3 bssrdf_eval(float3 radius, float r)
+{
+    return make_float3(bssrdf_burley_pdf(radius.x, r), bssrdf_burley_pdf(radius.y, r), bssrdf_burley_pdf(radius.z, r));
+}
+
+K_INLINE float bssrdf_pdf(float3 radius, float r)
+{
+    float3 p = bssrdf_eval(radius, r);
+    return (p.x + p.y + p.z) / bssrdf_num_channels(radius);
+}
+
 // ---------------------------------------------------------------- entry
 
 // Direction into the surface: refraction through a GGX microfacet normal
@@ -59,7 +142,7 @@ K_INLINE float3 bssrdf_skin_radius(float3 radius, float3 albedo, float ior)
 K_INLINE bool subsurface_entry_bounce(Bsdf b, float3 wi, float u1, float u2, K_OUT(float3) wo)
 {
     float3 N = b.Nv;
-    if (b.sss_skin != 0u) {
+    if (b.sss_method == K_SSS_METHOD_SKIN) {
         if (u1 < 0.5f) {
             u1 *= 2.0f;
             float2 d = sample_disk(u1, u2);

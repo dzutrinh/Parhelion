@@ -13,14 +13,18 @@
 //   - use the k* math helpers below where MSL and C++ spell things
 //     differently (clamp, bit casts).
 
-#ifndef HELIOS_KERNEL_COMPAT_H
-#define HELIOS_KERNEL_COMPAT_H
+#ifndef PARHELION_KERNEL_COMPAT_H
+#define PARHELION_KERNEL_COMPAT_H
 
 #ifdef K_MSL
 
 #define K_NAMESPACE_BEGIN
 #define K_NAMESPACE_END
 #define K_INLINE static inline
+// A real call: for code that must not be copied into every caller (Metal
+// inlines everything it can, and each copy of the node interpreter adds
+// minutes to the generic pipeline's compile).
+#define K_NOINLINE __attribute__((noinline)) static
 #define K_GLOBAL device
 #define K_OUT(T) thread T&
 #define K_THREAD_REF(T) thread const T&
@@ -38,9 +42,10 @@
 #include <bit>
 #include <cmath>
 
-#define K_NAMESPACE_BEGIN namespace helios { namespace kernel {
+#define K_NAMESPACE_BEGIN namespace parhelion { namespace kernel {
 #define K_NAMESPACE_END }}
 #define K_INLINE inline
+#define K_NOINLINE inline
 #define K_GLOBAL
 #define K_OUT(T) T&
 #define K_THREAD_REF(T) const T&

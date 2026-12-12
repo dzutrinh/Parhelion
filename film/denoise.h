@@ -3,14 +3,14 @@
 // Final-frame denoisers, chosen by name (`--denoiser NAME`):
 //
 //   oidn[:path]    Open Image Denoise, loaded at run time from `path` (a
-//                  libOpenImageDenoise.dylib), else $HELIOS_OIDN, else the
-//                  installed Blender's copy, else Homebrew's. HELIOS ships
+//                  libOpenImageDenoise.dylib), else $PARHELION_OIDN, else the
+//                  installed Blender's copy, else Homebrew's. PARHELION ships
 //                  none (docs/PLAN.md, D11). Its default device: Metal on
 //                  Apple GPUs. Albedo and normal are prefiltered first, as
 //                  Cycles' "Accurate" prefilter does.
 //   metalfx        MetalFX temporal denoised scaler (macOS 26), run once on
 //                  the frame with no history; needs depth and the camera.
-//   plugin:path    a .dylib with the C ABI in film/helios_denoise.h (a path
+//   plugin:path    a .dylib with the C ABI in film/parhelion_denoise.h (a path
 //                  ending in .dylib also selects this).
 //   cmd:command    an external program working on EXR files: {color},
 //                  {albedo}, {normal} and {output} in the command are
@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-namespace helios {
+namespace parhelion {
 
 struct DenoiseImages {
     unsigned width = 0;
@@ -63,4 +63,4 @@ std::unique_ptr<Denoiser> create_metalfx_denoiser(std::string* error);
 constexpr float kDenoiseNear = 1e-3f;
 constexpr float kDenoiseFar = 1e4f;
 
-} // namespace helios
+} // namespace parhelion

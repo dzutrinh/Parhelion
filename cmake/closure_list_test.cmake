@@ -10,10 +10,10 @@ foreach(mode fixed list)
     set(flag --closure-list)
   endif()
   execute_process(
-    COMMAND ${HELIOS} --manifest ${SCENES}/${SCENE}.json ${flag} --spp 16 --passes all --exr ${PREFIX}_${mode}.exr
+    COMMAND ${PARHELION} --manifest ${SCENES}/${SCENE}.json ${flag} --spp 16 --passes all --exr ${PREFIX}_${mode}.exr
     RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
   if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "helios (${mode}) failed on ${SCENE}")
+    message(FATAL_ERROR "parhelion (${mode}) failed on ${SCENE}")
   endif()
 endforeach()
 foreach(layer "-" "Denoising Albedo" "Denoising Normal" "Normal")

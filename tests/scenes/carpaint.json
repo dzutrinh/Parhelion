@@ -40,7 +40,7 @@
     "width": 1.0
   },
   "seed": 0,
-  "materials": "Principled BSDF + coat; HELIOS flakes built from Voronoi nodes (add_flakes)",
+  "materials": "Principled BSDF + coat; PARHELION flakes built from Voronoi nodes (add_flakes)",
   "blender_version": "5.2.3 LTS",
   "layout": {
     "grid": "3 UV spheres (128 x 64), radius 1, centres x = -2.4, 0, 2.4; camera at (0,0,9) looking -Z"
@@ -203,7 +203,7 @@
         "Coat IOR 1.5 not written (KHR_materials_clearcoat has a fixed IOR 1.5, equal here)",
         "Coat Tint white: no glTF field, matches the implicit untinted clearcoat"
       ],
-      "helios_flakes": {
+      "parhelion_flakes": {
         "scale": 60.0,
         "density": 0.3,
         "spread": 0.3,
@@ -361,7 +361,7 @@
         "Coat IOR 1.5 not written (KHR_materials_clearcoat has a fixed IOR 1.5, equal here)",
         "Coat Tint white: no glTF field, matches the implicit untinted clearcoat"
       ],
-      "helios_flakes": {
+      "parhelion_flakes": {
         "scale": 120.0,
         "density": 0.5,
         "spread": 0.5,
@@ -520,7 +520,7 @@
         "Coat IOR 1.5 not written (KHR_materials_clearcoat has a fixed IOR 1.5, equal here)",
         "Coat Tint not representable"
       ],
-      "helios_flakes": {
+      "parhelion_flakes": {
         "scale": 40.0,
         "density": 0.15,
         "spread": 0.2,
@@ -566,7 +566,7 @@
     "innerConeAngle": "spot_size / 2 * (1 - spot_blend) (scripts/addons_core/io_scene_gltf2/blender/exp/light_spots.py:29, :37)",
     "range": "written only if use_custom_distance (lights.py:192-201); off here, so no range",
     "importer_inverse": "blender/imp/light.py:58-75 (W = cd*4pi/683, W/m^2 = lux/683), :138-143 (spot_size = 2*outer, spot_blend = 1 - inner/outer)",
-    "inverse_for_helios": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
+    "inverse_for_parhelion": "point/spot radiant intensity [W/sr] = I_cd / 683 (= P/(4 pi)); sun irradiance [W/m^2] = E_lux / 683; spot_size = 2*outer, spot_blend = 1 - inner/outer"
   },
   "cycles_settings": {
     "engine": "CYCLES",
@@ -645,7 +645,7 @@
         1.0
       ],
       "env": {
-        "image": "/Users/dzutrinh/Developer/GitHub/helios/tests/scenes/forest.exr",
+        "image": "/Users/dzutrinh/Developer/GitHub/parhelion/tests/scenes/forest.exr",
         "colorspace": "Linear Rec.709",
         "interpolation": "Linear",
         "projection": "EQUIRECTANGULAR",

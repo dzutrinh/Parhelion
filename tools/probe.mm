@@ -1,4 +1,4 @@
-// helios-probe: answers the device questions in docs/PLAN.md section 8 that
+// parhelion-probe: answers the device questions in docs/PLAN.md section 8 that
 // can be settled by querying the running GPU.
 
 #import <Foundation/Foundation.h>

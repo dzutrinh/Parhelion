@@ -6,6 +6,11 @@
 //   emission = Emission Strength * Emission Color (not scaled by density)
 // Density is the material's Density times a grid value for heterogeneous
 // volumes (KGrid, trilinear). Phase: Henyey-Greenstein.
+// A medium with a node graph (KMaterial::vol_svm, K_FEAT2_VOLUME; M5 step
+// 7) instead runs its graph at each point (vol_point): coefficients,
+// emission and phase closures (kernel/svm/volume.h, kernel/phase.h). Its
+// majorant is a bound the host found by evaluating the graph over the
+// object's bounds (scene/pack.cpp).
 //
 // Which media a ray is in is a small volume stack (up to K_VOL_STACK
 // material ids, 16 bits each in two uints), updated when a ray enters or
@@ -14,23 +19,26 @@
 // media add up. Paths start with an empty stack: the camera must be
 // outside every volume.
 //
-// Estimators (unbiased; Cycles 5.2 uses a majorant octree, equiangular
-// sampling and guiding, so the noise differs but not the expectation):
-//   - distance sampling: weighted delta tracking against the sum of the
-//     media's majorants, choosing real or null collisions with the
-//     throughput-weighted probabilities of spectral tracking (Kutz et al.
-//     2017), so coloured media need no hero wavelength;
-//   - emission: added at every tentative collision (throughput *
-//     emission / majorant);
-//   - shadow rays: exact transmittance in homogeneous media, ratio
-//     tracking otherwise.
+// Estimators (as Cycles 5.3, integrator/shade_volume.h; D17):
+//   - homogeneous media: analytic segments (kernel/integrator.h,
+//     volume_homogeneous_segment; stage A);
+//   - other media: null-scattering delta tracking over a majorant grid,
+//     with equiangular / distance MIS for direct light (kernel/integrator.h,
+//     volume_heterogeneous_segment; stage B);
+//   - shadow rays: exact transmittance in homogeneous media, otherwise a
+//     debiased ray-marching estimator (volume_transmittance below).
+// Cycles also guides the scatter probability of camera rays (VSPG); that
+// changes the noise, not the expectation.
 
-#ifndef HELIOS_KERNEL_VOLUME_H
-#define HELIOS_KERNEL_VOLUME_H
+#ifndef PARHELION_KERNEL_VOLUME_H
+#define PARHELION_KERNEL_VOLUME_H
 
 #include "bsdf.h"
+#include "grid.h"
+#include "phase.h"
 #include "rng.h"
 #include "scene_data.h"
+#include "svm/svm.h"
 
 K_NAMESPACE_BEGIN
 
@@ -80,31 +88,6 @@ K_INLINE void vstack_update(K_OUT(uint) s0, K_OUT(uint) s1, uint id, bool enter)
 
 // --------------------------------------------------------------- coefficients
 
-K_INLINE float grid_value(KernelScene sc, KGrid g, int x, int y, int z)
-{
-    if (x < 0 || y < 0 || z < 0 || uint(x) >= g.dims.x || uint(y) >= g.dims.y || uint(z) >= g.dims.z)
-        return 0.0f;
-    return sc.grid_data[g.dims.w + (uint(z) * g.dims.y + uint(y)) * g.dims.x + uint(x)];
-}
-
-// Trilinear between the values at integer index coordinates.
-K_INLINE float grid_sample(KernelScene sc, uint gi, float3 p)
-{
-    KGrid g = sc.grids[gi];
-    float3 q = make_float3(dot(g.to_index[0].xyz, p) + g.to_index[0].w, dot(g.to_index[1].xyz, p) + g.to_index[1].w,
-                           dot(g.to_index[2].xyz, p) + g.to_index[2].w);
-    float fx = floor(q.x), fy = floor(q.y), fz = floor(q.z);
-    float tx = q.x - fx, ty = q.y - fy, tz = q.z - fz;
-    int x = int(fx), y = int(fy), z = int(fz);
-    float c00 = grid_value(sc, g, x, y, z) * (1.0f - tx) + grid_value(sc, g, x + 1, y, z) * tx;
-    float c10 = grid_value(sc, g, x, y + 1, z) * (1.0f - tx) + grid_value(sc, g, x + 1, y + 1, z) * tx;
-    float c01 = grid_value(sc, g, x, y, z + 1) * (1.0f - tx) + grid_value(sc, g, x + 1, y, z + 1) * tx;
-    float c11 = grid_value(sc, g, x, y + 1, z + 1) * (1.0f - tx) + grid_value(sc, g, x + 1, y + 1, z + 1) * tx;
-    float c0 = c00 * (1.0f - ty) + c10 * ty;
-    float c1 = c01 * (1.0f - ty) + c11 * ty;
-    return max(c0 * (1.0f - tz) + c1 * tz, 0.0f);
-}
-
 K_INLINE float vol_density(KernelScene sc, KMaterial m, float3 p)
 {
     float d = m.vol_scatter.w;
@@ -125,6 +108,9 @@ K_INLINE float vol_majorant(KernelScene sc, uint s0, uint s1)
     return maj;
 }
 
+// Whether the medium runs a node graph.
+K_INLINE bool vol_is_graph(KMaterial m) { return K_HAS2(K_FEAT2_VOLUME) && m.vol_svm != K_NO_SVM; }
+
 // Whether every medium in the stack is homogeneous.
 K_INLINE bool vol_homogeneous(KernelScene sc, uint s0, uint s1)
 {
@@ -132,21 +118,50 @@ K_INLINE bool vol_homogeneous(KernelScene sc, uint s0, uint s1)
     for (uint i = 0u; i < K_VOL_STACK; i++) {
         uint id = vstack_get(s0, s1, i);
         if (id != K_VOL_EMPTY)
-            h = h && sc.materials[id].vol_grid < 0;
+            h = h && sc.materials[id].vol_grid < 0 &&
+                (!vol_is_graph(sc.materials[id]) || (sc.materials[id].flags & K_MATF_VOL_CONST) != 0u);
     }
     return h;
 }
 
-// sigma_t (and sigma_s, emission) of the stack's media at p.
-K_INLINE float3 vol_extinction(KernelScene sc, uint s0, uint s1, float3 p)
+// sigma_s, sigma_t and emission of medium `id` at p, on a ray along d.
+struct VolPoint {
+    float3 ss;
+    float3 st;
+    float3 se;
+};
+
+K_INLINE VolPoint vol_point(KG_PARAMS, uint id, float3 p, float3 d)
+{
+    KMaterial m = sc.materials[id];
+    VolPoint v;
+    if (vol_is_graph(m)) {
+        VolClosure c = svm_eval_volume(KG_ARGS, m, id, p, d);
+        v.ss = c.ss;
+        v.st = c.st;
+        v.se = c.se;
+    } else {
+        float dens = vol_density(sc, m, p);
+        v.ss = m.vol_scatter.xyz * dens;
+        v.st = m.vol_extinction.xyz * dens;
+        v.se = m.vol_emission.xyz;
+    }
+    return v;
+}
+
+// sigma_t of the stack's media at p.
+K_INLINE float3 vol_extinction(KG_PARAMS, uint s0, uint s1, float3 p, float3 d)
 {
     float3 st = zero3();
     for (uint i = 0u; i < K_VOL_STACK; i++) {
         uint id = vstack_get(s0, s1, i);
-        if (id != K_VOL_EMPTY) {
-            KMaterial m = sc.materials[id];
+        if (id == K_VOL_EMPTY)
+            continue;
+        KMaterial m = sc.materials[id];
+        if (vol_is_graph(m))
+            st += vol_point(KG_ARGS, id, p, d).st;
+        else // one expression, as before step 7: the same rounding (FMA)
             st += m.vol_extinction.xyz * vol_density(sc, m, p);
-        }
     }
     return st;
 }
@@ -184,107 +199,228 @@ K_INLINE float3 hg_sample(float g, float3 d, float u1, float u2, K_OUT(float) pd
 
 // --------------------------------------------------------------- estimators
 
-// Delta tracking along o + d t, t in [0, tmax), through the stack's media.
-// `tp` (in/out) is the path throughput; emission is added to `radiance`.
-// Returns true at a real scattering event: then `t` is its distance, `tp`
-// includes the scattering weight and `scatter_mat` is the medium whose
-// phase function to use. False: the segment end was reached (or the path
-// was absorbed: tp = 0).
-K_INLINE bool volume_track(KernelScene sc, uint s0, uint s1, float3 o, float3 d, float tmax, K_OUT(Rng) rng,
-                           K_OUT(float3) tp, K_OUT(float3) radiance, K_OUT(float) t, K_OUT(uint) scatter_mat)
+// ------------------------------------------------- majorant grid (stage B)
+// Each medium's KVolMajorant (scene/world_bake.cpp volume_majorant_grid):
+// cells over its objects' bounds with the max and min of max-channel
+// extinction (and emission). The cell is found from the position, so
+// overlapping media need no traversal state.
+
+K_INLINE float vol_nudge(float v) { return v > 0.0f ? 1e-4f : (v < 0.0f ? -1e-4f : 0.0f); }
+
+// Distance (in units of t) to the face a ray leaves cell c through, along
+// one axis in cell coordinates q with slope dq.
+K_INLINE float vol_cell_exit(float q, float dq, float c)
 {
-    t = 0.0f;
-    scatter_mat = K_VOL_EMPTY;
-    float maj = vol_majorant(sc, s0, s1);
-    if (!(maj > 0.0f))
-        return false;
-    for (uint step = 0u; step < K_VOL_MAX_STEPS; step++) {
-        t -= log(1.0f - rng_next(rng)) / maj;
-        if (t >= tmax)
-            return false;
-        float3 p = o + d * t;
-        float3 ss = zero3(), st = zero3(), se = zero3();
-        for (uint i = 0u; i < K_VOL_STACK; i++) {
-            uint id = vstack_get(s0, s1, i);
-            if (id != K_VOL_EMPTY) {
-                KMaterial m = sc.materials[id];
-                float dens = vol_density(sc, m, p);
-                ss += m.vol_scatter.xyz * dens;
-                st += m.vol_extinction.xyz * dens;
-                se += m.vol_emission.xyz;
-            }
+    if (dq > 0.0f)
+        return (c + 1.0f - q) / dq;
+    if (dq < 0.0f)
+        return (c - q) / dq;
+    return K_RAY_INF;
+}
+
+// The stack's majorant and minorant over [t, t1) along o + d t: the sum of
+// the media's bounds in the cells there. Returns t1 (at most tmax): the
+// nearest cell face, or where the ray enters a grid it is outside of.
+K_INLINE float vol_majorant_cell(K_THREAD_REF(KernelScene) sc, uint s0, uint s1, float3 o, float3 d, float t,
+                                 float tmax, K_OUT(float) maj, K_OUT(float) mnr)
+{
+    maj = 0.0f;
+    mnr = 0.0f;
+    float t1 = tmax;
+    float3 p = o + d * t;
+    for (uint i = 0u; i < K_VOL_STACK; i++) {
+        uint id = vstack_get(s0, s1, i);
+        if (id == K_VOL_EMPTY)
+            continue;
+        KVolMajorant g = sc.vol_majorants[id];
+        if (g.res.x == 0u) {
+            maj += g.lo.w;
+            mnr += g.scale.w;
+            continue;
         }
-        radiance += tp * se * (1.0f / maj);
-        float3 sn = max0(make_float3(maj, maj, maj) - st);
-        float ps = avg3(tp * ss), pn = avg3(tp * sn);
-        if (!(ps + pn > 0.0f)) {
-            tp = zero3();
-            return false;
-        }
-        float p_scatter = ps / (ps + pn);
-        if (rng_next(rng) < p_scatter) {
-            // The medium whose phase function scatters, picked by its share
-            // a_i = avg(tp * sigma_s,i) of ps; the weight divides by that
-            // probability (one medium: tp *= sigma_s / (maj p_scatter)).
-            float u = rng_next(rng) * ps;
-            float3 s_pick = ss;
-            float a_pick = ps;
-            for (uint i = 0u; i < K_VOL_STACK; i++) {
-                uint id = vstack_get(s0, s1, i);
-                if (id == K_VOL_EMPTY)
-                    continue;
-                KMaterial m = sc.materials[id];
-                float3 s_i = m.vol_scatter.xyz * vol_density(sc, m, p);
-                float a_i = avg3(tp * s_i);
-                if (a_i > 0.0f && (scatter_mat == K_VOL_EMPTY || u < a_i)) {
-                    // The first medium with a share, replaced while u is
-                    // still ahead of the running total.
-                    if (scatter_mat == K_VOL_EMPTY || u < a_i) {
-                        scatter_mat = id;
-                        s_pick = s_i;
-                        a_pick = a_i;
-                    }
+        float3 q = (p - g.lo.xyz) * g.scale.xyz;
+        float3 dq = d * g.scale.xyz;
+        float rx = float(g.res.x), ry = float(g.res.y), rz = float(g.res.z);
+        // The cell the ray is in, or enters when on a face.
+        float cx = floor(q.x + vol_nudge(dq.x)), cy = floor(q.y + vol_nudge(dq.y)), cz = floor(q.z + vol_nudge(dq.z));
+        if (cx >= 0.0f && cy >= 0.0f && cz >= 0.0f && cx < rx && cy < ry && cz < rz) {
+            float2 v = sc.vol_cells[g.res.w + (uint(cz) * g.res.y + uint(cy)) * g.res.x + uint(cx)];
+            maj += v.x;
+            mnr += v.y;
+            float te = min(vol_cell_exit(q.x, dq.x, cx), min(vol_cell_exit(q.y, dq.y, cy), vol_cell_exit(q.z, dq.z, cz)));
+            t1 = min(t1, t + max(te, 0.0f));
+        } else {
+            maj += g.lo.w;
+            mnr += g.scale.w;
+            // Where the ray enters the grid's box [0, res], if ahead.
+            float tn = 0.0f, tf = K_RAY_INF;
+            bool miss = false;
+            float qa[3] = {q.x, q.y, q.z}, da[3] = {dq.x, dq.y, dq.z}, ra[3] = {rx, ry, rz};
+            for (int a = 0; a < 3; a++) {
+                if (da[a] != 0.0f) {
+                    float ta = -qa[a] / da[a], tb = (ra[a] - qa[a]) / da[a];
+                    tn = max(tn, min(ta, tb));
+                    tf = min(tf, max(ta, tb));
+                } else if (qa[a] < 0.0f || qa[a] > ra[a]) {
+                    miss = true;
                 }
-                if (u < a_i)
-                    break;
-                u -= a_i;
             }
-            tp *= s_pick * (ps / (a_pick * maj * p_scatter));
-            return true;
+            if (!miss && tn < tf && tn > 0.0f)
+                t1 = min(t1, t + tn);
         }
-        tp *= sn * (1.0f / (maj * (1.0f - p_scatter)));
     }
-    tp = zero3();
-    return false;
+    // Always move on (a face at t from rounding).
+    if (!(t1 > t))
+        t1 = min(t + 1e-6f * max(1.0f, fabs(t)), tmax);
+    return t1;
+}
+
+#define K_VOL_MERGE 1.25f // neighbouring cells whose majorants are within this ratio make one segment
+
+// vol_majorant_cell, extended over the following cells while their
+// majorants stay within K_VOL_MERGE of each other: the segment's majorant
+// is their largest, its minorant their smallest. Uniform regions (empty
+// space, a grid as dense everywhere) then cost one segment, as a node of
+// Cycles' octree would, instead of one per cell.
+// The cell after a segment, which vol_majorant_segment evaluated to decide
+// where the segment ends: the next call, starting at t0, reuses it.
+struct VolLook {
+    float t0, t1, maj, mnr;
+};
+
+K_INLINE VolLook vol_look_none()
+{
+    VolLook l;
+    l.t0 = -1.0f;
+    l.t1 = l.maj = l.mnr = 0.0f;
+    return l;
+}
+
+K_INLINE float vol_majorant_segment(K_THREAD_REF(KernelScene) sc, uint s0, uint s1, float3 o, float3 d, float t,
+                                    float tmax, K_OUT(float) maj, K_OUT(float) mnr, K_OUT(VolLook) look)
+{
+    float t1;
+    if (look.t0 == t) {
+        t1 = look.t1;
+        maj = look.maj;
+        mnr = look.mnr;
+    } else {
+        t1 = vol_majorant_cell(sc, s0, s1, o, d, t, tmax, maj, mnr);
+    }
+    look.t0 = -1.0f;
+    float lo_maj = maj;
+    for (uint i = 0u; i < 256u && t1 < tmax && t1 < K_RAY_INF; i++) {
+        float m2, n2;
+        float t2 = vol_majorant_cell(sc, s0, s1, o, d, t1, tmax, m2, n2);
+        float hi = max(maj, m2), lo = min(lo_maj, m2);
+        if (hi > K_VOL_MERGE * lo || (t2 >= K_RAY_INF && hi > 0.0f)) {
+            look.t0 = t1;
+            look.t1 = t2;
+            look.maj = m2;
+            look.mnr = n2;
+            break;
+        }
+        maj = hi;
+        lo_maj = lo;
+        mnr = min(mnr, n2);
+        t1 = t2;
+    }
+    return t1;
+}
+
+// ------------------------------------------------------------- transmittance
+
+#define K_VOL_MAX_MARCH 1024 // evaluations of the biased estimator per interval (Cycles VOLUME_MAX_STEPS)
+
+// Transmittance over [a, b) along o + d t (Misso et al. 2022, "Unbiased
+// and consistent rendering using biased estimators", as Cycles 5.3's
+// volume_transmittance): T_k from k jittered evaluations, k the expected
+// number of residual-tracking steps sigma_c (b - a), plus one debiasing
+// term T_{j+1} - T_j of a random order (geometric, r = 0.9, cut off at 4),
+// both from N = 2^j interleaved sets of k evaluations.
+K_INLINE float3 vol_transmittance_march(KG_PARAMS, uint s0, uint s1, float3 o, float3 d, float a, float b,
+                                        float sigma_c, K_OUT(Rng) rng)
+{
+    const float r = 0.9f;
+    const int cut_off = 4;
+    float len = b - a;
+    int k = int(kclamp(floor(sigma_c * len + 0.5f), 1.0f, float(K_VOL_MAX_MARCH)));
+    float pmf = 1.0f;
+    int N = 1;
+    if (sigma_c > 0.0f) {
+        float u = max(rng_next(rng), 1e-30f);
+        int j = min(int(floor(log(u) / log(1.0f - r))), cut_off);
+        pmf = j == cut_off ? pow(1.0f - r, float(j)) : r * pow(1.0f - r, float(j));
+        N = 1 << j;
+    }
+    int samples = N * k;
+    float offset = rng_next(rng);
+    float step = len / float(samples);
+    if (N == 1) {
+        float3 tau = zero3();
+        for (int i = 0; i < k; i++)
+            tau += vol_extinction(KG_ARGS, s0, s1, o + d * min(b, a + (offset + float(i)) * step), d);
+        return max3(tau) > 0.0f ? make_float3(exp(-tau.x * step), exp(-tau.y * step), exp(-tau.z * step)) : one3();
+    }
+    float3 tau_j0 = zero3(), tau_j1 = zero3(), tau_j_1 = zero3(), T_k = zero3();
+    for (int n = 0; n < N; n++) {
+        float3 tau_k = zero3();
+        for (int i = 0; i < k; i++) {
+            int st_i = i * N + n;
+            float3 tau = vol_extinction(KG_ARGS, s0, s1, o + d * min(b, a + (offset + float(st_i)) * step), d) * step;
+            tau_k += tau * float(N);
+            if ((st_i & 1) == 0)
+                tau_j0 += tau * 2.0f;
+            else
+                tau_j1 += tau * 2.0f;
+            tau_j_1 += tau;
+        }
+        T_k += make_float3(exp(-tau_k.x), exp(-tau_k.y), exp(-tau_k.z));
+    }
+    float3 T_j_1 = make_float3(exp(-tau_j_1.x), exp(-tau_j_1.y), exp(-tau_j_1.z));
+    float3 T_j = 0.5f * (make_float3(exp(-tau_j0.x), exp(-tau_j0.y), exp(-tau_j0.z)) +
+                         make_float3(exp(-tau_j1.x), exp(-tau_j1.y), exp(-tau_j1.z)));
+    return T_k * (1.0f / float(N)) + (T_j_1 - T_j) * (1.0f / pmf);
 }
 
 // Transmittance along o + d t, t in [0, tmax), through the stack's media:
-// exact if all are homogeneous, else ratio tracking.
-K_INLINE float3 volume_transmittance(KernelScene sc, uint s0, uint s1, float3 o, float3 d, float tmax,
+// exact if all are homogeneous, else the estimator above over majorant
+// segments merged until their density range times length reaches one (a
+// longer interval needs fewer evaluations; Cycles'
+// volume_octree_advance_shadow). Not clamped to [0, 1]: the debiasing
+// term may make one estimate negative.
+K_INLINE float3 volume_transmittance(KG_PARAMS, uint s0, uint s1, float3 o, float3 d, float tmax,
                                      K_OUT(Rng) rng)
 {
     if (vstack_empty(s0, s1))
         return one3();
     if (vol_homogeneous(sc, s0, s1)) {
-        float3 st = vol_extinction(sc, s0, s1, o);
+        float3 st = vol_extinction(KG_ARGS, s0, s1, o, d);
         return tmax >= K_RAY_INF ? (max3(st) > 0.0f ? zero3() : one3())
                                  : make_float3(exp(-st.x * tmax), exp(-st.y * tmax), exp(-st.z * tmax));
     }
-    float maj = vol_majorant(sc, s0, s1);
-    if (!(maj > 0.0f))
-        return one3();
     float3 T = one3();
     float t = 0.0f;
-    for (uint step = 0u; step < K_VOL_MAX_STEPS; step++) {
-        t -= log(1.0f - rng_next(rng)) / maj;
-        if (t >= tmax)
-            return T;
-        float3 st = vol_extinction(sc, s0, s1, o + d * t);
-        T *= max0(one3() - st * (1.0f / maj));
-        if (!(max3(T) > 0.0f))
+    VolLook look = vol_look_none();
+    for (uint seg = 0u; seg < K_VOL_MAX_STEPS && t < tmax;) {
+        float a = t, hi = 0.0f, lo = K_RAY_INF;
+        do {
+            float maj, mnr;
+            float t1 = vol_majorant_segment(sc, s0, s1, o, d, t, tmax, maj, mnr, look);
+            if (t1 >= K_RAY_INF && maj > 0.0f)
+                return zero3(); // an unbounded medium
+            hi = max(hi, maj);
+            lo = min(lo, mnr);
+            t = t1;
+            seg++;
+        } while (t < tmax && (hi - lo) * (t - a) < 1.0f && seg < K_VOL_MAX_STEPS);
+        if (!(hi > 0.0f))
+            continue; // empty interval
+        T *= vol_transmittance_march(KG_ARGS, s0, s1, o, d, a, t, max(hi - lo, 0.0f), rng);
+        if (!(max3(abs3(T)) > 1e-6f))
             return zero3();
     }
-    return zero3();
+    return T;
 }
 
 K_NAMESPACE_END

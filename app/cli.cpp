@@ -1,6 +1,8 @@
 #include "app/cli.h"
+#include "app/blend.h"
 #include "kernel/passes.h"
 
+#include "scene/blend_data.h"
 #include "scene/gltf.h"
 #include "scene/json.h"
 #include "scene/svm_compiler.h"
@@ -11,7 +13,7 @@
 #include <fstream>
 #include <iterator>
 
-namespace helios {
+namespace parhelion {
 
 namespace fs = std::filesystem;
 
@@ -21,6 +23,20 @@ static bool parse_rgb(const char* s, float3& out)
     if (std::sscanf(s, "%f,%f,%f", &r, &g, &b) != 3)
         return false;
     out = float3{r, g, b};
+    return true;
+}
+
+// Cycles' pixel filter names (scene.cycles.pixel_filter_type).
+static bool parse_filter(const std::string& s, RenderSettings::Filter& f)
+{
+    if (s == "BOX" || s == "box")
+        f = RenderSettings::Filter::Box;
+    else if (s == "GAUSSIAN" || s == "gaussian")
+        f = RenderSettings::Filter::Gaussian;
+    else if (s == "BLACKMAN_HARRIS" || s == "blackman-harris")
+        f = RenderSettings::Filter::BlackmanHarris;
+    else
+        return false;
     return true;
 }
 
@@ -42,6 +58,10 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
     fs::path dir = fs::path(path).parent_path();
     if (m.has("gltf"))
         o.scene_path = (dir / m["gltf"].str()).string();
+    if (m["blend_data"].is_object()) {
+        o.blend_data = m["blend_data"];
+        o.blend_data_dir = dir.string();
+    }
     if (m["resolution"].is_array()) {
         o.render.width = uint32_t(m["resolution"][0].num(o.render.width));
         o.render.height = uint32_t(m["resolution"][1].num(o.render.height));
@@ -49,7 +69,39 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
     o.spp = uint32_t(m["samples"].num(o.spp));
     o.render.max_bounces = uint32_t(m["max_bounces"].num(o.render.max_bounces));
     o.render.max_volume_bounces = uint32_t(m["volume_bounces"].num(o.render.max_volume_bounces));
+    o.render.max_diffuse_bounces = uint32_t(m["diffuse_bounces"].num(o.render.max_diffuse_bounces));
+    o.render.max_glossy_bounces = uint32_t(m["glossy_bounces"].num(o.render.max_glossy_bounces));
+    o.render.max_transmission_bounces = uint32_t(m["transmission_bounces"].num(o.render.max_transmission_bounces));
+    o.render.max_transparent_bounces = uint32_t(m["transparent_max_bounces"].num(o.render.max_transparent_bounces));
     o.render.seed = uint32_t(m["seed"].num(o.render.seed));
+    // Cycles' caustics controls (docs/PLAN.md 3.11); absent = off.
+    o.render.blur_glossy = float(m["blur_glossy"].num(o.render.blur_glossy));
+    o.render.clamp_direct = float(m["sample_clamp_direct"].num(o.render.clamp_direct));
+    o.render.clamp_indirect = float(m["sample_clamp_indirect"].num(o.render.clamp_indirect));
+    o.render.caustics_reflective = m["caustics_reflective"].boolean(o.render.caustics_reflective);
+    o.render.caustics_refractive = m["caustics_refractive"].boolean(o.render.caustics_refractive);
+    // Depth of field (Cycles' camera sync; tools/make_reference_scenes.py camera_dof); absent = pinhole.
+    o.render.aperture = float(m["dof_aperture_size"].num(o.render.aperture));
+    o.render.focus_distance = float(m["dof_focus_distance"].num(o.render.focus_distance));
+    o.render.blades = uint32_t(m["dof_blades"].num(o.render.blades));
+    o.render.blade_rotation = float(m["dof_rotation"].num(o.render.blade_rotation));
+    o.render.aperture_ratio = float(m["dof_ratio"].num(o.render.aperture_ratio));
+    // Blender's view transform and exposure (Looks and gamma are reported as unsupported).
+    if (m["view_transform"].type() == json::Value::Type::String && !parse_view(m["view_transform"].str(), o.view))
+        std::fprintf(stderr, "%s: unknown view_transform %s\n", path.c_str(), m["view_transform"].str().c_str());
+    if (m["view_lut"].type() == json::Value::Type::String) {
+        o.view = View::lut;
+        o.view_lut = (dir / m["view_lut"].str()).string();
+        o.view_lut_lo = float(m["view_lut_range"][0].num(-12.0));
+        o.view_lut_hi = float(m["view_lut_range"][1].num(6.5));
+    }
+    if (m.has("exposure")) // Blender: stops
+        o.exposure = std::exp2(float(m["exposure"].num(0.0)));
+    if (m["pixel_filter"].type() == json::Value::Type::String && !parse_filter(m["pixel_filter"].str(), o.render.filter))
+        std::fprintf(stderr, "%s: unknown pixel_filter %s\n", path.c_str(), m["pixel_filter"].str().c_str());
+    o.render.filter_width = float(m["filter_width"].num(o.render.filter_width));
+    o.render.adaptive_threshold = float(m["adaptive_threshold"].num(o.render.adaptive_threshold));
+    o.render.adaptive_min_samples = uint32_t(m["adaptive_min_samples"].num(o.render.adaptive_min_samples));
     if (!m["hdri"].is_null()) {
         o.hdri_path = (dir / m["hdri"].str()).string();
         o.hdri_strength = float(m["hdri_strength"].num(1.0));
@@ -105,7 +157,7 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
             num("Subsurface IOR", mi.subsurface_ior);
             if (rec["subsurface_method"].type() == json::Value::Type::String)
                 mi.subsurface_skin = rec["subsurface_method"].str() == "RANDOM_WALK_SKIN";
-            if (const json::Value& vo = rec["helios_volume"]; vo.is_object()) {
+            if (const json::Value& vo = rec["parhelion_volume"]; vo.is_object()) {
                 CliOptions::MaterialInputs::Volume v;
                 auto vrgb = [&](const char* k, float3& out) {
                     if (vo[k].is_array())
@@ -126,9 +178,19 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
                     for (int k = 0; k < 16; k++)
                         v.world_to_index[k] = float(g["world_to_index"][k / 4][k % 4].num());
                 }
+                for (const auto& [gname, g] : vo["grids"].members()) {
+                    CliOptions::MaterialInputs::Volume::NamedGrid ng;
+                    ng.name = gname;
+                    ng.path = (dir / g["file"].str()).string();
+                    for (int k = 0; k < 3; k++)
+                        ng.dims[k] = uint32_t(g["dims"][k].num());
+                    for (int k = 0; k < 16; k++)
+                        ng.world_to_index[k] = float(g["world_to_index"][k / 4][k % 4].num());
+                    v.grids.push_back(ng);
+                }
                 mi.volume = v;
             }
-            if (const json::Value& fl = rec["helios_flakes"]; fl.is_object()) {
+            if (const json::Value& fl = rec["parhelion_flakes"]; fl.is_object()) {
                 auto fnum = [&](const char* k, std::optional<float>& out) {
                     if (fl[k].type() == json::Value::Type::Number)
                         out = float(fl[k].num());
@@ -155,13 +217,31 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
 
 bool parse_cli(int argc, char** argv, CliOptions& o)
 {
-    // Pass 1: the manifest, so explicit options can override it.
-    for (int i = 1; i + 1 < argc; i++)
-        if (std::string(argv[i]) == "--manifest") {
-            o.manifest_path = argv[i + 1];
-            if (!apply_manifest(o.manifest_path, o))
+    // Pass 1: the manifest, so explicit options can override it. A .blend
+    // (as --manifest or on its own) is exported by Blender first (app/blend.h).
+    bool reexport = false;
+    for (int i = 1; i < argc; i++)
+        reexport = reexport || std::string(argv[i]) == "--reexport";
+    for (int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        bool as_manifest = a == "--manifest" && i + 1 < argc;
+        std::string path = as_manifest ? argv[i + 1] : a;
+        bool blend = path.ends_with(".blend") && (as_manifest || (a[0] != '-' && (i == 1 || std::string(argv[i - 1]) != "--manifest")));
+        if (!as_manifest && !blend)
+            continue;
+        if (blend) {
+            std::string err;
+            if (!blend_to_manifest(path, path, reexport, &err)) {
+                std::fprintf(stderr, "%s\n", err.c_str());
                 return false;
+            }
         }
+        o.manifest_path = path;
+        if (!apply_manifest(o.manifest_path, o))
+            return false;
+        if (as_manifest)
+            i++;
+    }
 
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -179,8 +259,17 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
             v = uint32_t(std::strtoul(s, nullptr, 10));
             return true;
         };
+        auto next_f = [&](float& v) {
+            const char* s = next();
+            if (!s)
+                return false;
+            v = std::strtof(s, nullptr);
+            return true;
+        };
         if (a == "--manifest") {
             i++;
+        } else if (a == "--reexport" || (a.size() > 6 && a[0] != '-' && a.ends_with(".blend"))) {
+            // handled in pass 1
         } else if (a == "--hdri") {
             const char* s = next();
             if (!s) return false;
@@ -203,12 +292,31 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
             if (!next_u(o.render.width)) return false;
         } else if (a == "--height") {
             if (!next_u(o.render.height)) return false;
+        } else if (a == "--resolution-percentage") {
+            if (!next_u(o.resolution_percentage)) return false;
         } else if (a == "--spp") {
             if (!next_u(o.spp)) return false;
         } else if (a == "--bounces") {
             if (!next_u(o.render.max_bounces)) return false;
         } else if (a == "--volume-bounces") {
             if (!next_u(o.render.max_volume_bounces)) return false;
+        } else if (a == "--blur-glossy" || a == "--clamp-direct" || a == "--clamp-indirect") {
+            const char* s = next();
+            if (!s) return false;
+            float v = std::strtof(s, nullptr);
+            (a == "--blur-glossy" ? o.render.blur_glossy : a == "--clamp-direct" ? o.render.clamp_direct
+                                                                                 : o.render.clamp_indirect) = v;
+        } else if (a == "--caustics") {
+            // reflective,refractive | reflective | refractive | none
+            const char* s = next();
+            std::string v = s ? s : "";
+            o.render.caustics_reflective = v == "all" || v.find("reflective") != std::string::npos;
+            o.render.caustics_refractive = v == "all" || v.find("refractive") != std::string::npos;
+            if (!(v == "all" || v == "none" || v.find("reflective") != std::string::npos ||
+                  v.find("refractive") != std::string::npos)) {
+                std::fprintf(stderr, "--caustics needs all, none, reflective, refractive or reflective,refractive\n");
+                return false;
+            }
         } else if (a == "--denoiser") {
             const char* s = next();
             if (!s) return false;
@@ -234,6 +342,27 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
             o.light_tree = true;
         } else if (a == "--seed") {
             if (!next_u(o.render.seed)) return false;
+        } else if (a == "--aperture") {
+            if (!next_f(o.render.aperture)) return false;
+        } else if (a == "--focus-distance") {
+            if (!next_f(o.render.focus_distance)) return false;
+        } else if (a == "--blades") {
+            if (!next_u(o.render.blades)) return false;
+        } else if (a == "--blade-rotation") {
+            float deg = 0.0f;
+            if (!next_f(deg)) return false;
+            o.render.blade_rotation = deg * 0.0174532925f;
+        } else if (a == "--aperture-ratio") {
+            if (!next_f(o.render.aperture_ratio)) return false;
+        } else if (a == "--sampler") {
+            const char* s = next();
+            if (!s) return false;
+            std::string v = s;
+            if (v != "sobol" && v != "pcg") {
+                std::fprintf(stderr, "--sampler: sobol or pcg\n");
+                return false;
+            }
+            o.render.sobol = v == "sobol";
         } else if (a == "--adaptive-threshold") {
             const char* s = next();
             if (!s) return false;
@@ -278,9 +407,19 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
         } else if (a == "--view") {
             const char* s = next();
             if (!s || !parse_view(s, o.view)) {
-                std::fprintf(stderr, "--view needs agx or standard\n");
+                std::fprintf(stderr, "--view needs agx, standard or filmic\n");
                 return false;
             }
+        } else if (a == "--filter") {
+            const char* s = next();
+            if (!s || !parse_filter(s, o.render.filter)) {
+                std::fprintf(stderr, "--filter needs box, gaussian or blackman-harris\n");
+                return false;
+            }
+        } else if (a == "--filter-width") {
+            const char* s = next();
+            if (!s) return false;
+            o.render.filter_width = std::strtof(s, nullptr);
         } else if (a == "--exposure") {
             const char* s = next();
             if (!s) return false;
@@ -305,6 +444,11 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
             o.rest.push_back(a);
         }
     }
+    o.render.sample_budget = o.spp;
+    if (o.resolution_percentage != 100) { // Blender's render size: integer W * P / 100
+        o.render.width = o.render.width * o.resolution_percentage / 100u;
+        o.render.height = o.render.height * o.resolution_percentage / 100u;
+    }
     if (o.render.width == 0 || o.render.height == 0 || o.spp == 0) {
         std::fprintf(stderr, "width, height and spp must be positive\n");
         return false;
@@ -317,7 +461,14 @@ ViewTransform make_view(const CliOptions& o)
     ViewTransform v;
     v.exposure = o.exposure;
     v.view = o.view;
-    if (o.view == View::agx) {
+    if (o.view == View::lut) {
+        std::string err;
+        if (!v.load_lut(o.view_lut, o.view_lut_lo, o.view_lut_hi, &err)) {
+            std::fprintf(stderr, "warning: %s; using AgX\n", err.c_str());
+            v.view = View::agx;
+        }
+    }
+    if (v.view == View::agx) {
         std::string err;
         if (!v.load_agx(o.agx_lut, &err)) {
             std::fprintf(stderr, "warning: %s; using the Standard view\n", err.c_str());
@@ -335,7 +486,8 @@ static bool apply_graph_materials(const CliOptions& o, Scene& scene)
     using MS = CliOptions::MaterialSource;
     if (o.material_source == MS::gltf || o.graphs.materials.empty())
         return true;
-    apply_graph_geometry(o.graphs, scene);
+    if (o.blend_data.is_null()) // the Blender exporter gives these with the geometry
+        apply_graph_geometry(o.graphs, scene);
     GraphImages images;
     size_t total = 0, used = 0, used_svm = 0, differing = 0;
     std::vector<std::string> fallbacks;
@@ -353,8 +505,11 @@ static bool apply_graph_materials(const CliOptions& o, Scene& scene)
             SvmCompileInputs in;
             in.base_dir = o.graphs.base_dir;
             in.objects = &o.graphs.objects;
+            in.scene_frame = float(o.graphs.scene_time["frame"].num(1.0));
+            in.scene_seconds = float(o.graphs.scene_time["seconds"].num(1.0 / 24.0));
             auto pi = o.graphs.pass_index.find(m.name);
             in.pass_index = pi != o.graphs.pass_index.end() ? pi->second : 0.0f;
+            in.grids = &m.volume_grids;
             gm = m;
             svm = compile_svm_material(it->second, in, scene, images, gm, why_svm);
             if (!svm && o.material_source == MS::svm)
@@ -371,7 +526,7 @@ static bool apply_graph_materials(const CliOptions& o, Scene& scene)
             continue;
         }
         used_svm += svm && !gm.svm.empty() ? 1 : 0;
-        if (svm && std::getenv("HELIOS_DUMP_SVM")) {
+        if (svm && std::getenv("PARHELION_DUMP_SVM")) {
             std::fprintf(stderr, "svm '%s':", m.name.c_str());
             for (uint32_t w : gm.svm)
                 std::fprintf(stderr, " %08x", w);
@@ -386,11 +541,20 @@ static bool apply_graph_materials(const CliOptions& o, Scene& scene)
             t.volume_absorption_color = gm.volume_absorption_color;
             t.volume_anisotropy = gm.volume_anisotropy;
             t.volume_emission = gm.volume_emission;
+            t.svm_volume = gm.svm_volume;
+            t.svm_volume_ops = gm.svm_volume_ops;
+            t.svm_volume_stack = gm.svm_volume_stack;
+            t.svm_volume_features = gm.svm_volume_features;
+            t.svm_volume_varying = gm.svm_volume_varying;
+            t.volume_grid = gm.volume_grid;
             gm = t;
         }
         gm.name = m.name;
-        if (gm.has_volume)
-            gm.volume_grid = m.volume_grid; // grids come from the manifest's helios_volume
+        if (gm.has_volume) {
+            if (gm.volume_grid < 0) // grids come from the manifest's parhelion_volume
+                gm.volume_grid = m.volume_grid;
+            gm.volume_grids = m.volume_grids;
+        }
         if (o.multiscatter)
             gm.multiscatter = *o.multiscatter;
         if (o.material_source == MS::compare) {
@@ -410,14 +574,223 @@ static bool apply_graph_materials(const CliOptions& o, Scene& scene)
     else
         std::fprintf(stderr, "materials: %zu of %zu from node graphs (%zu as bytecode)\n", used, total, used_svm);
     for (const std::string& f : fallbacks)
-        std::fprintf(stderr, "  glTF for %s\n", f.c_str());
+        std::fprintf(stderr, "  %s for %s\n", o.blend_data.is_null() ? "glTF" : "viewport colours", f.c_str());
     add_svm_tangents(scene);
+    return true;
+}
+
+// The world's node graph (M5 step 7), when the manifest gives no HDRI or
+// world colour: a Background with constant inputs becomes a constant
+// environment; any other graph is compiled and evaluated per ray, with a
+// baked importance map (scene/pack.h bake_world).
+static bool apply_graph_world(const CliOptions& o, Scene& scene)
+{
+    using MS = CliOptions::MaterialSource;
+    if (o.material_source == MS::gltf || o.material_source == MS::compare || o.graphs.world.empty() ||
+        !o.hdri_path.empty() || o.world_color)
+        return true;
+    const ShaderGraph& g = o.graphs.world.front();
+    const ShaderNode* out = g.node(g.output);
+    const ShaderLink* sl = out ? g.link_to(out->id, "Surface") : nullptr;
+    if (!sl)
+        return true; // black
+    const ShaderNode* bg = g.node(sl->from);
+    if (bg && bg->type == "ShaderNodeBackground" && !g.link_to(bg->id, "Color") && !g.link_to(bg->id, "Strength")) {
+        const json::Value& c = bg->inputs["Color"];
+        float s = float(bg->inputs["Strength"].num(1.0));
+        float3 col{float(c[0].num()), float(c[1].num()), float(c[2].num())};
+        if (s * std::max({col.x, col.y, col.z}) > 0.0f)
+            scene.environment = Environment::constant(col * s);
+        return true;
+    }
+    SvmCompileInputs in;
+    in.base_dir = o.graphs.base_dir;
+    in.objects = &o.graphs.objects;
+    in.scene_frame = float(o.graphs.scene_time["frame"].num(1.0));
+    in.scene_seconds = float(o.graphs.scene_time["seconds"].num(1.0 / 24.0));
+    GraphImages images;
+    Material wm;
+    wm.name = "\x03world";
+    std::string why;
+    if (!compile_svm_material(g, in, scene, images, wm, why, true) || wm.svm.empty()) {
+        if (o.material_source == MS::graph) {
+            std::fprintf(stderr, "world: %s\n", why.c_str());
+            return false;
+        }
+        std::fprintf(stderr, "world: %s; black instead\n", why.empty() ? "no bytecode" : why.c_str());
+        return true;
+    }
+    scene.world_material = int32_t(scene.materials.size());
+    scene.materials.push_back(std::move(wm));
+    // Importance map size: Cycles' default world map resolution, 1024.
+    scene.environment.width = 1024;
+    scene.environment.height = 512;
+    scene.environment.pixels.assign(size_t(1024) * 512, float3{0, 0, 0});
+    std::fprintf(stderr, "world: node graph as bytecode\n");
+    return true;
+}
+
+// Light objects from the manifest (M5 step 8): Blender's light settings,
+// as Cycles reads them, replace the glTF lights (which have no size).
+// Strength: point and spot lights store intensity (W/sr), suns irradiance,
+// area lights radiance; kernel/lights.h divides point and spot lights by
+// their disk area pi r^2 (Normalize off: Cycles' invarea = 1, undone here).
+static bool apply_graph_lights(const CliOptions& o, Scene& scene)
+{
+    using MS = CliOptions::MaterialSource;
+    const json::Value& objs = o.graphs.light_objects;
+    if (o.material_source == MS::gltf || o.material_source == MS::compare || !objs.is_array())
+        return true;
+    // Blender axes to PARHELION (glTF) axes: (x, y, z) -> (x, z, -y).
+    simd_float4x4 C = simd_matrix(simd_make_float4(1, 0, 0, 0), simd_make_float4(0, 0, -1, 0),
+                                  simd_make_float4(0, 1, 0, 0), simd_make_float4(0, 0, 0, 1));
+    std::vector<Light> lights;
+    for (size_t i = 0; i < objs.size(); i++) {
+        const json::Value& r = objs[i];
+        const std::string name = r["name"].str();
+        const std::string type = r["type"].str();
+        auto unsupported = [&](const char* what) {
+            std::fprintf(stderr, "light '%s': %s not supported, ignored\n", name.c_str(), what);
+        };
+        if (r["use_temperature"].boolean(false))
+            unsupported("temperature");
+        if (r["is_portal"].boolean(false)) {
+            unsupported("portal (light skipped)");
+            continue;
+        }
+        if (!r["use_shadow"].boolean(true))
+            unsupported("Cast Shadow off");
+        for (const char* v : {"visible_diffuse", "visible_glossy", "visible_transmission", "visible_volume_scatter"})
+            if (!r[v].boolean(true))
+                unsupported(v);
+        const json::Value& mw = r["matrix_world"];
+        if (!mw.is_array() || mw.size() != 16) {
+            std::fprintf(stderr, "light '%s': no matrix_world\n", name.c_str());
+            return false;
+        }
+        simd_float4x4 mb;
+        for (int rr = 0; rr < 4; rr++)
+            for (int c = 0; c < 4; c++)
+                mb.columns[c][rr] = float(mw[size_t(rr * 4 + c)].num());
+        // The frame for the graph's Object and Normal coordinates converts
+        // local axes too (as glTF meshes do; the kernel maps back with
+        // to_blender); the light's own axes are Blender's local ones.
+        simd_float4x4 a = simd_mul(C, mb);
+        simd_float4x4 m = simd_mul(a, simd_inverse(C));
+        float3 X = simd_make_float3(a.columns[0]), Y = simd_make_float3(a.columns[1]), Z = simd_make_float3(a.columns[2]);
+        const json::Value& col = r["color"];
+        float3 P = float3{float(col[0].num(1)), float(col[1].num(1)), float(col[2].num(1))} *
+                   float(r["energy"].num(10.0) * std::exp2(r["exposure"].num(0.0)));
+        bool normalize = r["normalize"].boolean(true);
+        Light lt;
+        lt.from_manifest = true;
+        lt.xform = m;
+        lt.position = simd_make_float3(m.columns[3]);
+        lt.direction = simd::normalize(-Z);
+        lt.camera = r["visible_camera"].boolean(true);
+        lt.mis = r["use_mis"].boolean(true);
+        const float pi = float(M_PI);
+        if (type == "POINT" || type == "SPOT") {
+            lt.type = type == "POINT" ? Light::Type::point : Light::Type::spot;
+            lt.radius = std::max(float(r["radius"].num(0.0)), 0.0f);
+            lt.sphere = !r["use_soft_falloff"].boolean(true);
+            lt.intensity = P / (4.0f * pi);
+            if (!normalize && lt.radius > 0.0f)
+                lt.intensity *= pi * lt.radius * lt.radius;
+            if (lt.type == Light::Type::spot) {
+                if (r["use_square"].boolean(false))
+                    unsupported("square spot");
+                float ch = std::cos(0.5f * float(r["spot_size"].num(M_PI / 4)));
+                lt.spot_cos_outer = ch;
+                lt.spot_smooth = (1.0f - ch) * float(r["spot_blend"].num(0.15));
+            }
+        } else if (type == "SUN") {
+            lt.type = Light::Type::sun;
+            lt.half_angle = 0.5f * std::max(float(r["angle"].num(0.0)), 0.0f);
+            lt.intensity = P;
+        } else if (type == "AREA") {
+            lt.type = Light::Type::area;
+            const std::string shape = r["shape"].str();
+            float size = float(r["size"].num(1.0));
+            bool two = shape == "RECTANGLE" || shape == "ELLIPSE";
+            lt.ellipse = shape == "DISK" || shape == "ELLIPSE";
+            lt.axis_u = simd::normalize(X);
+            lt.axis_v = simd::normalize(Y);
+            lt.size_u = size * simd::length(X);
+            lt.size_v = (two ? float(r["size_y"].num(size)) : size) * simd::length(Y);
+            lt.spread = float(r["spread"].num(M_PI));
+            float area = lt.size_u * lt.size_v * (lt.ellipse ? 0.25f * pi : 1.0f);
+            lt.intensity = P / (pi * (normalize && area > 0.0f ? area : 1.0f));
+        } else {
+            unsupported(("type " + type).c_str());
+            continue;
+        }
+        // Node graph: a constant Emission folds into the strength (Cycles
+        // multiplies the light's strength by the shader's emission).
+        auto gi = o.graphs.lights.find(r["data"].str());
+        if (r["use_nodes"].boolean(false) && gi != o.graphs.lights.end()) {
+            const ShaderGraph& g = gi->second;
+            const ShaderNode* out = g.node(g.output);
+            const ShaderLink* sl = out ? g.link_to(out->id, "Surface") : nullptr;
+            const ShaderNode* em = sl ? g.node(sl->from) : nullptr;
+            if (!sl) {
+                lt.intensity = float3{0, 0, 0};
+            } else if (em && em->type == "ShaderNodeEmission" && !g.link_to(em->id, "Color") &&
+                       !g.link_to(em->id, "Strength")) {
+                const json::Value& c = em->inputs["Color"];
+                lt.intensity *= float3{float(c[0].num()), float(c[1].num()), float(c[2].num())} *
+                                float(em->inputs["Strength"].num(1.0));
+            } else {
+                SvmCompileInputs in;
+                in.base_dir = o.graphs.base_dir;
+                in.objects = &o.graphs.objects;
+                in.scene_frame = float(o.graphs.scene_time["frame"].num(1.0));
+                in.scene_seconds = float(o.graphs.scene_time["seconds"].num(1.0 / 24.0));
+                GraphImages images;
+                Material lm;
+                lm.name = "\x04light:" + name;
+                std::string why;
+                if (!compile_svm_material(g, in, scene, images, lm, why) || lm.svm.empty()) {
+                    std::fprintf(stderr, "light '%s': %s\n", name.c_str(), why.empty() ? "no bytecode" : why.c_str());
+                    if (o.material_source == MS::graph || o.material_source == MS::svm)
+                        return false;
+                } else {
+                    lt.material = int32_t(scene.materials.size());
+                    scene.materials.push_back(std::move(lm));
+                }
+            }
+        }
+        lights.push_back(lt);
+    }
+    scene.lights = std::move(lights);
+    std::fprintf(stderr, "lights: %zu from the manifest\n", scene.lights.size());
     return true;
 }
 
 bool load_cli_scene(const CliOptions& o, Scene& scene)
 {
-    if (o.scene_path.empty()) {
+    if (!o.blend_data.is_null()) {
+        using MS = CliOptions::MaterialSource;
+        if (o.material_source == MS::gltf || o.material_source == MS::compare) {
+            std::fprintf(stderr, "--materials gltf and compare need a glTF scene (PARHELION_BLEND_EXPORT=gltf)\n");
+            return false;
+        }
+        std::string err;
+        std::vector<std::string> warnings;
+        if (!load_blend_data(o.blend_data, o.blend_data_dir, scene, &err, &warnings, o.blend_mesh_cache)) {
+            std::fprintf(stderr, "%s\n", err.c_str());
+            return false;
+        }
+        for (const std::string& w : warnings)
+            std::fprintf(stderr, "warning: %s\n", w.c_str());
+        size_t verts = 0, tris = 0;
+        for (const Mesh& m : scene.meshes) {
+            verts += m.positions.size();
+            tris += m.tri_material.size();
+        }
+        std::fprintf(stderr, "blend data: %zu meshes (%zu vertices, %zu triangles), %zu instances\n",
+                     scene.meshes.size(), verts, tris, scene.instances.size());
+    } else if (o.scene_path.empty()) {
         scene = make_demo_scene();
     } else {
         std::string err;
@@ -483,26 +856,45 @@ bool load_cli_scene(const CliOptions& o, Scene& scene)
                 m.volume_absorption_color = vol.absorption_color;
                 m.volume_anisotropy = vol.anisotropy;
                 m.volume_emission = vol.emission;
-                if (!vol.grid_path.empty()) {
+                auto load_grid = [&](const std::string& path, const uint32_t dims[3], const float w2i[16]) {
                     Grid g;
                     for (int k = 0; k < 3; k++)
-                        g.dims[k] = vol.grid_dims[k];
+                        g.dims[k] = dims[k];
                     for (int r = 0; r < 4; r++)
                         for (int c = 0; c < 4; c++)
-                            g.world_to_index.columns[c][r] = vol.world_to_index[r * 4 + c];
+                            g.world_to_index.columns[c][r] = w2i[r * 4 + c];
                     g.values.resize(size_t(g.dims[0]) * g.dims[1] * g.dims[2]);
-                    std::ifstream gf(vol.grid_path, std::ios::binary);
+                    std::ifstream gf(path, std::ios::binary);
                     if (!gf.read(reinterpret_cast<char*>(g.values.data()), std::streamsize(g.values.size() * 4))) {
-                        std::fprintf(stderr, "cannot read volume grid %s\n", vol.grid_path.c_str());
-                        return false;
+                        std::fprintf(stderr, "cannot read volume grid %s\n", path.c_str());
+                        return -1;
                     }
-                    m.volume_grid = int32_t(scene.grids.size());
                     scene.grids.push_back(std::move(g));
+                    return int32_t(scene.grids.size() - 1);
+                };
+                if (!vol.grid_path.empty()) {
+                    m.volume_grid = load_grid(vol.grid_path, vol.grid_dims, vol.world_to_index);
+                    if (m.volume_grid < 0)
+                        return false;
                 }
+                for (const auto& ng : vol.grids) {
+                    int32_t gi = load_grid(ng.path, ng.dims, ng.world_to_index);
+                    if (gi < 0)
+                        return false;
+                    m.volume_grids[ng.name] = gi;
+                }
+                // The single grid of the older layout is the density grid
+                // (Principled Volume's default Density Attribute).
+                if (m.volume_grid >= 0)
+                    m.volume_grids.try_emplace("density", m.volume_grid);
             }
         }
     }
     if (!apply_graph_materials(o, scene))
+        return false;
+    if (!apply_graph_lights(o, scene))
+        return false;
+    if (!apply_graph_world(o, scene))
         return false;
     if (o.closure_list)
         for (Material& m : scene.materials)
@@ -510,4 +902,4 @@ bool load_cli_scene(const CliOptions& o, Scene& scene)
     return true;
 }
 
-} // namespace helios
+} // namespace parhelion

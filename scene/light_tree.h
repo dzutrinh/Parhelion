@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace helios {
+namespace parhelion {
 
 // Builds the light tree the kernel samples lights with (kernel/light_tree.h):
 // a binary tree over the emitters, split by the surface area orientation
@@ -22,4 +22,4 @@ struct LightTree {
 
 LightTree build_light_tree(std::vector<kernel::KLight>& lights);
 
-} // namespace helios
+} // namespace parhelion

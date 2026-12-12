@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace helios {
+namespace parhelion {
 
 struct ImageRGB {
     unsigned width = 0;
@@ -44,4 +44,4 @@ bool write_exr_channels(const std::string& path, const ExrImage& img, std::strin
 bool read_exr(const std::string& path, ImageRGB& out, std::string* error = nullptr);
 bool write_exr(const std::string& path, const ImageRGB& img, std::string* error = nullptr);
 
-} // namespace helios
+} // namespace parhelion

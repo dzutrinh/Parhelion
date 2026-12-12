@@ -1,6 +1,6 @@
-// helios-view: interactive progressive viewer.
+// parhelion-view: interactive progressive viewer.
 //
-//   helios-view [scene options, see app/cli.h] [--smoke]
+//   parhelion-view [scene options, see app/cli.h] [--smoke]
 //
 //   left drag   orbit          wheel   dolly
 //   R           restart        S       save render.png
@@ -28,7 +28,7 @@
 #include <cstdio>
 #include <cstring>
 
-using namespace helios;
+using namespace parhelion;
 
 namespace {
 
@@ -69,7 +69,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_Window* win = SDL_CreateWindow("HELIOS", 1280, 720,
+    SDL_Window* win = SDL_CreateWindow("PARHELION", 1280, 720,
                                        SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE |
                                            SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!win) {
@@ -157,8 +157,11 @@ int main(int argc, char** argv)
                     case SDLK_MINUS:
                     case SDLK_KP_MINUS: view.exposure /= 1.25f; break;
                     case SDLK_V:
-                        if (!view.edr && view.lut_size) {
-                            chosen_view = view.view == View::agx ? View::standard : View::agx;
+                        if (!view.edr) { // AgX, Standard, Filmic in turn (AgX needs its LUT)
+                            chosen_view = view.view == View::agx      ? View::standard
+                                          : view.view == View::standard ? View::filmic
+                                          : view.lut_size              ? View::agx
+                                                                       : View::standard;
                             view.view = chosen_view;
                         }
                         break;
@@ -190,6 +193,11 @@ int main(int argc, char** argv)
             restart();
             spp_per_dispatch = 1;
         }
+        if (std::string err; dev->take_gpu_error(err)) {
+            // A faulted or discarded command buffer left samples out; start over.
+            std::fprintf(stderr, "metal: GPU work failed (%s), restarting the accumulation\n", err.c_str());
+            restart();
+        }
 
         if (dev->samples() < kMaxSamples) {
             // Adapt samples per dispatch to the last measured GPU time.
@@ -214,7 +222,7 @@ int main(int argc, char** argv)
             std::printf("smoke: %ux%u, %u spp, %llu frames presented, %llu dropped, %s, view %s\n", rs.width,
                         rs.height, dev->samples(), (unsigned long long)presented,
                         (unsigned long long)dropped, ok ? "saved smoke.png" : "save failed",
-                        view.view == View::agx ? "AgX" : "Standard");
+                        view_name(view.view));
             // Camera-move latency (hypothesis H5): input -> accumulation
             // cleared, one sample rendered, frame drawn, GPU finished.
             // Excludes waiting for the display's next refresh.
@@ -239,9 +247,9 @@ int main(int argc, char** argv)
         if (dt >= 0.5) {
             double msps = double(samples_since_title) * rs.width * rs.height / dt / 1e6;
             char title[160];
-            std::snprintf(title, sizeof(title), "HELIOS  |  %ux%u  |  %u spp  |  %.0f Msamples/s  |  %u spp/dispatch  |  %s",
+            std::snprintf(title, sizeof(title), "PARHELION  |  %ux%u  |  %u spp  |  %.0f Msamples/s  |  %u spp/dispatch  |  %s",
                           rs.width, rs.height, dev->samples(), msps, spp_per_dispatch,
-                          view.edr ? "EDR" : view.view == View::agx ? "AgX" : "Standard");
+                          view.edr ? "EDR" : view_name(view.view));
             SDL_SetWindowTitle(win, title);
             title_time = now;
             samples_since_title = 0;

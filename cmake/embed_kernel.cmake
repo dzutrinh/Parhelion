@@ -16,4 +16,4 @@ if(NOT RC EQUAL 0)
 endif()
 
 file(WRITE ${OUT}
-  "R\"HELIOS_MSL(\n#include <metal_stdlib>\n#include <metal_raytracing>\nusing namespace metal;\nusing namespace raytracing;\n${SRC})HELIOS_MSL\"\n")
+  "R\"PARHELION_MSL(\n#include <metal_stdlib>\n#include <metal_raytracing>\nusing namespace metal;\nusing namespace raytracing;\n${SRC})PARHELION_MSL\"\n")

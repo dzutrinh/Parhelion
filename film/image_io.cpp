@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <cstdint>
 
-namespace helios {
+namespace parhelion {
 
 std::vector<kernel::float3> resolve(const std::vector<kernel::float4>& accum)
 {
@@ -169,4 +169,4 @@ bool write_pfm(const std::string& path, const std::vector<kernel::float3>& rgb, 
     return std::fclose(f) == 0;
 }
 
-} // namespace helios
+} // namespace parhelion

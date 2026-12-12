@@ -1,5 +1,6 @@
 // Material evaluation at a surface point: textures, normal map, alpha and
-// the Principled BSDF closure setup, ported from Cycles 5.2
+// the Principled BSDF closure setup, ported from Cycles 5.2 and updated to
+// Cycles 5.3 (docs/PLAN.md D20: coat, layering)
 // (svm/closure.h, svm/tex_coord.h, svm/image.h, closure/bsdf_util.h,
 // closure/bssrdf.h).
 //
@@ -10,8 +11,8 @@
 // Emission is attenuated by alpha and coat when shaded from a path hit; when
 // an emissive triangle is sampled as a light only texture and alpha apply.
 
-#ifndef HELIOS_KERNEL_SHADING_H
-#define HELIOS_KERNEL_SHADING_H
+#ifndef PARHELION_KERNEL_SHADING_H
+#define PARHELION_KERNEL_SHADING_H
 
 #include "bsdf.h"
 #include "geometry.h"
@@ -20,34 +21,6 @@
 #include "svm/svm.h"
 
 K_NAMESPACE_BEGIN
-
-// Raise a shading normal towards Ng until its specular reflection of I is
-// just above the surface (Cycles' ensure_valid_specular_reflection).
-K_INLINE float3 ensure_valid_specular_reflection(float3 Ng, float3 I, float3 N)
-{
-    float3 R = N * (2.0f * dot(N, I)) - I;
-    float Iz = dot(I, Ng);
-    float threshold = min(0.9f * Iz, 0.01f);
-    if (dot(Ng, R) >= threshold)
-        return N;
-    float3 X = N - Ng * dot(N, Ng);
-    float lx = length(X);
-    X = lx > 0.0f ? X / lx : N;
-    float Ix = dot(I, X);
-    float a = sqr(Ix) + sqr(Iz);
-    float b = 2.0f * (a + Iz * threshold);
-    float c = sqr(threshold + Iz);
-    float disc = sqrt(max(sqr(b) - 4.0f * a * c, 0.0f));
-    float Nz2 = Ix < 0.0f ? 0.25f * (b + disc) / a : 0.25f * (b - disc) / a;
-    float Nx = sqrt(max(1.0f - Nz2, 0.0f));
-    float Nz = sqrt(max(Nz2, 0.0f));
-    return X * Nx + Ng * Nz;
-}
-
-K_INLINE float3 maybe_valid_specular_N(float3 Ng, float3 I, float3 N)
-{
-    return equal3(Ng, N) ? N : ensure_valid_specular_reflection(Ng, I, N);
-}
 
 // Coverage in [0, 1]. glTF OPAQUE ignores alpha entirely.
 K_INLINE float material_alpha(KernelScene sc, KMaterial m, float2 uv)
@@ -101,10 +74,9 @@ K_INLINE float3 normal_map(KernelScene sc, KMaterial m, Surface s)
 // layer with albedo `albedo` (a single scalar factor for all channels).
 K_INLINE float3 layering_weight(float3 albedo, float3 w)
 {
-    float rx = w.x != 0.0f ? albedo.x / w.x : 0.0f;
-    float ry = w.y != 0.0f ? albedo.y / w.y : 0.0f;
-    float rz = w.z != 0.0f ? albedo.z / w.z : 0.0f;
-    return w * saturatef(1.0f - max(rx, max(ry, rz)));
+    // Cycles 5.3 (closure/bsdf_util.h): per channel, clamp(w - albedo, 0, w).
+    return make_float3(kclamp(w.x - albedo.x, 0.0f, max(w.x, 0.0f)), kclamp(w.y - albedo.y, 0.0f, max(w.y, 0.0f)),
+                       kclamp(w.z - albedo.z, 0.0f, max(w.z, 0.0f)));
 }
 
 // A microfacet lobe with weight `w` (if significant) as a Closure ready for
@@ -137,25 +109,7 @@ K_INLINE float3 surface_tangent(KernelScene sc, Surface s)
 // Cycles' Voronoi texture, F1, 3D, Euclidean, randomness 1 (svm/voronoi.h,
 // util/hash.h): the random colour of the cell nearest to p.
 
-K_INLINE uint k_sra16(uint x) { return uint(int(x) >> 16); } // arithmetic shift, as on int
-
-K_INLINE float3 hash_int3_to_float3(int ix, int iy, int iz)
-{
-    uint x = uint(ix) * 1664525u + 1013904223u;
-    uint y = uint(iy) * 1664525u + 1013904223u;
-    uint z = uint(iz) * 1664525u + 1013904223u;
-    x += y * z;
-    y += z * x;
-    z += x * y;
-    x ^= k_sra16(x);
-    y ^= k_sra16(y);
-    z ^= k_sra16(z);
-    x += y * z;
-    y += z * x;
-    z += x * y;
-    const float s = 1.0f / 2147483647.0f;
-    return make_float3(float(x & 0x7FFFFFFFu) * s, float(y & 0x7FFFFFFFu) * s, float(z & 0x7FFFFFFFu) * s);
-}
+// hash_int3_to_float3: kernel/svm/hash.h (via svm/svm.h).
 
 K_INLINE float3 voronoi_f1_color(float3 p)
 {
@@ -190,39 +144,112 @@ K_INLINE float3 object_position(KInstance in, float3 p)
 
 // The material at s: the packed one, or what its node graph computes
 // there (n gets the normals the graph links). wi points to the viewer.
-K_INLINE KMaterial material_eval(KernelScene sc, Camera cam, Surface s, float3 wi, K_OUT(SvmNormals) n)
+// For a closure tree (K_MATF_SVM_CLOSURE) its BSDF closures are appended
+// to L when `build`, and co gets the rest (kernel/svm/closure.h).
+K_INLINE KMaterial material_eval(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(SvmNormals) n,
+                                 K_OUT(SvmClosureOut) co, K_OUT(ClosureList) L, bool build, uint caustics_off)
 {
     KMaterial m = sc.materials[s.material];
     n = svm_normals_none();
+    co = svm_closure_out_none();
     if (K_HAS(K_FEAT_SVM) && (m.flags & K_MATF_SVM) != 0u) {
         SvmResult r;
         r.m = m;
-        svm_eval(sc, cam, s, wi, r);
+        svm_eval(KG_ARGS, cam, s, wi, sp, r, L, build, caustics_off);
         n = r.n;
+        co = r.c;
         return r.m;
     }
     return m;
 }
 
-// Coverage of the surface for a shadow ray: runs the graph only when its
-// alpha varies (K_MATF_SVM_ALPHA); constant alpha is packed.
-K_INLINE float material_alpha_at(KernelScene sc, Camera cam, Surface s, float3 wi)
+// material_eval as a call, for the graph evaluations off the main path
+// (lights and the world met by rays, shadow-ray transparency): one copy of
+// the interpreter for all of them. Inlined at each of those sites, the
+// generic Metal k_render took 433 s to compile (M5 step 8; 56 s with this
+// and the surface hit and light samples inlined).
+K_NOINLINE KMaterial material_eval_call(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(SvmNormals) n,
+                                        K_OUT(SvmClosureOut) co, K_OUT(ClosureList) L)
 {
-    KMaterial m = sc.materials[s.material];
-    if (K_HAS(K_FEAT_SVM) && (m.flags & K_MATF_SVM_ALPHA) != 0u) {
-        SvmNormals n;
-        m = material_eval(sc, cam, s, wi, n);
-    }
-    return material_alpha(sc, m, s.uv);
+    return material_eval(KG_ARGS, cam, s, wi, sp, n, co, L, false, 0u);
+}
+
+// The world's node graph (K_FEAT2_WORLD, M5 step 7) for a ray leaving
+// in direction d: Cycles' shader_setup_from_background, the shading point
+// is the direction with no object, N = Ng = I = -d; the result is its
+// Background (and Emission) closures. sp: the path, for Light Path.
+K_INLINE float3 world_eval(KG_PARAMS, Camera cam, float3 d, SvmPath sp, uint world)
+{
+    Surface s;
+    s.p = d;
+    s.ng = -d;
+    s.ns = -d;
+    s.n_obj = -d;
+    s.t_obj = make_float3(0.0f, 0.0f, 0.0f);
+    s.t_sign = 1.0f;
+    s.instance = 0u;
+    s.uv = make_float2(0.0f, 0.0f);
+    s.backfacing = false;
+    s.material = world;
+    s.prim = 0u;
+    s.bu = 0.0f;
+    s.bv = 0.0f;
+    s.p_err = 0.0f;
+    SvmNormals n;
+    SvmClosureOut co;
+    ClosureList L;
+    L.n = 0u;
+    KMaterial m = material_eval_call(KG_ARGS, cam, s, -d, sp, n, co, L);
+    return material_emission(sc, m, s.uv) * co.pw + co.emission;
+}
+
+// The shading point for a light's node graph (M5 step 8) at p on the light
+// with normal ng: Cycles' shader_setup_from_sample for a lamp. inst: the
+// light's frame (object coordinates).
+K_INLINE Surface lamp_surface(uint mat, uint inst, float3 p, float3 ng)
+{
+    Surface s;
+    s.p = p;
+    s.ng = ng;
+    s.ns = ng;
+    s.n_obj = ng;
+    s.t_obj = make_float3(0.0f, 0.0f, 0.0f);
+    s.t_sign = 1.0f;
+    s.instance = inst;
+    s.uv = make_float2(0.0f, 0.0f);
+    s.backfacing = false;
+    s.material = mat;
+    s.prim = 0u;
+    s.bu = 0.0f;
+    s.bv = 0.0f;
+    s.p_err = 0.0f;
+    return s;
+}
+
+K_INLINE bool material_is_closure_tree(KMaterial m)
+{
+    return K_HAS(K_FEAT_SVM_CLOSURE) && (m.flags & K_MATF_SVM_CLOSURE) != 0u;
 }
 
 // Builds the Principled lobes for view direction wi (towards the previous
 // vertex) and returns the emitted radiance (attenuated by the coat; the
 // caller applies alpha). Lobe weights do not include alpha. ov: normals
 // from the material's node graph.
+// `caustics_off`: K_CAUSTICS_NO_* bits that apply at this vertex (the ray
+// arrived by a diffuse bounce and the toggle is off). Reflective drops the
+// coat, metal and specular lobes and glass reflection; refractive drops
+// glass refraction. Layering weights stay as if the lobes were there, as in
+// Cycles' svm_node_closure_bsdf (__CAUSTICS_TRICKS__).
+// `w0`: the Principled weight (closure trees: mix weight times alpha), 1
+// otherwise. L may already hold closures of the material's tree; principled
+// extras (Oren-Nayar diffuse, thin walls) are appended.
+// `pass`: not a camera ray (bounce > 0, or a shadow ray): smooth thin walls
+// become K_CL_TRANSPARENT_PASS (svm_push_thin_glass).
 K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 wi, SvmNormals ov, K_OUT(Bsdf) b,
-                                 K_OUT(ClosureList) L)
+                                 K_OUT(ClosureList) L, uint caustics_off, float w0, bool pass)
 {
+    bool refl = !K_HAS(K_FEAT_CAUSTICS) || (caustics_off & K_CAUSTICS_NO_REFLECTIVE) == 0u;
+    bool refr = !K_HAS(K_FEAT_CAUSTICS) || (caustics_off & K_CAUSTICS_NO_REFRACTIVE) == 0u;
     const K_GLOBAL float* lut = sc.lut;
     bool multi = K_HAS(K_FEAT_MULTISCATTER) && (m.flags & K_MATF_MULTISCATTER) != 0u;
     b.coat = lobe_none();
@@ -233,6 +260,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     b.metal = lobe_none();
     b.glass = lobe_none();
     b.spec = lobe_none();
+    b.glass_refl = 1.0f;
     b.diffuse_weight = zero3();
     b.diffuse_sample_weight = 0.0f;
     b.N_smooth = s.ns;
@@ -244,8 +272,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     b.sss_aniso = 0.0f;
     b.sss_ior = 1.0f;
     b.sss_alpha = 1.0f;
-    b.sss_skin = 0u;
-    L.n = 0u;
+    b.sss_method = K_SSS_METHOD_RANDOM_WALK;
 
     float3 base = m.base_color.xyz;
     if (K_HAS(K_FEAT_TEX_BASE) && m.tex_base_color != K_NO_TEXTURE) {
@@ -303,13 +330,16 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     float3 Nv = maybe_valid_specular_N(s.ng, wi, N);
     b.N = N;
     b.Nv = Nv;
-    // Coat normal: the smooth normal under flakes, else the Principled normal.
-    float3 coat_N = flakes ? s.ns : N;
-    b.Nc = flakes ? maybe_valid_specular_N(s.ng, wi, coat_N) : Nv;
+    // Coat normal: Cycles links an unlinked Coat Normal socket to the
+    // geometry's normal (SocketType::LINK_NORMAL), so a bump or normal map
+    // on Normal leaves the coat smooth; flakes keep it smooth too. The sheen
+    // normal leans to it by the coat weight (Cycles' sheen_N).
+    float3 coat_N = s.ns;
     if (K_HAS(K_FEAT_SVM) && (ov.flags & K_SVMR_COAT_N) != 0u)
-        b.Nc = maybe_valid_specular_N(s.ng, wi, ov.coat_N);
+        coat_N = ov.coat_N;
+    b.Nc = maybe_valid_specular_N(s.ng, wi, coat_N);
     float coat_weight = max(m.coat_tint.w, 0.0f);
-    b.N_sheen = flakes ? normalize(N + (coat_N - N) * saturatef(coat_weight)) : N;
+    b.N_sheen = normalize(N + (coat_N - N) * saturatef(coat_weight));
 
     // Anisotropy (metal and specular; Cycles leaves glass isotropic) and
     // the thin film (metal, glass, specular).
@@ -332,7 +362,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     float film_ior = film > K_THIN_FILM_CUTOFF ? max(m.thin_film_ior, 1e-5f) : 0.0f;
     b.film_thickness = film;
 
-    float3 w = one3();
+    float3 w = make_float3(w0, w0, w0);
 
     // Sheen: the top layer.
     float sheen_weight = max(m.sheen_tint.w, 0.0f);
@@ -357,27 +387,30 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
         }
     }
 
-    // Coat (isotropic GGX, real Fresnel, always energy-compensated).
+    // Coat: Cycles 5.3's bsdf_coat_setup (closure/bsdf_microfacet.h):
+    // isotropic single-scattering GGX with real Fresnel (no energy
+    // compensation since 5.3), the tint at the viewing angle (OpenPBR
+    // slab_color_at_angle), and the layers below get
+    // clamp(w - (1 - tint (1 - albedo)) coat_weight w, 0, w).
     if (K_HAS(K_FEAT_COAT) && coat_weight > 1e-5f) {
         float coat_ior = max(m.coat_ior, 1.0f);
         float3 coat_tint = make_float3(max(m.coat_tint.x, 0.0f), max(m.coat_tint.y, 0.0f),
                                        max(m.coat_tint.z, 0.0f));
-        float cr = saturatef(m.coat_roughness);
-        Closure c = lobe_begin(w * coat_weight, K_CL_GGX, K_FR_DIELECTRIC, b.Nc, cr * cr, cr * cr, coat_ior);
-        if (c.sample_weight > 0.0f) {
-            float3 est = microfacet_estimate_albedo(lut, c, wi);
-            c.sample_weight *= avg3(est);
-            microfacet_preserve_energy(lut, c, wi, one3() * fresnel_dielectric_Fss(coat_ior));
-            w = layering_weight(c.weight * est, w);
-            b.coat = lobe_from_closure(c);
-        }
         if (!is_one3(coat_tint)) {
             float cosNI = dot(wi, b.Nc);
-            float cosNT = sqrt(1.0f - sqr(1.0f / coat_ior) * (1.0f - sqr(cosNI)));
-            float e = 1.0f / cosNT;
-            float3 tp = make_float3(pow(coat_tint.x, e), pow(coat_tint.y, e), pow(coat_tint.z, e));
-            w *= mix3(one3(), tp, coat_weight);
+            float e = coat_ior / sqrt(sqr(coat_ior) - (1.0f - sqr(cosNI)));
+            coat_tint = make_float3(pow(coat_tint.x, e), pow(coat_tint.y, e), pow(coat_tint.z, e));
         }
+        float cr = saturatef(m.coat_roughness);
+        float3 cw = w * coat_weight;
+        float3 albedo = zero3();
+        Closure c = lobe_begin(cw, K_CL_GGX, K_FR_DIELECTRIC, b.Nc, cr * cr, cr * cr, coat_ior);
+        if (c.sample_weight > 0.0f && refl) {
+            albedo = microfacet_estimate_albedo(lut, c, wi);
+            c.sample_weight *= avg3(albedo);
+            b.coat = lobe_from_closure(c);
+        }
+        w = layering_weight((one3() - coat_tint * (one3() - albedo)) * cw, w);
     }
 
     float3 emission = material_emission(sc, m, s.uv) * w;
@@ -388,7 +421,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
         c.T = b.T;
         c.film_thickness = film;
         c.film_ior = film_ior;
-        if (c.sample_weight > 0.0f) {
+        if (c.sample_weight > 0.0f && refl) {
             c.f0 = clamped_base;
             float3 tint = make_float3(min(spec_tint.x, 1.0f), min(spec_tint.y, 1.0f), min(spec_tint.z, 1.0f));
             c.b = is_one3(tint) ? zero3() : fresnel_f82tint_B(clamped_base, tint);
@@ -401,17 +434,36 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     }
 
     // Transmission: GGX glass with the real-Fresnel-remapped Schlick model.
-    if (K_HAS(K_FEAT_GLASS) && transmission > 1e-5f) {
+    bool thin_wall = K_HAS(K_FEAT_CL_EXTRA) && m.thin_wall != 0.0f;
+    if (K_HAS(K_FEAT_GLASS) && transmission > 1e-5f && thin_wall) {
+        // Thin Walled: Cycles' bsdf_thin_glass_setup, into the list.
+        if (refl || refr)
+            svm_push_thin_glass(lut, L, refl, refr, spec_tint, clamped_base, w * transmission, Nv, alpha, ior, film,
+                                film_ior, wi, pass);
+        w *= 1.0f - transmission;
+    } else if (K_HAS(K_FEAT_GLASS) && transmission > 1e-5f) {
         Closure c = lobe_begin(w * transmission, K_CL_GGX_GLASS, K_FR_SCHLICK_IOR, Nv, alpha, alpha,
                                s.backfacing ? 1.0f / ior : ior);
         c.film_thickness = film;
         c.film_ior = s.backfacing ? film_ior / ior : film_ior;
-        if (c.sample_weight > 0.0f) {
+        if (c.sample_weight > 0.0f && (refl || refr)) {
             c.f0 = saturate3(spec_tint * F0_from_ior(ior));
-            c.trans_tint = make_float3(sqrt(clamped_base.x), sqrt(clamped_base.y), sqrt(clamped_base.z));
+            c.trans_tint = refr ? make_float3(sqrt(clamped_base.x), sqrt(clamped_base.y), sqrt(clamped_base.z))
+                                : zero3();
+            c.refl_tint = refl ? 1.0f : 0.0f;
+            b.glass_refl = c.refl_tint;
             c.sample_weight *= avg3(microfacet_estimate_albedo(lut, c, wi));
-            if (multi)
-                microfacet_preserve_energy(lut, c, wi, c.trans_tint);
+            if (multi) {
+                // Cycles: the transmission tint, or for a purely reflective
+                // lobe the reflection's single-scatter Fresnel.
+                float3 Fss = c.trans_tint;
+                if (is_zero3(Fss)) {
+                    float F0r = F0_from_ior(c.ior);
+                    float sf = saturatef((fresnel_dielectric_Fss(c.ior) - F0r) / (1.0f - F0r));
+                    Fss = mix3(c.f0, one3(), sf) * c.refl_tint;
+                }
+                microfacet_preserve_energy(lut, c, wi, Fss);
+            }
             b.glass = lobe_from_closure(c);
         }
         w *= 1.0f - transmission;
@@ -426,7 +478,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
         if (ior < 1.0f)
             eta = 1.0f / eta;
     }
-    if (K_HAS(K_FEAT_SPECULAR) && (eta != 1.0f || film > K_THIN_FILM_CUTOFF)) {
+    if (K_HAS(K_FEAT_SPECULAR) && (eta != 1.0f || film > K_THIN_FILM_CUTOFF) && refl) {
         Closure c = lobe_begin(w, K_CL_GGX, K_FR_SCHLICK_IOR, Nv, ax, ay, eta);
         c.T = b.T;
         c.film_thickness = film;
@@ -440,7 +492,8 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
                 float sf = saturatef((fresnel_dielectric_Fss(eta) - F0r) / (1.0f - F0r));
                 microfacet_preserve_energy(lut, c, wi, mix3(c.f0, one3(), sf));
             }
-            w = layering_weight(c.weight * est, w);
+            // Cycles 5.3's closure_layer_albedo: weight * max(albedo).
+            w = layering_weight(c.weight * max3(est), w);
             b.spec = lobe_from_closure(c);
         }
     }
@@ -449,7 +502,12 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     // with a negligible radius stay diffuse (Cycles' bssrdf_setup).
     float sss_weight = K_HAS(K_FEAT_SSS) ? saturatef(m.subsurface.w) : 0.0f;
     float3 dw = base * w * (1.0f - sss_weight);
-    if (K_HAS(K_FEAT_SSS) && sss_weight > 1e-5f) {
+    if (K_HAS(K_FEAT_SSS) && sss_weight > 1e-5f && thin_wall) {
+        // Thin Walled: diffuse reflection and transmission (Cycles'
+        // bsdf_thin_subsurface_setup).
+        svm_push_thin_subsurface(L, clamped_base * w * sss_weight, N, m.subsurface_anisotropy,
+                                 saturatef(m.diffuse_roughness), clamped_base, wi);
+    } else if (K_HAS(K_FEAT_SSS) && sss_weight > 1e-5f) {
         float3 cw = clamped_base * w * sss_weight;
         if (lobe_alloc_weight(cw) > 0.0f) {
             float3 radius = make_float3(max(m.subsurface.x, 0.0f), max(m.subsurface.y, 0.0f),
@@ -462,24 +520,121 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
             dw += to_diffuse;
             if (channels > 0.0f) {
                 bool skin = m.subsurface_method == K_SSS_METHOD_SKIN;
+                bool legacy = m.subsurface_method == K_SSS_METHOD_LEGACY;
                 b.sss_weight = cw;
                 b.sss_sample_weight = fabs(avg3(cw)) * channels;
                 b.sss_albedo = clamped_base;
-                b.sss_skin = skin ? 1u : 0u;
-                b.sss_aniso = kclamp(m.subsurface_anisotropy, -0.99f, skin ? 0.9f : 0.99f);
+                b.sss_method = skin ? K_SSS_METHOD_SKIN : legacy ? K_SSS_METHOD_LEGACY : K_SSS_METHOD_RANDOM_WALK;
+                b.sss_aniso = kclamp(m.subsurface_anisotropy, -0.99f, skin || legacy ? 0.9f : 0.99f);
                 b.sss_ior = kclamp(skin ? m.subsurface_ior : eta, 1.01f, 3.8f);
                 b.sss_alpha = skin ? 1.0f : alpha;
-                b.sss_radius = skin ? bssrdf_skin_radius(radius, clamped_base, b.sss_ior) : radius;
+                b.sss_radius = skin ? bssrdf_skin_radius(radius, clamped_base, b.sss_ior)
+                             : legacy ? bssrdf_burley_radius(radius) : radius;
+                if (K_HAS(K_FEAT_BURLEY) && m.subsurface_method == K_SSS_METHOD_BURLEY) {
+                    b.sss_method = K_SSS_METHOD_BURLEY;
+                    b.sss_radius = bssrdf_burley_radius(radius);
+                }
             }
         }
     }
 
-    // Diffuse (Lambert; base colour unclamped above).
+    // Diffuse (Lambert; base colour unclamped above), or with a diffuse
+    // roughness Oren-Nayar, in the list.
+    float diffuse_roughness = K_HAS(K_FEAT_CL_EXTRA) ? saturatef(m.diffuse_roughness) : 0.0f;
+    if (K_HAS(K_FEAT_CL_EXTRA) && diffuse_roughness >= 1e-5f) {
+        bsdf_push(L, closure_oren_nayar(dw, N, diffuse_roughness, base, wi));
+        dw = zero3();
+    }
     b.diffuse_sample_weight = lobe_alloc_weight(dw);
     b.diffuse_weight = dw;
     if (K_HAS(K_FEAT_CLOSURE_LIST) && (m.flags & K_MATF_CLOSURE_LIST) != 0u)
         bsdf_move_lobes_to_list(b, L);
     return emission;
+}
+
+// Transmittance of the surface for a shadow ray: 1 - alpha, or for a
+// closure tree its transparent closures (Cycles' closure_transparent_extinction;
+// Ray Portals block shadows), plus, for K_MATF_THIN_GLASS, smooth thin walls
+// (Cycles 5.3 makes them Transparent off camera rays). Runs the graph only
+// when K_MATF_SVM_ALPHA or K_MATF_THIN_GLASS.
+// sp: the shadow ray (K_LP_SHADOW) and its segment length.
+K_INLINE float3 material_transmittance_at(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp)
+{
+    KMaterial m = sc.materials[s.material];
+    bool thin = K_HAS(K_FEAT_CL_EXTRA) && K_HAS(K_FEAT_GLASS) && (m.flags & K_MATF_THIN_GLASS) != 0u;
+    SvmNormals n = svm_normals_none();
+    ClosureList L;
+    L.n = 0u;
+    float3 T = zero3();
+    float w0 = 1.0f;
+    if (K_HAS(K_FEAT_SVM) && (m.flags & K_MATF_SVM) != 0u && ((m.flags & K_MATF_SVM_ALPHA) != 0u || thin)) {
+        SvmClosureOut co;
+        m = material_eval_call(KG_ARGS, cam, s, wi, sp, n, co, L);
+        if (material_is_closure_tree(m)) {
+            if (!is_zero3(co.portal))
+                return zero3();
+            float a = material_alpha(sc, m, s.uv);
+            T = co.transparent + one3() * (co.pw * (1.0f - a));
+            w0 = co.pw * a;
+            thin = thin && w0 > 0.0f;
+        } else {
+            float t = 1.0f - material_alpha(sc, m, s.uv);
+            T = make_float3(t, t, t);
+            w0 = 1.0f - t;
+        }
+    } else {
+        float t = 1.0f - material_alpha(sc, m, s.uv);
+        T = make_float3(t, t, t);
+        w0 = 1.0f - t;
+    }
+    if (thin && w0 > 0.0f) {
+        Bsdf b;
+        uint n0 = L.n;
+        principled_setup(sc, m, s, wi, n, b, L, 0u, w0, true);
+        for (uint k = n0; k < L.n; k++)
+            if (L.cl[k].type == K_CL_TRANSPARENT_PASS)
+                T += L.cl[k].weight;
+    }
+    return T;
+}
+
+// The Subsurface Scattering node's BSSRDF (Cycles' bssrdf_setup) in the
+// fixed subsurface lobe, when the Principled BSDF has none; channels with
+// a negligible radius become Lambert.
+K_INLINE void svm_subsurface_setup(SvmClosureOut co, K_OUT(Bsdf) b, K_OUT(ClosureList) L, bool principled)
+{
+    if (!K_HAS(K_FEAT_SSS) || b.sss_sample_weight > 0.0f)
+        return;
+    float3 cw = co.sss_weight;
+    if (!(lobe_alloc_weight(cw) > 0.0f))
+        return;
+    float3 radius = co.sss_radius;
+    float3 to_diffuse = zero3();
+    float channels = 3.0f;
+    if (radius.x < K_SSS_MIN_RADIUS) { to_diffuse.x = cw.x; cw.x = 0.0f; radius.x = 0.0f; channels -= 1.0f; }
+    if (radius.y < K_SSS_MIN_RADIUS) { to_diffuse.y = cw.y; cw.y = 0.0f; radius.y = 0.0f; channels -= 1.0f; }
+    if (radius.z < K_SSS_MIN_RADIUS) { to_diffuse.z = cw.z; cw.z = 0.0f; radius.z = 0.0f; channels -= 1.0f; }
+    if (channels < 3.0f)
+        bsdf_push(L, svm_closure_lambert(to_diffuse, co.sss_N, K_CL_LAMBERT));
+    if (channels > 0.0f) {
+        bool skin = co.sss_method == K_SSS_METHOD_SKIN;
+        bool legacy = co.sss_method == K_SSS_METHOD_LEGACY;
+        b.sss_weight = cw;
+        b.sss_sample_weight = fabs(avg3(cw)) * channels;
+        b.sss_albedo = co.sss_albedo;
+        b.sss_method = skin ? K_SSS_METHOD_SKIN : legacy ? K_SSS_METHOD_LEGACY : K_SSS_METHOD_RANDOM_WALK;
+        b.sss_aniso = kclamp(co.sss_aniso, -0.99f, co.sss_method == K_SSS_METHOD_RANDOM_WALK ? 0.99f : 0.9f);
+        b.sss_ior = kclamp(co.sss_ior, 1.01f, 3.8f);
+        b.sss_alpha = skin ? 1.0f : co.sss_alpha;
+        b.sss_radius = skin ? bssrdf_skin_radius(radius, co.sss_albedo, b.sss_ior)
+                     : legacy ? bssrdf_burley_radius(radius) : radius;
+        if (K_HAS(K_FEAT_BURLEY) && co.sss_method == K_SSS_METHOD_BURLEY) {
+            b.sss_method = K_SSS_METHOD_BURLEY;
+            b.sss_radius = bssrdf_burley_radius(radius);
+        }
+        if (!principled) // the walk enters along b.Nv
+            b.Nv = co.sss_N;
+    }
 }
 
 // The exit vertex of a subsurface walk: a white Lambert surface (Cycles'
@@ -493,6 +648,7 @@ K_INLINE void subsurface_exit_setup(KernelScene sc, KMaterial m, Surface s, floa
     b.metal = lobe_none();
     b.glass = lobe_none();
     b.spec = lobe_none();
+    b.glass_refl = 1.0f;
     b.T = zero3();
     b.film_thickness = 0.0f;
     b.lut = sc.lut;
@@ -505,7 +661,7 @@ K_INLINE void subsurface_exit_setup(KernelScene sc, KMaterial m, Surface s, floa
     b.sss_aniso = 0.0f;
     b.sss_ior = 1.0f;
     b.sss_alpha = 1.0f;
-    b.sss_skin = 0u;
+    b.sss_method = K_SSS_METHOD_RANDOM_WALK;
     L.n = 0u;
     float3 N = s.ns;
     if (K_HAS(K_FEAT_TEX_NORMAL) && m.tex_normal != K_NO_TEXTURE)

@@ -1,9 +1,9 @@
-// helios-denoise: runs a HELIOS denoiser (film/denoise.h) on EXR files.
+// parhelion-denoise: runs a PARHELION denoiser (film/denoise.h) on EXR files.
 //
-//   helios-denoise in.exr out.exr [--denoiser NAME]
-//       in.exr as HELIOS or Blender writes it with denoising passes:
+//   parhelion-denoise in.exr out.exr [--denoiser NAME]
+//       in.exr as PARHELION or Blender writes it with denoising passes:
 //       R, G, B (or "Combined.*"), "Denoising Albedo.*", "Denoising Normal.*"
-//   helios-denoise --color c.exr [--albedo a.exr] [--normal n.exr] --output o.exr [--denoiser NAME]
+//   parhelion-denoise --color c.exr [--albedo a.exr] [--normal n.exr] --output o.exr [--denoiser NAME]
 //       separate RGB files (the layout `--denoiser cmd:` hands to a command)
 //
 // The default denoiser is oidn. metalfx needs the camera, which EXR files
@@ -15,13 +15,13 @@
 #include <cstdio>
 #include <string>
 
-using namespace helios;
+using namespace parhelion;
 using kernel::float3;
 
 static void usage()
 {
-    std::fprintf(stderr, "usage: helios-denoise in.exr out.exr [--denoiser NAME]\n"
-                         "       helios-denoise --color c.exr [--albedo a.exr] [--normal n.exr] --output o.exr "
+    std::fprintf(stderr, "usage: parhelion-denoise in.exr out.exr [--denoiser NAME]\n"
+                         "       parhelion-denoise --color c.exr [--albedo a.exr] [--normal n.exr] --output o.exr "
                          "[--denoiser NAME]\n"
                          "NAME: oidn[:path] (default), plugin:lib.dylib, cmd:command\n");
 }
@@ -112,7 +112,7 @@ int main(int argc, char** argv)
         return 2;
     }
     if (spec == "metalfx") {
-        std::fprintf(stderr, "metalfx needs the camera; use helios --denoiser metalfx\n");
+        std::fprintf(stderr, "metalfx needs the camera; use parhelion --denoiser metalfx\n");
         return 2;
     }
     std::string err;
