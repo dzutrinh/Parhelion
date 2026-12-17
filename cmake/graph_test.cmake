@@ -1,4 +1,4 @@
-# M5 step 1 (docs/PLAN.md 3.10): materials built from the manifest's node
+# M5 step 1: materials built from the manifest's node
 # graphs must equal the glTF + manifest ones, and render the same image.
 #   1. parhelion --materials compare: no graph material may differ.
 #   2. 16 spp with --materials gltf and --materials graph-or-glTF (auto):

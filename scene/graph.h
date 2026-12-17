@@ -1,7 +1,6 @@
 #pragma once
 
-// Shader node graphs exported from Blender (tools/export_scene.py; format in
-// docs/PLAN.md 3.10). M5 step 1: graphs are parsed, and a graph that is a
+// Shader node graphs exported from Blender (tools/export_scene.py). M5 step 1: graphs are parsed, and a graph that is a
 // Principled BSDF with the textures the fixed path supports becomes a
 // Material (principled_from_graph). Other graphs wait for the interpreter.
 

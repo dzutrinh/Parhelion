@@ -109,13 +109,15 @@ struct MeshTime {
     uint on;
 };
 
-K_INLINE MeshTime mesh_time(KernelScene sc, KMesh mesh, uint m, float time)
+// mesh_time_flags: from the mesh's flags alone, for Metal intersection
+// functions (their library has no feature function constants).
+K_INLINE MeshTime mesh_time_flags(KernelScene sc, KMesh mesh, uint m, float time)
 {
     MeshTime mt;
     mt.a = mt.b = mt.na = mt.nb = 0u;
     mt.t = 0.0f;
     mt.on = 0u;
-    if (!K_HAS2(K_FEAT2_MOTION) || (mesh.flags & K_MESH_MOTION) == 0u)
+    if ((mesh.flags & K_MESH_MOTION) == 0u)
         return mt;
     const uint first = sc.mesh_motion[m * 4u], n = sc.mesh_motion[m * 4u + 1u];
     const uint nv = sc.mesh_motion[m * 4u + 2u], nrm = sc.mesh_motion[m * 4u + 3u];
@@ -131,6 +133,13 @@ K_INLINE MeshTime mesh_time(KernelScene sc, KMesh mesh, uint m, float time)
     mt.nb = mt.na + nv;
     mt.on = 1u;
     return mt;
+}
+
+K_INLINE MeshTime mesh_time(KernelScene sc, KMesh mesh, uint m, float time)
+{
+    if (!K_HAS2(K_FEAT2_MOTION))
+        mesh.flags &= ~K_MESH_MOTION;
+    return mesh_time_flags(sc, mesh, m, time);
 }
 
 // Cycles' motion_triangle_vertices: linear between the two steps.
@@ -159,6 +168,15 @@ K_INLINE float4 curve_key_at(KernelScene sc, MeshTime mt, uint i)
     if (mt.on == 0u)
         return sc.positions[i];
     return sc.motion_verts[mt.a + i] * (1.0f - mt.t) + sc.motion_verts[mt.b + i] * mt.t;
+}
+
+// A point of a K_MESH_POINTS mesh (centre, radius in w) at a ray's time:
+// Cycles' motion_point, linear between the two steps around it. `m` is the
+// mesh's index, `i` the point's index in KernelScene::positions.
+// The motion library's k_isect_point passes flags_only (no feature constants there).
+K_INLINE float4 point_at(KernelScene sc, KMesh mesh, uint m, float time, uint i, bool flags_only = false)
+{
+    return curve_key_at(sc, flags_only ? mesh_time_flags(sc, mesh, m, time) : mesh_time(sc, mesh, m, time), i);
 }
 
 // The four control points of the segment starting at key k0 (Metal's
@@ -270,7 +288,7 @@ K_INLINE Surface surface_from_curve_hit(KernelScene sc, Hit h, float3 ro, float3
 K_INLINE Surface surface_from_point_hit(KernelScene sc, Hit h, float3 ro, float3 rd, KInstance inst, KMesh mesh)
 {
     uint prim = mesh.first_triangle + h.prim;
-    float4 c = sc.positions[mesh.first_vertex + sc.indices[prim * 3u]];
+    float4 c = point_at(sc, mesh, inst.mesh, h.time, mesh.first_vertex + sc.indices[prim * 3u]);
     Surface s;
     s.curve = false;
     s.p = ro + rd * h.t;

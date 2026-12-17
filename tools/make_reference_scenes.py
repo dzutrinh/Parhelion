@@ -97,6 +97,10 @@ SCENES = {
     "rtiow_cover": dict(res=(960, 540), samples=2048, export_lights=True, export_tangents=False),
     "rtnw_final": dict(res=(800, 800), samples=4096, export_lights=True, export_tangents=False,
                        volume_bounces=8),
+    # The book's scene as written: the orange sphere moving (+30 in x over the shutter) and the
+    # global mist; through the .blend path (glTF carries no object motion)
+    "rtnw_final_motion": dict(res=(800, 800), samples=4096, export_lights=True, export_tangents=False,
+                              volume_bounces=8, motion_blur=True),
     "rtrol_cornell": dict(res=(600, 600), samples=4096, export_lights=True, export_tangents=False),
     # Caustics (docs/PLAN.md 3.11): one scene, each variant with one of Cycles' caustics controls.
     "caustics": dict(res=(640, 480), samples=2048, export_lights=True, export_tangents=False),
@@ -4757,11 +4761,14 @@ def textured(name, fname, **over):
     return m
 
 
-def build_rtnw_final():
+def build_rtnw_final(book=False):
     """Book 2's final scene in cm: 400 random-height green ground boxes, a ceiling area light, an
     orange sphere (static: no motion blur), glass and rough metal spheres, a glass sphere filled
     with a blue scattering medium, a textured planet and marble sphere, and a rotated cluster
-    of 1000 small white spheres. Black world."""
+    of 1000 small white spheres. Black world. book: as the book's final_scene, the orange
+    sphere moves from center1 to center1 + (30, 0, 0) over the shutter (time 0 to 1: frames
+    0.5 to 1.5, a 1-frame shutter around frame 1) and a mist fills a sphere of radius 5000 at
+    the origin (constant_medium density 1e-4, white; no surface)."""
     sc = new_empty_file()
     MAT_RECORDS.clear(); LIGHT_RECORDS.clear()
     S = 0.01
@@ -4780,7 +4787,16 @@ def build_rtnw_final():
          (123 * S, 554 * S, 412 * S)]
     add_mesh_object(sc, "Light", [oriented(q, (0, -1, 0))], lamp)
     orange, _ = principled("Orange", Base_Color=(0.7, 0.3, 0.1), **RT_LAM)
-    add_bm(sc, "Orange", sphere_bm((400 * S, 400 * S, 200 * S), 50 * S, 64, 32), orange)
+    ob = add_bm(sc, "Orange", sphere_bm((400 * S, 400 * S, 200 * S), 50 * S, 64, 32), orange)
+    if book:   # linear keys: center1 at frame 0.5, center1 + 30 at frame 1.5
+        for f in (0, 2):
+            ob.location = gl2bl(((f - 0.5) * 30 * S, 0.0, 0.0))
+            ob.keyframe_insert("location", frame=f)
+        for fc in ob.animation_data.action.layers[0].strips[0].channelbags[0].fcurves:
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
+        mist = volume_material("Mist", color=(1.0, 1.0, 1.0), density=1e-4 / S)
+        add_bm(sc, "Mist", sphere_bm((0.0, 0.0, 0.0), 5000 * S, 64, 32), mist)
     glass, _ = principled("Glass", **RT_GLASS)
     add_bm(sc, "Glass", sphere_bm((260 * S, 150 * S, 45 * S), 50 * S, 64, 32), glass)
     rough, _ = principled("RoughMetal", **rt_metal((0.8, 0.8, 0.9), 1.0))
@@ -4809,12 +4825,15 @@ def build_rtnw_final():
     add_camera(sc, (478 * S, 278 * S, -600 * S), (278 * S, 278 * S, 0), 40.0)
     black_world(sc)
     zero_terminator_offsets(sc)
+    sc.frame_set(1)
+    omitted = ["earthmap.jpg and Perlin noise (generated PNGs instead)"]
+    if not book:
+        omitted = ["motion blur", "global fog sphere (r 5000, density 1e-4)"] + omitted
     return sc, dict(hdri=None, world_color=[0.0, 0.0, 0.0], world_strength=0.0,
                     materials_note="Principled BSDF (GGX) as in rtiow_cover; Principled Volume medium "
                                    "inside a glass sphere (parhelion_volume)",
                     extra=dict(source="Ray Tracing: The Next Week, final scene (CC0)", textures=tex,
-                               omitted=["motion blur", "global fog sphere (r 5000, density 1e-4)",
-                                        "earthmap.jpg and Perlin noise (generated PNGs instead)"]))
+                               omitted=omitted))
 
 
 def build_rtrol_cornell():
@@ -5329,6 +5348,7 @@ def all_builders():
             "nodes_volumes": build_nodes_volumes,
             "lights_sized": build_lights_sized,
             "rtiow_cover": build_rtiow_cover, "rtnw_final": build_rtnw_final,
+            "rtnw_final_motion": lambda: build_rtnw_final(True),
             "rtrol_cornell": build_rtrol_cornell, "dof": build_dof, "dof_blades": lambda: build_dof(True),
             "production_nodes": build_production_nodes}
 
@@ -5357,6 +5377,9 @@ def main():
             sc.cycles.volume_bounces = cfg.get("volume_bounces", 0)
             for k, v in cfg.get("cycles", {}).items():   # caustics controls (docs/PLAN.md 3.11)
                 setattr(sc.cycles, k, v)
+            if cfg.get("motion_blur"):   # after configure_cycles, which turns it off
+                sc.render.use_motion_blur = True
+                sc.render.motion_blur_shutter = 1.0
             save_blend(sc, name)
             print("@@BLEND", name, BLEND_DIR / f"{name}.blend")
         return
@@ -5373,6 +5396,9 @@ def main():
         sc.cycles.volume_bounces = cfg.get("volume_bounces", 0)
         for k, v in cfg.get("cycles", {}).items():   # caustics controls (docs/PLAN.md 3.11)
             setattr(sc.cycles, k, v)
+        if cfg.get("motion_blur"):   # after configure_cycles, which turns it off
+            sc.render.use_motion_blur = True
+            sc.render.motion_blur_shutter = 1.0
         save_blend(sc, name)
         glb = OUT / f"{name}.glb"
         newer = cfg.get("export_lights", False)

@@ -1,4 +1,4 @@
-# M5 step 3 (docs/PLAN.md 3.10): materials compiled to SVM bytecode render the
+# M5 step 3: materials compiled to SVM bytecode render the
 # image of the fixed Principled path. 16 spp with --materials svm (bytecode
 # first) and the default (fixed path first); max abs difference MAX_ABS.
 set(PREFIX ${CMAKE_CURRENT_BINARY_DIR}/svm_${SCENE})

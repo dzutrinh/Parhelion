@@ -49,6 +49,8 @@ Scenes (docs/PLAN.md 3.14):
   motion_curves deformation motion blur on Curves objects: swaying strands, strands growing in
                 radius (Geometry Nodes driven by the frame), and swaying strands with deformation off.
   motion_points point clouds under object motion blur: sliding, spinning and still clouds.
+  motion_points_deform point clouds under deformation motion blur (Geometry Nodes on the frame):
+                sliding points, points growing in radius, sliding points with Deformation off.
   vector_displacement  Vector Displacement node: tangent, object and world space.
   displacement  true displacement: Displacement Only (diced and plain meshes), and Both.
   subdivision_adaptive  Cycles' adaptive subdivision: Catmull-Clark with UVs and creases, Simple.
@@ -699,6 +701,76 @@ def build_motion_points():
     keys(disc, "rotation_euler", [(math.radians(90), 0, 0), (math.radians(90), math.radians(60), 0)])
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.45, location=(0.3, 1.6, -0.45))
     points(bpy.context.object, 0.1, (0.2, 0.75, 0.25))
+    bpy.ops.object.light_add(type="SUN", location=(0, 0, 5), rotation=(math.radians(30), math.radians(20), 0))
+    bpy.context.object.data.energy = 2.5
+    bpy.context.object.data.angle = math.radians(10)
+    world(sc, (0.25, 0.28, 0.32))
+    bpy.ops.object.camera_add(location=(0, -7.5, 4.0), rotation=(math.radians(62), 0, 0))
+    sc.camera = bpy.context.object
+    sc.camera.data.lens = 32.0
+    sc.frame_set(1)
+    finish(sc, (320, 200), 1024)   # turns motion blur off: set it after
+    sc.render.use_motion_blur = True
+    sc.render.motion_blur_shutter = 1.0
+    return sc
+
+
+def build_motion_points_deform():
+    """Point clouds under deformation motion blur (Cycles' export_pointcloud_motion, motion
+    bounding boxes and motion_point; shutter 1 frame around frame 1, camera still), Geometry
+    Nodes driven by the frame: a grid of points sliding sideways, a ring of points growing in
+    radius, and the sliding grid with Deformation off (sharp)."""
+    sc = mrs.new_empty_file()
+    bpy.ops.mesh.primitive_plane_add(size=14, location=(0, 0, -1.0))
+    bpy.context.object.data.materials.append(material("Floor", (0.8, 0.8, 0.8)))
+
+    def cloud(ob, color, slide, grow, deform=True):
+        m = bpy.data.materials.new(f"Points{ob.name}")
+        b = m.node_tree.nodes["Principled BSDF"]
+        b.inputs["Base Color"].default_value = (*color, 1)
+        b.inputs["Roughness"].default_value = 0.4
+        ng = bpy.data.node_groups.new(f"Deform{ob.name}", "GeometryNodeTree")
+        ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+        ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        n, ln = ng.nodes, ng.links
+        gi, go = n.new("NodeGroupInput"), n.new("NodeGroupOutput")
+        frame = n.new("GeometryNodeInputSceneTime").outputs["Frame"]
+        mp = n.new("GeometryNodeMeshToPoints")
+        mp.inputs["Radius"].default_value = 0.07
+        ln.new(gi.outputs[0], mp.inputs["Mesh"])
+        geo = mp.outputs[0]
+        if slide:
+            mul = n.new("ShaderNodeVectorMath")
+            mul.operation = "SCALE"
+            mul.inputs[0].default_value = (0.9, 0.0, 0.0)
+            ln.new(frame, mul.inputs["Scale"])
+            sp = n.new("GeometryNodeSetPosition")
+            ln.new(geo, sp.inputs["Geometry"])
+            ln.new(mul.outputs[0], sp.inputs["Offset"])
+            geo = sp.outputs[0]
+        if grow:
+            r = n.new("ShaderNodeMath")
+            r.operation = "MULTIPLY_ADD"
+            r.inputs[1].default_value = 0.05
+            r.inputs[2].default_value = 0.03
+            ln.new(frame, r.inputs[0])
+            spr = n.new("GeometryNodeSetPointRadius")
+            ln.new(geo, spr.inputs["Points"])
+            ln.new(r.outputs[0], spr.inputs["Radius"])
+            geo = spr.outputs[0]
+        sm = n.new("GeometryNodeSetMaterial")
+        sm.inputs["Material"].default_value = m
+        ln.new(geo, sm.inputs["Geometry"])
+        ln.new(sm.outputs[0], go.inputs[0])
+        ob.modifiers.new("GN", "NODES").node_group = ng
+        ob.cycles.use_deform_motion = deform
+
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=6, y_subdivisions=6, size=1.4, location=(-2.6, -0.2, -0.6))
+    cloud(bpy.context.object, (0.85, 0.2, 0.1), slide=True, grow=False)
+    bpy.ops.mesh.primitive_circle_add(vertices=20, radius=0.8, location=(1.4, 0.0, -0.5))
+    cloud(bpy.context.object, (0.1, 0.35, 0.9), slide=False, grow=True)
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=6, y_subdivisions=6, size=1.4, location=(-2.6, 2.0, -0.6))
+    cloud(bpy.context.object, (0.2, 0.75, 0.25), slide=True, grow=False, deform=False)
     bpy.ops.object.light_add(type="SUN", location=(0, 0, 5), rotation=(math.radians(30), math.radians(20), 0))
     bpy.context.object.data.energy = 2.5
     bpy.context.object.data.angle = math.radians(10)
@@ -3675,6 +3747,7 @@ BUILDERS = {
     "displacement": build_displacement,
     "vector_displacement": build_vector_displacement,
     "motion_points": build_motion_points,
+    "motion_points_deform": build_motion_points_deform,
     "particle_hair": build_particle_hair,
     "particle_hair_thick": lambda: build_particle_hair("THICK"),
 }

@@ -362,6 +362,12 @@ struct KLight {
 #define K_LTREE_WIDE 4u    // type bit: theta_o + theta_e > pi
 #define K_LTREE_E_BELOW_O 8u // type bit: theta_e < theta_o
 #define K_LTREE_MAX_LEAF 32u
+// Light linking (Cycles' specialized light trees, scene/light.cpp): a node of
+// a light set's tree whose parent was dropped (it had one child with lights
+// of the set) skips that parent's bit of the emitters' bit trails, as
+// Cycles' bit_skip. Bits 16 to 23 of KLightTreeNode::type.
+#define K_LTREE_SKIP_SHIFT 16u
+#define K_LTREE_ALL 0xFFFFFFFFu // no light set: the whole tree
 
 struct KLightTreeNode {
     float4 bbox_min; // w = energy (irradiance at unit distance, summed)
@@ -386,7 +392,9 @@ struct KLightTreeEmitter {
     float spot_smooth; // spot: blend width in cosine
     uint bit_trail;    // path from the root: bit d set = right child at depth d
     uint flags;        // K_LTREE_WIDE, K_LTREE_E_BELOW_O | light type << 8
-    uint pad[3];
+    uint sets_lo;      // light linking: the receiver light sets it lights (bit = set; all ones if not linked)
+    uint sets_hi;
+    uint pad;
 };
 
 // Thin lens (Cycles' depth of field) in the w components, filled by the
@@ -512,7 +520,7 @@ struct KernelParams {
     uint adaptive;           // 1: adaptive sampling; pixels come from the active list
     uint has_volumes;        // some material has K_MATF_VOLUME
     uint max_volume_bounces; // Cycles semantics (kernel/volume.h)
-    // Cycles' caustics controls (docs/PLAN.md 3.11), read under K_FEAT_CAUSTICS.
+    // Cycles' caustics controls, read under K_FEAT_CAUSTICS.
     uint caustics;           // K_CAUSTICS_NO_* bits; 0 = both kinds on (Cycles' default)
     float filter_glossy;     // 1 / Filter Glossy; 0 = off
     float clamp_direct;      // Clamp Direct; 0 = off

@@ -1,6 +1,6 @@
 #pragma once
 
-// Node graph -> shader bytecode (M5, docs/PLAN.md 3.10). The bytecode format
+// Node graph -> shader bytecode (M5). The bytecode format
 // is in kernel/svm/types.h; kernel/svm/svm.h runs it. Node semantics follow
 // Cycles 5.2 (scene/shader_nodes.cpp, scene/shader_graph.cpp; Apache-2.0):
 // implicit socket conversions, the default texture coordinates of

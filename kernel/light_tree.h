@@ -282,12 +282,27 @@ K_INLINE LtreeRef ltree_ref(KernelScene sc, uint node)
     return r;
 }
 
+// Light linking: the root of light set `set`'s tree (K_LTREE_ALL: the
+// whole tree, node 0), and the bits of the bit trails a node skips.
+K_INLINE uint ltree_root(KernelScene sc, uint set) { return set == K_LTREE_ALL ? 0u : sc.light_set_roots[set]; }
+K_INLINE uint ltree_skip(KernelScene sc, uint node) { return (sc.light_nodes[node].type >> K_LTREE_SKIP_SHIFT) & 0xFFu; }
+
 // Item k of a node: emitter first + k of a leaf, or child k (0 left,
-// 1 right) of an inner node.
+// 1 right) of an inner node. A leaf of a light set's tree spans its first
+// to last emitter of the set; the others between have no importance.
 K_INLINE void ltree_item_importance(KernelScene sc, LtreeRef n, uint k, float3 P, float3 N, float t, bool seg,
-                                    bool has_transmission, K_OUT(float) max_importance, K_OUT(float) min_importance)
+                                    bool has_transmission, uint set, K_OUT(float) max_importance,
+                                    K_OUT(float) min_importance)
 {
     uint idx = n.leaf ? n.first + k : (k == 0u ? n.first : n.right);
+    if (n.leaf && set != K_LTREE_ALL) {
+        KLightTreeEmitter e = sc.light_emitters[idx];
+        if ((((set < 32u ? e.sets_lo : e.sets_hi) >> (set & 31u)) & 1u) == 0u) {
+            max_importance = 0.0f;
+            min_importance = 0.0f;
+            return;
+        }
+    }
     ltree_importance_at(sc, n.leaf, idx, P, N, t, seg, has_transmission, max_importance, min_importance);
 }
 
@@ -323,7 +338,7 @@ K_INLINE void ltree_reservoir(int current, float weight, K_OUT(int) selected, K_
 // one pass; the fallback needs a second. Returns -1 if no item matters;
 // multiplies pdf by the choice's probability.
 K_INLINE int ltree_choose(KernelScene sc, LtreeRef n, float3 P, float3 N, float t, bool seg, bool has_transmission,
-                          K_OUT(float) u, K_OUT(float) pdf)
+                          uint set, K_OUT(float) u, K_OUT(float) pdf)
 {
     uint count = n.count;
     bool sample_max = u > 0.5f;
@@ -347,7 +362,7 @@ K_INLINE int ltree_choose(KernelScene sc, LtreeRef n, float3 P, float3 N, float 
         }
         uint k = s < count ? s : s - count;
         float imp_max, imp_min;
-        ltree_item_importance(sc, n, k, P, N, t, seg, has_transmission, imp_max, imp_min);
+        ltree_item_importance(sc, n, k, P, N, t, seg, has_transmission, set, imp_max, imp_min);
         if (s < count)
             has_importance |= (imp_max > 0.0f ? 1u : 0u) << k;
         float w_res = uniform ? (imp_max > 0.0f ? 1.0f : 0.0f) : (sample_max ? imp_max : imp_min);
@@ -371,14 +386,14 @@ K_INLINE int ltree_choose(KernelScene sc, LtreeRef n, float3 P, float3 N, float 
 
 // Probability that ltree_choose picks item `target` of node n.
 K_INLINE float ltree_item_probability(KernelScene sc, LtreeRef n, uint target, float3 P, float3 N, float t,
-                                      bool seg, bool has_transmission)
+                                      bool seg, bool has_transmission, uint set)
 {
     uint count = n.count;
     float t_max = 0.0f, t_min = 0.0f, total_max = 0.0f, total_min = 0.0f;
     uint num_has = 0u;
     for (uint k = 0u; k < count; k++) {
         float mx, mn;
-        ltree_item_importance(sc, n, k, P, N, t, seg, has_transmission, mx, mn);
+        ltree_item_importance(sc, n, k, P, N, t, seg, has_transmission, set, mx, mn);
         num_has += mx > 0.0f ? 1u : 0u;
         if (k == target) {
             t_max = mx;
@@ -393,16 +408,17 @@ K_INLINE float ltree_item_probability(KernelScene sc, LtreeRef n, uint target, f
 }
 
 // Picks a light for shading point P with normal N (facing the incoming
-// ray); `has_transmission`: the BSDF also transmits. Returns false if no
-// light can contribute.
+// ray); `has_transmission`: the BSDF also transmits; `set`: the receiver
+// light set (light linking), whose tree is walked, else K_LTREE_ALL.
+// Returns false if no light can contribute.
 K_INLINE bool ltree_sample(KernelScene sc, float u, float3 P, float3 N, float t, bool seg, bool has_transmission,
-                           K_OUT(uint) light, K_OUT(float) pdf)
+                           uint set, K_OUT(uint) light, K_OUT(float) pdf)
 {
     pdf = 1.0f;
-    uint node = 0u;
+    uint node = ltree_root(sc, set);
     for (uint depth = 0u; depth < 64u; depth++) {
         LtreeRef n = ltree_ref(sc, node);
-        int k = ltree_choose(sc, n, P, N, t, seg, has_transmission, u, pdf);
+        int k = ltree_choose(sc, n, P, N, t, seg, has_transmission, set, u, pdf);
         if (k < 0)
             return false;
         if (n.leaf) {
@@ -414,19 +430,24 @@ K_INLINE bool ltree_sample(KernelScene sc, float u, float3 P, float3 N, float t,
     return false;
 }
 
-// Probability that ltree_sample(P, N, t, seg, has_transmission) picks light
-// `target`.
-K_INLINE float ltree_pdf(KernelScene sc, float3 P, float3 N, float t, bool seg, bool has_transmission, uint target)
+// Probability that ltree_sample(P, N, t, seg, has_transmission, set) picks
+// light `target`.
+K_INLINE float ltree_pdf(KernelScene sc, float3 P, float3 N, float t, bool seg, bool has_transmission, uint set,
+                         uint target)
 {
     uint trail = sc.light_emitters[target].bit_trail;
     float pdf = 1.0f;
-    uint node = 0u;
+    uint node = ltree_root(sc, set);
     for (uint depth = 0u; depth < 64u; depth++) {
+        if (set != K_LTREE_ALL)
+            trail >>= ltree_skip(sc, node);
         LtreeRef n = ltree_ref(sc, node);
         bool leaf = n.leaf;
         uint k = leaf ? target - n.first : (trail & 1u);
+        if (leaf && k >= n.count)
+            return 0.0f; // not in this set's tree
         trail >>= 1u;
-        pdf *= ltree_item_probability(sc, n, k, P, N, t, seg, has_transmission);
+        pdf *= ltree_item_probability(sc, n, k, P, N, t, seg, has_transmission, set);
         if (leaf || pdf == 0.0f)
             return pdf;
         node = k == 0u ? n.first : n.right;

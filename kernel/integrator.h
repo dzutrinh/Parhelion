@@ -189,7 +189,7 @@ K_INLINE bool use_light_tree_segment(KernelParams kp) { return K_HAS(K_FEAT_LIGH
 // segment of that length in a medium, and the light tree picks for the
 // whole segment (Cycles' light_sample_from_volume_segment).
 K_INLINE uint select_light(KernelScene sc, KernelParams kp, float3 p, float3 n, bool transmits, float u0,
-                           K_OUT(float) p_select, float seg_t = 0.0f)
+                           K_OUT(float) p_select, uint set, float seg_t = 0.0f)
 {
     p_select = 0.0f;
     if (kp.num_lights == 0u || (K_HAS(K_FEAT_ENV) && u0 < kp.env_select_prob))
@@ -198,7 +198,7 @@ K_INLINE uint select_light(KernelScene sc, KernelParams kp, float3 p, float3 n, 
     uint li;
     float p_light;
     if (seg_t > 0.0f ? use_light_tree_segment(kp) : use_light_tree(kp)) {
-        if (!ltree_sample(sc, us, p, n, seg_t, seg_t > 0.0f, transmits, li, p_light))
+        if (!ltree_sample(sc, us, p, n, seg_t, seg_t > 0.0f, transmits, set, li, p_light))
             return K_NO_LIGHT;
     } else {
         li = cdf_search(sc.light_cdf, kp.num_lights, us);
@@ -1015,6 +1015,12 @@ K_INLINE uint link_receiver(KernelScene sc, KernelParams kp, uint inst)
 {
     return K_HAS2(K_FEAT2_LINKING) && (kp.linking & K_LINK_LIGHT) != 0u ? sc.inst_link[inst].sets & 0xFFu : 0u;
 }
+// The light tree to sample for receiver light set `receiver` (ltree_root):
+// that set's own with light linking (Cycles' specialized light trees).
+K_INLINE uint ltree_set(KernelParams kp, uint receiver)
+{
+    return K_HAS2(K_FEAT2_LINKING) && (kp.linking & K_LINK_LIGHT) != 0u ? receiver : K_LTREE_ALL;
+}
 K_INLINE bool light_link_match(KernelScene sc, KernelParams kp, uint receiver_set, uint emitter)
 {
     if (!K_HAS2(K_FEAT2_LINKING) || (kp.linking & K_LINK_LIGHT) == 0u || emitter == K_NO_LIGHT)
@@ -1467,7 +1473,7 @@ K_INLINE bool volume_scatter(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, fl
             // sum unbiased whatever picked the light.
             float p_mis = ls.pdf;
             if (vn.light != K_NO_LIGHT && vn.p_select > 0.0f) {
-                float p_point = use_light_tree(kp) ? ltree_pdf(sc, vn.p, -ps.rd, 0.0f, false, true, vn.light)
+                float p_point = use_light_tree(kp) ? ltree_pdf(sc, vn.p, -ps.rd, 0.0f, false, true, ltree_set(kp, 0u), vn.light)
                                                    : sc.light_cdf[vn.light + 1u] - sc.light_cdf[vn.light];
                 p_mis *= (1.0f - kp.env_select_prob) * p_point / vn.p_select;
             }
@@ -1773,7 +1779,7 @@ K_INLINE VolDirect vol_direct_setup(KernelParams kp, KG_PARAMS, PathState ps, fl
     // here: its graph evaluation would be inlined once more.
     if (kp.env_width > 0u || kp.num_lights > 0u) {
         vn.ul = path_rng_3d(kp, ps, path_vol_dim(ps, K_DIM_VOL_LIGHT));
-        vn.light = select_light(sc, kp, o, d, true, vn.ul.x, vn.p_select, max(L, 1e-6f));
+        vn.light = select_light(sc, kp, o, d, true, vn.ul.x, vn.p_select, ltree_set(kp, 0u), max(L, 1e-6f));
         // Light linking: media receive as the default set (Cycles: the volume's object; the
         // world's is 0). A rejected light is no sample, which keeps the estimate unbiased.
         if (K_HAS2(K_FEAT2_LINKING) && !light_link_match(sc, kp, 0u, light_emitter(sc, vn.light)))
@@ -2309,7 +2315,7 @@ K_INLINE bool lamp_next(KernelScene sc, KernelParams kp, PathState ps, uint skip
 K_INLINE float lamp_select_pdf(KernelScene sc, KernelParams kp, PathState ps, uint li)
 {
     float p_light = use_light_tree(kp) ? ltree_pdf(sc, ps.mis_origin, oct_unpack(ps.mis_n), 0.0f, false,
-                                                   (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, li)
+                                                   (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, ltree_set(kp, ps.link), li)
                                        : sc.light_cdf[li + 1u] - sc.light_cdf[li];
     return (1.0f - kp.env_select_prob) * p_light;
 }
@@ -2426,8 +2432,7 @@ K_INLINE float3 shadow_transmittance_volumes(KG_PARAMS, Camera cam, ShadowRay sh
 // Keeping the node interpreter out of the kernel that loops over ray
 // queries is also what keeps Metal compiling it right: built for Amy's
 // feature set, the single k_wf_shadow (traversal and interpreter inlined in
-// one loop) tinted the shadows of alpha hair cards (docs/PLAN.md,
-// "Wavefront shadows: split").
+// one loop) tinted the shadows of alpha hair cards.
 struct ShadowWalk {
     float3 o;     // where the next segment starts
     float tmax;   // what is left of the ray
@@ -2890,7 +2895,8 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
         u0 = ul.x;
         u1 = ul.y;
         u2 = ul.z;
-        light = select_light(sc, kp, s.p, s.ns, transmits, u0, p_select);
+        light = select_light(sc, kp, s.p, s.ns, transmits, u0, p_select,
+                             ltree_set(kp, link_receiver(sc, kp, hit.instance)));
         // Baking without direct light (Cycles' FILTER_CLOSURE_DIRECT_LIGHT): none where it starts.
         if (K_HAS2(K_FEAT2_BAKE) && (kp.bake_filter & K_BAKE_NO_DIRECT) != 0u && ps.bounce == 0u)
             light = K_NO_LIGHT;
@@ -2956,7 +2962,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
                     float3 d = s.p - ps.mis_origin;
                     float p_light = use_light_tree(kp)
                                         ? ltree_pdf(sc, ps.mis_origin, oct_unpack(ps.mis_n), 0.0f, false,
-                                                    (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, li)
+                                                    (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, ltree_set(kp, ps.link), li)
                                         : sc.light_cdf[li + 1u] - sc.light_cdf[li];
                     float p_select = (1.0f - kp.env_select_prob) * p_light;
                     w = mis_power(ps.prev_pdf, light_pdf(p_select, tarea, dot(d, d), fabs(dot(s.ng, ps.rd))));
@@ -3524,7 +3530,7 @@ K_INLINE ShadowRay shadow_link_pass(KG_PARAMS, KernelParams kp, PathState ps)
             if (tri_light_emits(sc.lights[li], te1, te2, -ps.rd)) {
                 float3 d = s.p - ps.mis_origin;
                 float p_light = use_light_tree(kp) ? ltree_pdf(sc, ps.mis_origin, oct_unpack(ps.mis_n), 0.0f, false,
-                                                               (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, li)
+                                                               (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, ltree_set(kp, ps.link), li)
                                                    : sc.light_cdf[li + 1u] - sc.light_cdf[li];
                 float p_select = (1.0f - kp.env_select_prob) * p_light;
                 le *= mis_power(ps.prev_pdf, light_pdf(p_select, tarea, dot(d, d), fabs(dot(s.ng, ps.rd))));

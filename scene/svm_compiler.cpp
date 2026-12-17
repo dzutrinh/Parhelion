@@ -1088,7 +1088,7 @@ uint32_t Compiler::image_texture(const ShaderNode& n, uint32_t& flags, bool& is_
     } else if (!data && cs.rfind("Linear", 0) != 0) {
         throw CompileError("image '" + im["name"].str() + "' is in colour space " + cs);
     } else if (!data && cs != "Linear Rec.709" && cs != "Linear") {
-        // Cycles converts to scene linear through OCIO (docs/PLAN.md 3.15 CA7).
+        // Cycles converts to scene linear through OCIO.
         add_note(in_.notes, "image '" + im["name"].str() + "' is in " + cs +
                                 "; read as Linear Rec.709 (no gamut conversion yet)");
     }
@@ -1562,7 +1562,7 @@ static float3 rec709_to_xyz(const float* rgb)
 // precompute is scene/sky.cpp, the kernel kernel/svm/sky.h. Multiple
 // Scattering uses the table the exporter baked from Cycles itself
 // (props "cycles_bake", tools/export_scene.py bake_sky), or without one the
-// fitted approximation (docs/PLAN.md, step 8b).
+// fitted approximation.
 void Compiler::node_sky(const ShaderNode& n)
 {
     auto num = [&](const char* k, float d) {

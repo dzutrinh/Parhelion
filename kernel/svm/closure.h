@@ -1,4 +1,4 @@
-// Closure nodes of a shader graph (M5 step 4, docs/PLAN.md 3.10): Diffuse,
+// Closure nodes of a shader graph (M5 step 4): Diffuse,
 // Translucent, Transparent, Glossy, Refraction, Glass, Metallic, Toon,
 // Sheen, Subsurface Scattering, Emission, Background, Holdout and Ray
 // Portal BSDFs, plus the Principled BSDF's weight in a tree of Mix and Add

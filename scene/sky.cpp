@@ -18,7 +18,7 @@
 // (Mie) along the view ray, attenuated on the way in and out, in 21
 // wavelengths from 380 to 780 nm, then CIE 1931 XYZ. Layer profiles,
 // coefficients, step counts and the LUT layout were measured on Cycles 5.3
-// renders (docs/PLAN.md): Rayleigh 8 km and Mie 1.2 km scale heights, ozone
+// renders: Rayleigh 8 km and Mie 1.2 km scale heights, ozone
 // a 10-25-40 km tent, Cornette-Shanks Mie phase g = 0.76, 32 view steps, a
 // 6360 km Earth in a 6420 km atmosphere, Planck 5778 K sunlight. The ozone
 // absorption spectrum is a fit to those renders.
@@ -253,7 +253,7 @@ void single_scattering(const SkySingleScattering& p, V3 cam, V3 dir, V3 sun, dou
     spectrum_to_xyz(spec, xyz);
 }
 
-// ---- Multiple Scattering (an approximation; docs/PLAN.md, step 8b)
+// ---- Multiple Scattering (an approximation)
 //
 // After S. Hillaire, "A Scalable and Production Ready Sky and Atmosphere
 // Rendering Technique" (EGSR 2020): a transmittance table, and a 32 x 32
@@ -266,7 +266,7 @@ void single_scattering(const SkySingleScattering& p, V3 cam, V3 dir, V3 sun, dou
 // to Cycles renders (in linear RGB, low suns weighted up) instead of read
 // from it, so it matches Cycles only approximately: about 4-10% rms on
 // everyday skies, 15-25% in very thin air, at 20 km and above, or with the
-// sun below the horizon (docs/PLAN.md, step 8b).
+// sun below the horizon.
 
 constexpr double kMsAtmosphereRadius = 6460e3;
 constexpr double kMsMaxAltitude = 100e3;

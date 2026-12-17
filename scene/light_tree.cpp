@@ -89,6 +89,7 @@ struct Box {
 
 struct Emitter {
     uint32_t light; // index into the input lights
+    uint64_t sets = ~uint64_t(0); // receiver light sets it lights
     Box box;        // local lights only
     float3 centroid;
     Cone cone;
@@ -135,12 +136,30 @@ uint32_t ceil_log2(uint32_t n)
     return n <= 1 ? 0u : 32u - uint32_t(std::countl_zero(n - 1));
 }
 
+kernel::KLightTreeNode node_from_bound(const Bound& b, uint32_t n, bool distant)
+{
+    kernel::KLightTreeNode node{};
+    float3 lo = b.box.valid() ? b.box.lo : float3{0, 0, 0};
+    float3 hi = b.box.valid() ? b.box.hi : float3{0, 0, 0};
+    node.bbox_min = float4{lo.x, lo.y, lo.z, b.energy};
+    node.bbox_max = float4{hi.x, hi.y, hi.z, b.cone.theta_o};
+    node.axis = float4{b.cone.axis.x, b.cone.axis.y, b.cone.axis.z, b.cone.theta_e};
+    node.num_emitters = n;
+    uint32_t cone_flags;
+    node.trig = cone_trig(b.cone.theta_o, b.cone.theta_e, cone_flags);
+    node.type = (distant ? K_LTREE_DISTANT : 0u) | cone_flags;
+    return node;
+}
+
 class Builder {
 public:
     std::vector<Emitter> em;
     std::vector<kernel::KLightTreeNode> nodes;
     std::vector<kernel::KLightTreeEmitter> out_emitters;
     std::vector<uint32_t> order; // output emitter -> input light
+    std::vector<Emitter> out_em; // parallel to out_emitters
+    std::vector<Bound> bounds;   // per node of the whole tree
+    std::vector<uint64_t> sets_any, sets_all; // per node: sets some / all of its lights light
 
     // Builds the subtree over em[begin, end) and returns its node index.
     uint32_t build(uint32_t begin, uint32_t end, uint32_t depth, uint32_t trail, bool distant)
@@ -148,19 +167,20 @@ public:
         uint32_t index = uint32_t(nodes.size());
         nodes.push_back({});
         Bound b;
-        for (uint32_t i = begin; i < end; i++)
+        uint64_t any = 0, all = ~uint64_t(0);
+        for (uint32_t i = begin; i < end; i++) {
             b.add(em[i]);
+            any |= em[i].sets;
+            all &= em[i].sets;
+        }
         uint32_t n = end - begin;
-        kernel::KLightTreeNode node{};
-        float3 lo = b.box.valid() ? b.box.lo : float3{0, 0, 0};
-        float3 hi = b.box.valid() ? b.box.hi : float3{0, 0, 0};
-        node.bbox_min = float4{lo.x, lo.y, lo.z, b.energy};
-        node.bbox_max = float4{hi.x, hi.y, hi.z, b.cone.theta_o};
-        node.axis = float4{b.cone.axis.x, b.cone.axis.y, b.cone.axis.z, b.cone.theta_e};
-        node.num_emitters = n;
-        uint32_t cone_flags;
-        node.trig = cone_trig(b.cone.theta_o, b.cone.theta_e, cone_flags);
-        node.type = (distant ? K_LTREE_DISTANT : 0u) | cone_flags;
+        kernel::KLightTreeNode node = node_from_bound(b, n, distant);
+        bounds.resize(nodes.size());
+        sets_any.resize(nodes.size());
+        sets_all.resize(nodes.size());
+        bounds[index] = b;
+        sets_any[index] = any;
+        sets_all[index] = all;
 
         // Leaves hold at most K_LTREE_MAX_LEAF; past the depth budget for
         // the remaining emitters, split at the median.
@@ -181,7 +201,10 @@ public:
                 k.trig = cone_trig(e.point ? 0.0f : e.cone.theta_o, e.cone.theta_e, k.flags);
                 k.flags |= uint32_t(e.type) << 8;
                 k.bit_trail = trail;
+                k.sets_lo = uint32_t(e.sets);
+                k.sets_hi = uint32_t(e.sets >> 32);
                 out_emitters.push_back(k);
+                out_em.push_back(e);
                 order.push_back(e.light);
             }
             nodes[index] = node;
@@ -195,6 +218,64 @@ public:
         node.right = right;
         nodes[index] = node;
         return index;
+    }
+
+    // Light set `set`'s tree under node `orig` of the whole tree (Cycles'
+    // light_tree_specialize_nodes_flatten): its node index and bounds.
+    // can_share: a subtree whose lights all light the set is the whole
+    // tree's own (not for a node that will skip its parent's bit).
+    std::pair<uint32_t, Bound> specialize(uint32_t orig, uint32_t set, bool root, bool can_share = true)
+    {
+        const uint64_t mask = uint64_t(1) << set;
+        const kernel::KLightTreeNode on = nodes[orig];
+        const bool distant = (on.type & K_LTREE_DISTANT) != 0u;
+        if (root && (sets_any[orig] & mask) == 0) {
+            kernel::KLightTreeNode empty{};
+            empty.type = K_LTREE_LEAF;
+            nodes.push_back(empty);
+            return {uint32_t(nodes.size() - 1), Bound{}};
+        }
+        if ((sets_all[orig] & mask) != 0) {
+            if (can_share)
+                return {orig, bounds[orig]};
+            nodes.push_back(on); // a copy whose skip may change
+            return {uint32_t(nodes.size() - 1), bounds[orig]};
+        }
+        if ((on.type & K_LTREE_LEAF) != 0u) {
+            uint32_t first = UINT32_MAX, last = 0;
+            Bound b;
+            for (uint32_t i = on.first; i < on.first + on.num_emitters; i++)
+                if ((out_em[i].sets & mask) != 0) {
+                    first = std::min(first, i);
+                    last = i;
+                    b.add(out_em[i]);
+                }
+            kernel::KLightTreeNode node = node_from_bound(b, last - first + 1, distant);
+            node.type |= K_LTREE_LEAF;
+            node.first = first;
+            nodes.push_back(node);
+            return {uint32_t(nodes.size() - 1), b};
+        }
+        const uint32_t left = on.first, right = on.right;
+        const bool has_l = (sets_any[left] & mask) != 0, has_r = (sets_any[right] & mask) != 0;
+        if (has_l != has_r) {
+            auto [only, b] = specialize(has_l ? left : right, set, false, false);
+            const uint32_t skip = ((nodes[only].type >> K_LTREE_SKIP_SHIFT) & 0xFFu) + 1u;
+            nodes[only].type = (nodes[only].type & ~(0xFFu << K_LTREE_SKIP_SHIFT)) | (skip << K_LTREE_SKIP_SHIFT);
+            return {only, b};
+        }
+        const uint32_t index = uint32_t(nodes.size());
+        nodes.push_back({});
+        auto [li, lb] = specialize(left, set, false);
+        auto [ri, rb] = specialize(right, set, false);
+        Bound b = lb;
+        b.add(rb);
+        const uint32_t n = nodes[li].num_emitters + nodes[ri].num_emitters;
+        kernel::KLightTreeNode node = node_from_bound(b, std::max(n, 2u), distant);
+        node.first = li;
+        node.right = ri;
+        nodes[index] = node;
+        return {index, b};
     }
 
 private:
@@ -268,7 +349,7 @@ private:
 
 } // namespace
 
-LightTree build_light_tree(std::vector<kernel::KLight>& lights)
+LightTree build_light_tree(std::vector<kernel::KLight>& lights, const std::vector<uint64_t>& sets, uint64_t receivers)
 {
     LightTree tree;
     if (lights.empty())
@@ -284,6 +365,8 @@ LightTree build_light_tree(std::vector<kernel::KLight>& lights)
         Emitter e;
         e.light = i;
         e.type = type;
+        if (i < sets.size())
+            e.sets = sets[i];
         e.cone.empty = false;
         float3 p0{l.p0.x, l.p0.y, l.p0.z};
         float3 emission{l.emission.x, l.emission.y, l.emission.z};
@@ -351,8 +434,22 @@ LightTree build_light_tree(std::vector<kernel::KLight>& lights)
         root.first = b.build(0, nl, 1, 0u, false);
         root.right = b.build(nl, n, 1, 1u, true);
         b.nodes[0] = root;
+        // The root's own bounds are never read; its light sets are.
+        b.bounds.resize(b.nodes.size());
+        b.sets_any.resize(b.nodes.size());
+        b.sets_all.resize(b.nodes.size());
+        b.bounds[0] = b.bounds[root.first];
+        b.bounds[0].add(b.bounds[root.right]);
+        b.sets_any[0] = b.sets_any[root.first] | b.sets_any[root.right];
+        b.sets_all[0] = b.sets_all[root.first] & b.sets_all[root.right];
     } else {
         b.build(0, n, 0, 0u, nl == 0);
+    }
+    if (receivers != 0) {
+        tree.set_roots.assign(64, 0u);
+        for (uint32_t s = 0; s < 64; s++)
+            if ((receivers >> s) & 1u)
+                tree.set_roots[s] = b.specialize(0, s, true).first;
     }
 
     std::vector<kernel::KLight> reordered(lights.size());

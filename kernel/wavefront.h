@@ -1,4 +1,4 @@
-// Wavefront integrator (MSL only; docs/PLAN.md 3.4). The path stages of
+// Wavefront integrator (MSL only). The path stages of
 // integrator.h run as separate dispatches over queues of path indices:
 //
 //   k_wf_init                    one path per (pixel, sample) in the pool

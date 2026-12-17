@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 project(parhelion VERSION 0.1.0 LANGUAGES CXX OBJCXX)
 
 if(NOT APPLE OR NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
-  message(FATAL_ERROR "PARHELION targets Apple Silicon macOS only (docs/PLAN.md, D3).")
+  message(FATAL_ERROR "PARHELION targets Apple Silicon macOS only.")
 endif()
 
 option(PARHELION_VIEWER "Build the SDL3 viewer" ON)
@@ -191,7 +191,7 @@ file(GLOB BLENDER_PYTHON /Applications/Blender.app/Contents/Resources/*/python/b
 if(BLENDER_PYTHON)
   list(GET BLENDER_PYTHON 0 BLENDER_PYTHON)
   add_test(NAME analysis_selftest COMMAND ${BLENDER_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/analysis.py selftest)
-  # The render server (docs/PLAN.md 3.14 step 2): a glTF manifest, and a .blend
+  # The render server: a glTF manifest, and a .blend
   # through the direct export (step 1).
   foreach(case "cornell|--manifest|${SCENES}/cornell.json|--spp|64|--resolution-percentage|25"
                "blend_nodes_textures|${SCENES}/blend/nodes_textures.blend|--spp|16|--resolution-percentage|25")
@@ -206,7 +206,7 @@ if(BLENDER_PYTHON)
 endif()
 
 # Cycles references (tests/scenes, built by tools/make_reference_scenes.py).
-# Thresholds: docs/PLAN.md section 5.1. The tests render at half size against
+# The tests render at half size against
 # <scene>_cycles_half.exr (tools/make_test_references.py, rerun after a
 # reference changes); the full-size references stay for the benchmarks.
 # `dense` is noisy per sample (caustics through glass in a closed room), so
@@ -225,14 +225,14 @@ endif()
 # nodes_context (M5 step 6): 0.40% (block; PARHELION is 0.27% from itself).
 # nodes_world (M5 step 7): 0.06% (block).
 # nodes_volumes (M5 step 7): dense media at 1024 spp; the block error is the
-# noise (PARHELION is 3.5% from itself, as from Cycles); each medium's mean is
-# checked in docs/PLAN.md.
+# noise (PARHELION is 3.5% from itself, as from Cycles); each medium's mean was
+# checked separately.
 # lights_sized (M5 step 8): lights with a size, spread, IES profile or node
-# graph; each light alone is within 1.1% (block) of Cycles (docs/PLAN.md).
+# graph; each light alone is within 1.1% (block) of Cycles.
 # nodes_sky (M5 sky step): Preetham and Single Scattering skies, spheres lit
-# by a sky with a sun disc (docs/PLAN.md).
+# by a sky with a sun disc.
 # nodes_sky_ms (step 8b): Multiple Scattering, from the sky table and sun disc
-# the exporter bakes from Cycles itself (docs/PLAN.md): 0.03% mean, 0.09% block.
+# the exporter bakes from Cycles itself: 0.03% mean, 0.09% block.
 # production_nodes (step 9): a node-heavy still, every material a procedural graph.
 foreach(scene cornell hdri_spheres material_grid textures lights dense advanced sheen carpaint subsurface
               many_lights volumes volume_grid nodes_inputs nodes_closures nodes_textures nodes_context
@@ -264,7 +264,7 @@ foreach(scene cornell hdri_spheres material_grid textures lights dense advanced 
       -P ${CMAKE_SOURCE_DIR}/cmake/cycles_test.cmake)
 endforeach()
 
-# Third-party demo scenes (tools/make_demo_scenes.py, docs/scene-sources.md).
+# Third-party demo scenes (tools/make_demo_scenes.py).
 # bmw27 and classroom are converted but wait for the shader nodes of M5 steps 4-8.
 # .blend input through headless Blender (app/blend.h): the exported scene must
 # match the same scene's Cycles reference. nodes_sky, nodes_sky_ms, nodes_world:
@@ -276,7 +276,15 @@ foreach(scene hdri_spheres caustics_clamp nodes_sky nodes_sky_ms nodes_world)
                    -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
 endforeach()
 
-# Caustics controls (docs/PLAN.md 3.11): one scene, each variant with one of
+# The Next Week's final scene as the book has it (tools/make_reference_scenes.py
+# rtnw_final_motion): the moving orange sphere under a 1-frame shutter and the
+# global mist; slow (4096 spp of volumes).
+add_test(NAME blend_rtnw_final_motion
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=rtnw_final_motion -DMAX_BLOCK=0.01
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+
+# Caustics controls: one scene, each variant with one of
 # Cycles' controls set in its manifest. The base scene's block error is
 # firefly noise from the caustics themselves.
 foreach(scene caustics caustics_filter caustics_clamp caustics_off caustics_norefl)
@@ -290,7 +298,7 @@ foreach(scene caustics caustics_filter caustics_clamp caustics_off caustics_nore
                    -P ${CMAKE_SOURCE_DIR}/cmake/cycles_test.cmake)
 endforeach()
 
-# Depth of field (docs/PLAN.md 3.12): thin lens with a round aperture; with
+# Depth of field: thin lens with a round aperture; with
 # blades, rotation, aperture ratio and a focus object. Also through the .blend
 # wrapper, which reads the lens from the camera.
 foreach(scene dof dof_blades)
@@ -322,7 +330,7 @@ foreach(scene pano_equirect pano_equidistant pano_equisolid pano_polynomial pano
               pano_cylindrical pano_dof pano_clip ortho ortho_fit ortho_dof clip_persp light_nomis
               cam_shift cam_shift_ortho cam_pixel_aspect dof_bone motion motion_rolling
               particle_hair ca1_lights terminator film_world simplify film_alpha ray_visibility
-              motion_object motion_deform motion_curves motion_particle_hair generated_orco points motion_points subdivision_adaptive displacement vector_displacement hair_huang hair_huang_ribbons eevee_nodes image_sources node_inlining material_settings attribute_types
+              motion_object motion_deform motion_curves motion_particle_hair generated_orco points motion_points motion_points_deform subdivision_adaptive displacement vector_displacement hair_huang hair_huang_ribbons eevee_nodes image_sources node_inlining material_settings attribute_types
               volume_objects shadow_catcher shadow_catcher_alpha
               dispersion instancer_info texture_mapping image_tiles image_colorspaces emission_sampling world_volume world_volume_graph
               light_linking shadow_linking fast_gi fast_gi_add world_override environment_off
@@ -441,7 +449,7 @@ add_test(NAME blend_subdivision_adaptive_no_opensubdiv
                  -DSCENES=${SCENES} -DSCENE=subdivision_adaptive -DNO_OPENSUBDIV=ON -DMAX_BLOCK=0.005
                  -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
 
-# The Blender add-on (docs/PLAN.md 3.14 step 3, cmake/addon_test.cmake): the blend_
+# The Blender add-on: the blend_
 # scenes rendered by `blender -b -E PARHELION` must be the CLI's images and passes;
 # addon_animation: -a over two frames of a moving camera, and a cancelled render;
 # addon_region: a render region, cropped and pasted, is the whole frame's pixels.
@@ -460,7 +468,7 @@ if(EXISTS /Applications/Blender.app/Contents/MacOS/Blender)
                      -DMODE=${mode} -DMAX_BLOCK=0.005
                      -P ${CMAKE_SOURCE_DIR}/cmake/addon_test.cmake)
   endforeach()
-  # The viewport's update path (docs/PLAN.md 3.14 step 4, tools/viewport_test.py): camera,
+  # The viewport's update path: camera,
   # transform, mesh and material edits and a resize, each the image a fresh server gives,
   # with unchanged meshes neither exported, read nor rebuilt again.
   add_test(NAME viewport_nodes_textures
@@ -595,7 +603,7 @@ endforeach()
 # Heterogeneous media (volume stage B): the two kernels round a few
 # operations differently, which flips tracking decisions (majorant cell,
 # real or null collision) in about 1% of pixels. Both match Cycles
-# (docs/PLAN.md 3.4.1); the limits stay far below 16 spp noise.
+#; the limits stay far below 16 spp noise.
 foreach(scene cornell material_grid textures lights dense advanced sheen carpaint subsurface volumes volume_grid
               production nodes_world nodes_sky nodes_sky_ms nodes_volumes lights_sized production_nodes)
   set(wf_tolerance "")
@@ -669,7 +677,7 @@ set_tests_properties(production PROPERTIES SKIP_RETURN_CODE 77)
 # at 1024 spp, the add-on runs through Blender (addon_hdri_spheres stays as their
 # smoke test) and the coffee maker demo. The per-batch run is `ctest -j1 -LE slow`;
 # run them (`ctest -j1 -L slow`) when their area changes and at milestones.
-set(PARHELION_SLOW_TESTS pipeline_archive production cycles_demo_coffee_maker)
+set(PARHELION_SLOW_TESTS pipeline_archive production cycles_demo_coffee_maker blend_rtnw_final_motion)
 if(BLENDER)
   list(APPEND PARHELION_SLOW_TESTS addon_caustics_clamp addon_nodes_sky addon_nodes_sky_ms addon_nodes_world
        addon_dof_blades addon_animation addon_region)

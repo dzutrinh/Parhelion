@@ -75,6 +75,11 @@ struct Input {
     bool use_camera = true;   // Cycles' SUBDIVISION_ADAPTIVE_SPACE_PIXEL
     simd_float4x4 objecttoworld;
     std::vector<Attribute> attributes;
+    // Deformation motion blur: the cage at each motion step (verts.size()
+    // each). The dicing follows `verts`; every step is evaluated with the
+    // same patches at the same (u, v), as Cycles' motion position attribute
+    // (subd/interpolation.cpp).
+    std::vector<std::vector<float3>> motion_verts;
 };
 
 // The diced mesh: vertices shared between triangles, three corners per
@@ -87,6 +92,7 @@ struct Output {
     std::vector<int> tri_face;
     std::vector<uint8_t> tri_smooth;
     std::vector<std::vector<float>> attributes; // as Input::attributes, resized for the domain
+    std::vector<std::vector<float3>> motion_P, motion_N; // per Input::motion_verts step, as P and N
 };
 
 // Cycles' Mesh::tessellate. camera: the dicing camera (used when

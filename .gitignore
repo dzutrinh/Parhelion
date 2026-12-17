@@ -6,7 +6,7 @@ cmake-build-*/
 compile_commands.json
 .cache/
 
-# Render outputs (README examples live in docs/images/ and are kept)
+# Render outputs (README examples live in images/ and are kept)
 /*.png
 /*.exr
 /*.jpg
@@ -26,6 +26,6 @@ diff*.png
 __pycache__/
 *.pyc
 
-# Third-party demo scenes as downloaded (docs/scene-sources.md); converted
+# Third-party demo scenes as downloaded; converted
 # scenes go to tests/scenes/
 external/

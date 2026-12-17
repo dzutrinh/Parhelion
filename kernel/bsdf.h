@@ -1,5 +1,4 @@
-// BSDF closures, ported from Cycles 5.2 and updated to 5.3 (docs/PLAN.md
-// D20; closure/bsdf_microfacet.h,
+// BSDF closures, ported from Cycles 5.2 and updated to 5.3 (closure/bsdf_microfacet.h,
 // bsdf_diffuse.h, bsdf_util.h, bsdf.h) so that PARHELION converges to the same
 // images. Conventions as in Cycles:
 //   wi  points towards the viewer (previous vertex), wo towards the light;
@@ -54,7 +53,7 @@ K_NAMESPACE_BEGIN
 // so its evaluation is specialised and lobes a scene lacks compile out.
 // Other closures (node graphs, M5) go into Bsdf's closure list, compiled in
 // only with K_FEAT_CLOSURE_LIST. Moving all lobes to the list cost 11 to
-// 43% on the reference scenes (docs/PLAN.md, M5 step 2), so the fixed
+// 43% on the reference scenes, so the fixed
 // lobes stay. Reflection tint is always 1 in Principled and is not stored.
 struct Closure {
     float3 weight;

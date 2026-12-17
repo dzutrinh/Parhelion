@@ -5,7 +5,7 @@
 // Cycles' sheen LTC table, copied unchanged from Blender 5.2
 // intern/cycles/scene/shader.tables (table_sheen_ltc), downloaded 10-Dec-2026
 // from projects.blender.org (blender-v5.2-release) with the owner's
-// permission (docs/PLAN.md D14). Licensed under the Apache License 2.0:
+// permission. Licensed under the Apache License 2.0:
 // https://www.apache.org/licenses/LICENSE-2.0
 //
 // The fit is from Zeltner, Burley and Chiang, "Practical Multiple-Scattering

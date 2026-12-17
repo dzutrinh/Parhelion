@@ -1,5 +1,5 @@
 # Renders tests/scenes/${SCENE}.json with PARHELION and compares it with the
-# Cycles reference. Thresholds: docs/PLAN.md section 5.1. Both at half size
+# Cycles reference. Both at half size
 # (--resolution-percentage 50, ${SCENE}_cycles_half.exr from
 # tools/make_test_references.py): the same samples per pixel, so the 16x16
 # block metric has the full-size noise floor at a quarter of the cost.

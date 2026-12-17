@@ -1,4 +1,4 @@
-// Render passes besides Combined (docs/PLAN.md section 3.8).
+// Render passes besides Combined.
 //
 // Data passes follow Cycles' definitions (kernel/film/data_passes.h):
 //   Depth    camera-space z of the first surface, sample 0 only; 0 in the

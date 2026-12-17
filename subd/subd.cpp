@@ -155,37 +155,49 @@ struct OsdData {
     std::unique_ptr<Far::PatchTable> patch_table;
     std::unique_ptr<Far::PatchMap> patch_map;
     std::vector<OsdValue<3>> refined_verts;
+    std::vector<std::vector<OsdValue<3>>> motion_refined; // Input::motion_verts, refined as refined_verts
     void build(OsdMesh& osd_mesh);
+    void refine(const std::vector<float3>& verts, std::vector<OsdValue<3>>& dst) const;
 };
+
+// The limit surface of `verts` (OsdData::refine) on a patch.
+void osd_eval(const OsdData& osd_data, const std::vector<OsdValue<3>>& verts, int patch_index, float u, float v,
+              float3* P, float3* dPdu, float3* dPdv, float3* N);
 
 struct OsdPatch final : Patch {
     const OsdData& osd_data;
     explicit OsdPatch(const OsdData& data) : osd_data(data) {}
     void eval(float3* P, float3* dPdu, float3* dPdv, float3* N, float u, float v) const override
     {
-        const Far::PatchTable::PatchHandle& handle = *osd_data.patch_map->FindPatch(patch_index, double(u), double(v));
-        float p_weights[20], du_weights[20], dv_weights[20];
-        osd_data.patch_table->EvaluateBasis(handle, u, v, p_weights, du_weights, dv_weights);
-        const Far::ConstIndexArray cv = osd_data.patch_table->GetPatchVertices(handle);
-        if (P)
-            *P = float3{0, 0, 0};
-        float3 du{0, 0, 0}, dv{0, 0, 0};
-        for (int i = 0; i < cv.size(); i++) {
-            const float* pv = osd_data.refined_verts[cv[i]].value;
-            const float3 p{pv[0], pv[1], pv[2]};
-            if (P)
-                *P += p * p_weights[i];
-            du += p * du_weights[i];
-            dv += p * dv_weights[i];
-        }
-        if (dPdu)
-            *dPdu = du;
-        if (dPdv)
-            *dPdv = dv;
-        if (N)
-            *N = safe_normalize_fallback(cross(du, dv), float3{0, 0, 1});
+        osd_eval(osd_data, osd_data.refined_verts, patch_index, u, v, P, dPdu, dPdv, N);
     }
 };
+
+void osd_eval(const OsdData& osd_data, const std::vector<OsdValue<3>>& verts, int patch_index, float u, float v,
+              float3* P, float3* dPdu, float3* dPdv, float3* N)
+{
+    const Far::PatchTable::PatchHandle& handle = *osd_data.patch_map->FindPatch(patch_index, double(u), double(v));
+    float p_weights[20], du_weights[20], dv_weights[20];
+    osd_data.patch_table->EvaluateBasis(handle, u, v, p_weights, du_weights, dv_weights);
+    const Far::ConstIndexArray cv = osd_data.patch_table->GetPatchVertices(handle);
+    if (P)
+        *P = float3{0, 0, 0};
+    float3 du{0, 0, 0}, dv{0, 0, 0};
+    for (int i = 0; i < cv.size(); i++) {
+        const float* pv = verts[size_t(cv[i])].value;
+        const float3 p{pv[0], pv[1], pv[2]};
+        if (P)
+            *P += p * p_weights[i];
+        du += p * du_weights[i];
+        dv += p * dv_weights[i];
+    }
+    if (dPdu)
+        *dPdu = du;
+    if (dPdv)
+        *dPdv = dv;
+    if (N)
+        *N = safe_normalize_fallback(cross(du, dv), float3{0, 0, 1});
+}
 #endif
 
 // The control mesh with Cycles' per-face data.
@@ -408,25 +420,33 @@ void OsdData::build(OsdMesh& osd_mesh)
     patch_options.useInfSharpPatch = true;
     patch_table.reset(Far::PatchTableFactory::Create(*refiner, patch_options));
 
+    refine(osd_mesh.mesh.in.verts, refined_verts);
+    motion_refined.resize(osd_mesh.mesh.in.motion_verts.size());
+    for (size_t s = 0; s < motion_refined.size(); s++)
+        refine(osd_mesh.mesh.in.motion_verts[s], motion_refined[s]);
+    patch_map = std::make_unique<Far::PatchMap>(*patch_table);
+}
+
+void OsdData::refine(const std::vector<float3>& verts, std::vector<OsdValue<3>>& dst) const
+{
     const int num_refiner_verts = refiner->GetNumVerticesTotal();
     const int num_local_points = patch_table->GetNumLocalPoints();
-    const int num_base_verts = osd_mesh.mesh.num_base_verts();
-    refined_verts.resize(size_t(num_refiner_verts + num_local_points));
+    const int num_base_verts = refiner->GetLevel(0).GetNumVertices();
+    dst.assign(size_t(num_refiner_verts + num_local_points), OsdValue<3>{});
     for (int i = 0; i < num_base_verts; i++) {
-        const float3 p = osd_mesh.mesh.in.verts[size_t(i)];
-        refined_verts[size_t(i)].value[0] = p.x;
-        refined_verts[size_t(i)].value[1] = p.y;
-        refined_verts[size_t(i)].value[2] = p.z;
+        const float3 p = verts[size_t(i)];
+        dst[size_t(i)].value[0] = p.x;
+        dst[size_t(i)].value[1] = p.y;
+        dst[size_t(i)].value[2] = p.z;
     }
-    OsdValue<3>* src = refined_verts.data();
+    OsdValue<3>* src = dst.data();
     for (int i = 0; i < refiner->GetMaxLevel(); i++) {
         OsdValue<3>* dest = src + refiner->GetLevel(i).GetNumVertices();
         Far::PrimvarRefiner(*refiner).Interpolate(i + 1, src, dest);
         src = dest;
     }
     if (num_local_points)
-        patch_table->ComputeLocalPointValues(refined_verts.data(), &refined_verts[size_t(num_refiner_verts)]);
-    patch_map = std::make_unique<Far::PatchMap>(*patch_table);
+        patch_table->ComputeLocalPointValues(dst.data(), &dst[size_t(num_refiner_verts)]);
 }
 #endif
 
@@ -1333,17 +1353,24 @@ private:
 
 // ---- EdgeDice (subd/dice.cpp) -----------------------------------------------
 
+// A diced vertex at a motion step: (patch, step, uv) -> P, N.
+using MotionEval = std::function<void(const Patch*, size_t, float2, float3*, float3*)>;
+
 class EdgeDice {
     SubdParams params;
     SubdAttributeInterpolation& interpolation;
     Output& out;
+    MotionEval motion_eval;
 
 public:
-    EdgeDice(const SubdParams& p, int num_verts, int num_triangles, SubdAttributeInterpolation& i, Output& o)
-        : params(p), interpolation(i), out(o)
+    EdgeDice(const SubdParams& p, int num_verts, int num_triangles, SubdAttributeInterpolation& i, Output& o,
+             size_t motion_steps = 0, MotionEval me = {})
+        : params(p), interpolation(i), out(o), motion_eval(std::move(me))
     {
         out.P.assign(size_t(num_verts), float3{0, 0, 0});
         out.N.assign(size_t(num_verts), float3{0, 0, 1});
+        out.motion_P.assign(motion_steps, std::vector<float3>(size_t(num_verts), float3{0, 0, 0}));
+        out.motion_N.assign(motion_steps, std::vector<float3>(size_t(num_verts), float3{0, 0, 1}));
         out.triangles.assign(size_t(num_triangles) * 3, 0);
         out.tri_face.assign(size_t(num_triangles), 0);
         out.tri_smooth.assign(size_t(num_triangles), 1);
@@ -1382,6 +1409,8 @@ private:
         sub.patch->eval(&P, nullptr, nullptr, &N, uv.x, uv.y);
         out.P[size_t(index)] = P;
         out.N[size_t(index)] = N;
+        for (size_t s = 0; s < out.motion_P.size(); s++)
+            motion_eval(sub.patch, s, uv, &out.motion_P[s][size_t(index)], &out.motion_N[s][size_t(index)]);
         for (const SubdAttribute& attr : interpolation.vertex_attributes)
             attr.interp(sub.patch->patch_index, sub.face_index, sub.corner, &index, &uv, 1);
     }
@@ -1755,6 +1784,9 @@ float DicingCamera::world_to_raster_size(float3 P) const
 
 // ---- Mesh::tessellate (scene/mesh_subdivision.cpp) --------------------------
 
+static void build_linear_patches(const ControlMesh& mesh, const std::vector<float3>& verts,
+                                 std::vector<LinearQuadPatch>& patches);
+
 bool tessellate(const Input& in, const DicingCamera* camera, Output& out, std::string* error)
 {
     ControlMesh mesh(in);
@@ -1780,6 +1812,13 @@ bool tessellate(const Input& in, const DicingCamera* camera, Output& out, std::s
                 *error = "corner vertex out of range";
             return false;
         }
+    for (const auto& mv : in.motion_verts)
+        if (mv.size() != in.verts.size()) {
+            if (error)
+                *error = "a motion step's vertex count differs";
+            return false;
+        }
+    const size_t steps = in.motion_verts.size();
 
     SubdParams params;
     params.mesh = &mesh;
@@ -1825,15 +1864,45 @@ bool tessellate(const Input& in, const DicingCamera* camera, Output& out, std::s
         DiagSplit split(params);
         split.split_patches(patches.data(), sizeof(OsdPatch));
         SubdAttributeInterpolation interpolation(mesh, out, &osd_mesh, &osd_data);
-        EdgeDice dice(params, split.get_num_verts(), split.get_num_triangles(), interpolation, out);
+        const OsdData* od = &osd_data;
+        EdgeDice dice(params, split.get_num_verts(), split.get_num_triangles(), interpolation, out, steps,
+                      [od](const Patch* p, size_t s, float2 uv, float3* P, float3* N) {
+                          osd_eval(*od, od->motion_refined[s], p->patch_index, uv.x, uv.y, P, nullptr, nullptr, N);
+                      });
         dice.dice(split);
         return true;
     }
 #endif
     std::vector<LinearQuadPatch> patches(static_cast<size_t>(num_patches));
+    std::vector<std::vector<LinearQuadPatch>> motion_patches(steps, patches);
+    build_linear_patches(mesh, in.verts, patches);
+    for (size_t s = 0; s < steps; s++)
+        build_linear_patches(mesh, in.motion_verts[s], motion_patches[s]);
+    DiagSplit split(params);
+    split.split_patches(patches.data(), sizeof(LinearQuadPatch));
+#ifdef PARHELION_OPENSUBDIV
+    SubdAttributeInterpolation interpolation(mesh, out, nullptr, nullptr);
+#else
+    SubdAttributeInterpolation interpolation(mesh, out);
+#endif
+    const LinearQuadPatch* base = patches.data();
+    const auto* mp = &motion_patches;
+    EdgeDice dice(params, split.get_num_verts(), split.get_num_triangles(), interpolation, out, steps,
+                  [base, mp](const Patch* p, size_t s, float2 uv, float3* P, float3* N) {
+                      const size_t i = size_t(static_cast<const LinearQuadPatch*>(p) - base);
+                      (*mp)[s][i].eval(P, nullptr, nullptr, N, uv.x, uv.y);
+                  });
+    dice.dice(split);
+    return true;
+}
+
+// The linear patches of the cage with vertices `verts` (one per quad, one
+// per n-gon corner), as Cycles' Mesh::tessellate without OpenSubdiv.
+static void build_linear_patches(const ControlMesh& mesh, const std::vector<float3>& verts,
+                                 std::vector<LinearQuadPatch>& patches)
+{
     LinearQuadPatch* patch = patches.data();
     const int* fc = mesh.face_corners();
-    const auto& verts = in.verts;
     for (int f = 0; f < mesh.num_faces(); f++) {
         const SubdFace& face = mesh.faces[size_t(f)];
         if (face.is_quad()) {
@@ -1869,16 +1938,6 @@ bool tessellate(const Input& in, const DicingCamera* camera, Output& out, std::s
             }
         }
     }
-    DiagSplit split(params);
-    split.split_patches(patches.data(), sizeof(LinearQuadPatch));
-#ifdef PARHELION_OPENSUBDIV
-    SubdAttributeInterpolation interpolation(mesh, out, nullptr, nullptr);
-#else
-    SubdAttributeInterpolation interpolation(mesh, out);
-#endif
-    EdgeDice dice(params, split.get_num_verts(), split.get_num_triangles(), interpolation, out);
-    dice.dice(split);
-    return true;
 }
 
 } // namespace parhelion::subd

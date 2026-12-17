@@ -1,6 +1,6 @@
 // PCG-based random numbers. Integer-only state, so the CPU and GPU produce
 // the same sequence for the same (pixel, sample, seed).
-// Replaced by a blue-noise Sobol sampler later (docs/PLAN.md 3.6).
+// Replaced by a blue-noise Sobol sampler later.
 
 #ifndef PARHELION_KERNEL_RNG_H
 #define PARHELION_KERNEL_RNG_H

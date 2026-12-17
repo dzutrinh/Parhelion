@@ -8,7 +8,7 @@ namespace parhelion {
 
 class MetalDevice;
 
-// parhelion --serve SOCKET (docs/PLAN.md 3.14 step 2, D21): a render server
+// parhelion --serve SOCKET: a render server
 // for one client, the Blender add-on. Listens on the Unix socket SOCKET,
 // takes one connection and exits when it closes (so a crashed client leaves
 // no server behind).

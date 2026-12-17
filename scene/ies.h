@@ -2,7 +2,7 @@
 
 // IES photometric files (IESNA LM-63) for the IES Texture node (M5 step 8).
 // PARHELION's own parser, written from the LM-63 format; the behaviour
-// matches Cycles as measured with headless renders (docs/PLAN.md, step 8).
+// matches Cycles as measured with headless renders.
 
 #include <string>
 #include <vector>

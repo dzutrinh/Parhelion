@@ -1,6 +1,6 @@
 #pragma once
 
-// Shader programs as generated Metal code (M5 step 9, docs/PLAN.md 3.10).
+// Shader programs as generated Metal code (M5 step 9).
 //
 // The interpreter (kernel/svm/svm.h, svm_run) reads each op and its operand
 // words from the program and dispatches on the opcode. Generated code runs

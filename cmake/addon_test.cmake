@@ -1,4 +1,4 @@
-# The Blender add-on (docs/PLAN.md 3.14 step 3): `blender -b scene.blend -E PARHELION -f 1`
+# The Blender add-on: `blender -b scene.blend -E PARHELION -f 1`
 # with the add-on registered by tools/addon_render.py. Its image must be the CLI's
 # (`parhelion scene.blend`), pixel for pixel, and so match the scene's Cycles reference; the
 # passes it fills into Blender's render result must be the CLI's too. Half size, as

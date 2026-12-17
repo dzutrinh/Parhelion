@@ -78,6 +78,9 @@ struct Mesh {
     // Curves: motion_steps x curve_keys.size(), step-major (Cycles' motion
     // curve keys, radius in w).
     std::vector<float4> motion_curve_keys;
+    // Points: motion_steps x positions.size(), step-major (Cycles' motion
+    // position and radius, radius in w).
+    std::vector<float4> motion_points;
 };
 
 // RGBA image, row 0 = top, values as stored (no colour conversion): 8-bit

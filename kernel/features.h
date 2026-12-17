@@ -42,7 +42,7 @@
 #define K_FEAT_SVM_NMAP 33554432u  // Normal Map, Tangent
 #define K_FEAT_SVM_IMAGE_X 67108864u // images with Closest or Cubic filtering, or Box, Sphere, Tube projection
 #define K_FEAT_CAUSTICS 134217728u // Filter Glossy, sample clamping or a caustics toggle is in use
-                                   // (docs/PLAN.md 3.11); set by the device, not by the scene
+                                   //; set by the device, not by the scene
 // M5 step 4: node closures.
 #define K_FEAT_CL_EXTRA 268435456u     // closure-list types beyond Lambert, GGX and sheen (kernel/bsdf.h)
 #define K_FEAT_SVM_CLOSURE 536870912u  // closure nodes, Mix and Add Shader in the interpreter (kernel/svm/closure.h)

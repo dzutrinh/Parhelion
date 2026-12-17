@@ -1,4 +1,4 @@
-# M5 step 2 (docs/PLAN.md 3.10): the kernel's closure list must give the
+# M5 step 2: the kernel's closure list must give the
 # image the fixed Principled lobes give. Renders 16 spp with all passes,
 # once as usual and once with --closure-list (every lobe moved into the
 # list), and compares the image and the denoising passes: max abs 1e-4

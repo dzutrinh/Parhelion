@@ -1,4 +1,4 @@
-# The render server (docs/PLAN.md 3.14 step 2, tools/server_test.py): its image
+# The render server: its image
 # must be the CLI's, byte for byte, also after a killed server was restarted.
 # SCENE_ARGS: the scene options, separated by '|'.
 string(REPLACE "|" ";" args "${SCENE_ARGS}")

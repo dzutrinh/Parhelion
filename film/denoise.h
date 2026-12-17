@@ -5,7 +5,7 @@
 //   oidn[:path]    Open Image Denoise, loaded at run time from `path` (a
 //                  libOpenImageDenoise.dylib), else $PARHELION_OIDN, else the
 //                  installed Blender's copy, else Homebrew's. PARHELION ships
-//                  none (docs/PLAN.md, D11). Its default device: Metal on
+//                  none. Its default device: Metal on
 //                  Apple GPUs. Albedo and normal are prefiltered first, as
 //                  Cycles' "Accurate" prefilter does.
 //   metalfx        MetalFX temporal denoised scaler (macOS 26), run once on

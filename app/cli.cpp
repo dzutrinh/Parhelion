@@ -132,7 +132,7 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
     o.render.max_transmission_bounces = uint32_t(m["transmission_bounces"].num(o.render.max_transmission_bounces));
     o.render.max_transparent_bounces = uint32_t(m["transparent_max_bounces"].num(o.render.max_transparent_bounces));
     o.render.seed = uint32_t(m["seed"].num(o.render.seed));
-    // Cycles' caustics controls (docs/PLAN.md 3.11); absent = off.
+    // Cycles' caustics controls; absent = off.
     o.render.blur_glossy = float(m["blur_glossy"].num(o.render.blur_glossy));
     o.render.clamp_direct = float(m["sample_clamp_direct"].num(o.render.clamp_direct));
     o.render.clamp_indirect = float(m["sample_clamp_indirect"].num(o.render.clamp_indirect));

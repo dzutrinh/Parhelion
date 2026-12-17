@@ -1,6 +1,6 @@
 # The M4 production still, end to end from the CLI: tests/scenes/production.json
 # at its own settings with adaptive sampling, every pass and OIDN, written to
-# EXR and PNG, then checked against Cycles (docs/PLAN.md section 10, M4).
+# EXR and PNG, then checked against Cycles.
 #
 # The sun's glints on the 0.03-roughness coat are a few pixels of value
 # 100-1000 whose estimate varies by about 20% between runs, which swamps the

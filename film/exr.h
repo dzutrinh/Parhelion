@@ -12,7 +12,7 @@
 //
 // Tiled, deep, and the PIZ / PXR24 / B44 / DWA codecs are not
 // supported; read_exr() reports them by name. Broader support (tinyexr or
-// OpenEXR) is a later decision (docs/PLAN.md section 2).
+// OpenEXR) is a later decision.
 
 #include "kernel/types.h"
 

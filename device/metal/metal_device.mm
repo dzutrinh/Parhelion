@@ -182,7 +182,7 @@ public:
         queue_ = [device_ newCommandQueue];
 
         MTLCompileOptions* opts = [MTLCompileOptions new];
-        // Safe math keeps results close to the CPU reference (docs/PLAN.md 5.1).
+        // Safe math keeps results close to the CPU reference.
         opts.mathMode = MTLMathModeSafe;
         opts.languageVersion = MTLLanguageVersion3_2;
 
@@ -1093,19 +1093,46 @@ public:
     // A point cloud (K_MESH_POINTS): one bounding box per point (Cycles'
     // bvh.mm build_BLAS_pointcloud), its sphere tested by the kernel
     // (kernel/intersect_metal.h point_query). The box buffer lives until the
-    // build.
-    MTLAccelerationStructureGeometryDescriptor* point_geometry(const kernel::KMesh& km, NSMutableArray* keep)
+    // build. A deforming cloud (mesh m with K_MESH_MOTION) gets one box per
+    // point and motion step, as a motion bounding-box geometry (Cycles'
+    // build_BLAS_pointcloud with motion steps); k_isect_point tests the
+    // sphere at the ray's time.
+    MTLAccelerationStructureGeometryDescriptor* point_geometry(const kernel::KMesh& km, size_t m, bool deforming,
+                                                               NSMutableArray* keep)
     {
-        id<MTLBuffer> bb = [device_ newBufferWithLength:size_t(km.num_triangles) * sizeof(MTLAxisAlignedBoundingBox)
+        const uint32_t steps = deforming ? scene_.mesh_motion[m * 4 + 1] : 1u;
+        const uint32_t first = deforming ? scene_.mesh_motion[m * 4] : 0u;
+        const uint32_t nv = deforming ? scene_.mesh_motion[m * 4 + 2] : 0u;
+        const size_t n = km.num_triangles;
+        id<MTLBuffer> bb = [device_ newBufferWithLength:size_t(steps) * n * sizeof(MTLAxisAlignedBoundingBox)
                                                 options:MTLResourceStorageModeShared];
         auto* box = static_cast<MTLAxisAlignedBoundingBox*>([bb contents]);
-        for (uint32_t i = 0; i < km.num_triangles; i++) {
-            uint32_t pi = host_indices()[(size_t(km.first_triangle) + i) * 3];
-            kernel::float4 c = host_positions()[km.first_vertex + pi];
-            box[i].min = MTLPackedFloat3Make(c.x - c.w, c.y - c.w, c.z - c.w);
-            box[i].max = MTLPackedFloat3Make(c.x + c.w, c.y + c.w, c.z + c.w);
-        }
+        const auto* mv = deforming ? static_cast<const kernel::float4*>(motion_verts_.contents) : nullptr;
+        for (uint32_t s = 0; s < steps; s++)
+            for (uint32_t i = 0; i < n; i++) {
+                uint32_t pi = host_indices()[(size_t(km.first_triangle) + i) * 3];
+                kernel::float4 c = deforming ? mv[size_t(first) + size_t(s) * nv + pi] : host_positions()[km.first_vertex + pi];
+                box[s * n + i].min = MTLPackedFloat3Make(c.x - c.w, c.y - c.w, c.z - c.w);
+                box[s * n + i].max = MTLPackedFloat3Make(c.x + c.w, c.y + c.w, c.z + c.w);
+            }
         [keep addObject:bb];
+        if (deforming) {
+            NSMutableArray<MTLMotionKeyframeData*>* keys = [NSMutableArray array];
+            for (uint32_t s = 0; s < steps; s++) {
+                MTLMotionKeyframeData* k = [MTLMotionKeyframeData data];
+                k.buffer = bb;
+                k.offset = size_t(s) * n * sizeof(MTLAxisAlignedBoundingBox);
+                [keys addObject:k];
+            }
+            MTLAccelerationStructureMotionBoundingBoxGeometryDescriptor* g =
+                [MTLAccelerationStructureMotionBoundingBoxGeometryDescriptor descriptor];
+            g.boundingBoxBuffers = keys;
+            g.boundingBoxCount = n;
+            g.boundingBoxStride = sizeof(MTLAxisAlignedBoundingBox);
+            g.allowDuplicateIntersectionFunctionInvocation = NO;
+            g.opaque = YES;
+            return g;
+        }
         MTLAccelerationStructureBoundingBoxGeometryDescriptor* g =
             [MTLAccelerationStructureBoundingBoxGeometryDescriptor descriptor];
         g.boundingBoxBuffer = bb;
@@ -1170,7 +1197,7 @@ public:
             fresh.push_back(m);
             if (km.flags & (K_MESH_CURVES | K_MESH_POINTS)) {
                 MTLPrimitiveAccelerationStructureDescriptor* pd = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
-                pd.geometryDescriptors = @[ (km.flags & K_MESH_POINTS) ? point_geometry(km, curve_index_buffers)
+                pd.geometryDescriptors = @[ (km.flags & K_MESH_POINTS) ? point_geometry(km, m, deforming, curve_index_buffers)
                                                                         : curve_geometry(km, m, curve_index_buffers) ];
                 if (deforming) {
                     pd.motionStartTime = 0.0f;

@@ -232,7 +232,8 @@ Mesh load_curves(const Value& rec, const Reader& rd, const std::vector<uint32_t>
 // A point cloud (blender/parhelion/export.py write_points): positions and
 // radii, Blender's point attributes. Every point takes the first material
 // slot, as Cycles' sync (blender/pointcloud.cpp: shader 0).
-Mesh load_points(const Value& rec, const Reader& rd, const std::vector<uint32_t>& slots, uint32_t default_material)
+Mesh load_points(const Value& rec, const Reader& rd, const std::vector<uint32_t>& slots, uint32_t default_material,
+                 const Reader* motion_rd = nullptr)
 {
     Mesh m;
     m.name = rec["name"].str();
@@ -277,6 +278,27 @@ Mesh load_points(const Value& rec, const Reader& rd, const std::vector<uint32_t>
         m.attributes.push_back(std::move(ma));
     }
     m.render_color = rec["color_render"].str();
+    // Deformation motion blur (export.py _point_motion_steps): centres and
+    // radii at each motion step, as Cycles' motion position and radius.
+    const Value& mo = rec["motion"];
+    if (mo.is_object()) {
+        const Reader& mrd = motion_rd ? *motion_rd : rd;
+        const size_t S = count_of(mo, "steps");
+        const Value& mp = mo["positions"];
+        const Value& mr = mo["radius"];
+        if (S < 2 || !mp.is_array() || mp.size() != S || !mr.is_array() || mr.size() != S)
+            throw std::runtime_error("points '" + m.name + "': bad motion steps");
+        m.motion_steps = uint32_t(S);
+        m.motion_points.resize(S * N);
+        for (size_t st = 0; st < S; st++) {
+            std::vector<float> sp = mrd.get<float>(mp[st], N * 3, "motion positions");
+            std::vector<float> sr = mrd.get<float>(mr[st], N, "motion radius");
+            for (size_t i = 0; i < N; i++) {
+                float3 p = to_gl(&sp[i * 3]);
+                m.motion_points[st * N + i] = float4{p.x, p.y, p.z, sr[i]};
+            }
+        }
+    }
     return m;
 }
 
@@ -298,6 +320,10 @@ struct RawMesh {
     std::vector<float>& sign;
     std::vector<Attr>& attrs;
     std::vector<uint8_t>& tri_smooth; // out: per diced triangle
+    // out: deformation motion steps of the diced mesh (Blender space),
+    // positions per vertex and normals per corner
+    std::vector<std::vector<float>>& motion_pos;
+    std::vector<std::vector<float>>& motion_nrm;
 };
 
 float row_major(const Value& v, int k) { return float(v[size_t(k)].num()); }
@@ -313,7 +339,8 @@ simd_float4x4 matrix_from_record(const Value& v)
 }
 
 void tessellate_mesh(const std::string& name, const Value& sd, const Reader& rd, RawMesh& raw,
-                     const subd::DicingCamera* camera, std::vector<std::string>& notes)
+                     const subd::DicingCamera* camera, std::vector<std::string>& notes, const Value& mo,
+                     const Reader& mrd)
 {
     subd::Input in;
     in.name = name;
@@ -382,6 +409,21 @@ void tessellate_mesh(const std::string& name, const Value& sd, const Reader& rd,
         a.data = at.data;
         in.attributes.push_back(std::move(a));
     }
+    // Deformation motion blur (export.py _deform_motion: the cage at each
+    // step), diced as the centre (Cycles' subd motion position attribute).
+    if (mo.is_object()) {
+        const size_t S = count_of(mo, "steps");
+        const Value& mp = mo["positions"];
+        if (S < 2 || !mp.is_array() || mp.size() != S)
+            throw std::runtime_error("mesh '" + name + "': bad motion steps");
+        in.motion_verts.resize(S);
+        for (size_t st = 0; st < S; st++) {
+            std::vector<float> sp = mrd.get<float>(mp[st], raw.V * 3, "motion positions");
+            in.motion_verts[st].resize(raw.V);
+            for (size_t i = 0; i < raw.V; i++)
+                in.motion_verts[st][i] = subd::float3{sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]};
+        }
+    }
 
     subd::Output out;
     std::string err;
@@ -421,6 +463,35 @@ void tessellate_mesh(const std::string& name, const Value& sd, const Reader& rd,
             raw.nrm[c * 3 + 2] = n.z;
         }
     }
+    // Motion steps: as the centre, flat triangles from the step's own triangle.
+    raw.motion_pos.assign(out.motion_P.size(), {});
+    raw.motion_nrm.assign(out.motion_P.size(), {});
+    for (size_t st = 0; st < out.motion_P.size(); st++) {
+        const auto& P = out.motion_P[st];
+        const auto& Nv = out.motion_N[st];
+        std::vector<float>& mp = raw.motion_pos[st];
+        std::vector<float>& mn = raw.motion_nrm[st];
+        mp.resize(V * 3);
+        for (size_t i = 0; i < V; i++) {
+            mp[i * 3] = P[i].x;
+            mp[i * 3 + 1] = P[i].y;
+            mp[i * 3 + 2] = P[i].z;
+        }
+        mn.resize(C * 3);
+        for (size_t t = 0; t < T; t++) {
+            const int* v = &out.triangles[t * 3];
+            subd::float3 g = simd::cross(P[size_t(v[1])] - P[size_t(v[0])], P[size_t(v[2])] - P[size_t(v[0])]);
+            const float gl = simd::length(g);
+            g = gl > 0.0f ? g / gl : subd::float3{0, 0, 1};
+            for (int k = 0; k < 3; k++) {
+                const size_t c = t * 3 + size_t(k);
+                const subd::float3 n = out.tri_smooth[t] ? Nv[size_t(v[k])] : g;
+                mn[c * 3] = n.x;
+                mn[c * 3 + 1] = n.y;
+                mn[c * 3 + 2] = n.z;
+            }
+        }
+    }
     size_t ai = 0;
     if (has_uv)
         raw.uv = std::move(out.attributes[ai++]);
@@ -437,7 +508,7 @@ Mesh load_mesh(const Value& rec, const Reader& rd, const std::vector<uint32_t>& 
     if (rec["kind"].str() == "curves")
         return load_curves(rec, rd, slots, default_material, motion_rd);
     if (rec["kind"].str() == "points")
-        return load_points(rec, rd, slots, default_material);
+        return load_points(rec, rd, slots, default_material, motion_rd);
     Mesh m;
     m.name = rec["name"].str();
     size_t V = count_of(rec, "vertices"), C = count_of(rec, "corners"), T = count_of(rec, "triangles");
@@ -506,11 +577,13 @@ Mesh load_mesh(const Value& rec, const Reader& rd, const std::vector<uint32_t>& 
     // domain, else vertex normals; smooth faces from sharp_face
     // (export.py face_smooth), else all smooth unless the domain is Face.
     std::vector<uint8_t> tri_smooth;
+    std::vector<std::vector<float>> diced_motion_pos, diced_motion_nrm; // tessellate_mesh's motion steps
     const bool diced = rec["subd"].is_object();
     m.corner_normals = ndom == 1 && !diced;
     if (const Value& sd = rec["subd"]; sd.is_object()) {
-        RawMesh raw{V, C, T, F, pos, cv, ndom, nrm, tri, tri_face, uv, tan, sign, attrs, tri_smooth};
-        tessellate_mesh(m.name, sd, rd, raw, dicing, notes);
+        RawMesh raw{V, C, T, F, pos, cv, ndom, nrm, tri, tri_face, uv, tan, sign, attrs, tri_smooth,
+                    diced_motion_pos, diced_motion_nrm};
+        tessellate_mesh(m.name, sd, rd, raw, dicing, notes, rec["motion"], motion_rd ? *motion_rd : rd);
         V = raw.V;
         C = raw.C;
         T = raw.T;
@@ -600,24 +673,27 @@ Mesh load_mesh(const Value& rec, const Reader& rd, const std::vector<uint32_t>& 
     }
     // Deformation motion blur (blender/parhelion/export.py _object_motion):
     // positions and normals at each motion step, welded as the centre's.
+    // A diced mesh: its steps from tessellate_mesh (normals per corner).
     const Value& mo = rec["motion"];
     if (mo.is_object()) {
         const Reader& mrd = motion_rd ? *motion_rd : rd;
         const size_t S = count_of(mo, "steps");
         const Value& mp = mo["positions"];
         const Value& mn = mo["normals"];
-        if (S < 2 || !mp.is_array() || mp.size() != S)
+        if (S < 2 || !mp.is_array() || mp.size() != S || (diced && diced_motion_pos.size() != S))
             throw std::runtime_error("mesh '" + m.name + "': bad motion steps");
-        const bool has_n = mn.is_array() && mn.size() == S;
+        const bool has_n = diced || (mn.is_array() && mn.size() == S);
         const size_t nn = ndom == 0 ? V : ndom == 2 ? F : C;
         m.motion_steps = uint32_t(S);
         m.motion_positions.resize(S * N);
         if (has_n)
             m.motion_normals.resize(S * N);
         for (size_t st = 0; st < S; st++) {
-            std::vector<float> sp = mrd.get<float>(mp[st], V * 3, "motion positions");
+            std::vector<float> sp = diced ? std::move(diced_motion_pos[st]) : mrd.get<float>(mp[st], V * 3, "motion positions");
             std::vector<float> sn;
-            if (has_n)
+            if (diced)
+                sn = std::move(diced_motion_nrm[st]);
+            else if (has_n)
                 sn = mrd.get<float>(mn[st], nn * 3, "motion normals");
             for (size_t o = 0; o < N; o++) {
                 uint32_t c = rep_corner[o];

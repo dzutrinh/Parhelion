@@ -1,4 +1,4 @@
-// Shader bytecode (M5, docs/PLAN.md 3.10): the layout the graph compiler
+// Shader bytecode (M5): the layout the graph compiler
 // (scene/svm_compiler.cpp) writes and the interpreter (kernel/svm/svm.h)
 // reads. Node semantics follow Cycles 5.2's SVM (kernel/svm/*.h, Apache-2.0);
 // the encoding is PARHELION's own.

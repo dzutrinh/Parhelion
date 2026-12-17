@@ -1,6 +1,6 @@
 // Material evaluation at a surface point: textures, normal map, alpha and
 // the Principled BSDF closure setup, ported from Cycles 5.2 and updated to
-// Cycles 5.3 (docs/PLAN.md D20: coat, layering)
+// Cycles 5.3
 // (svm/closure.h, svm/tex_coord.h, svm/image.h, closure/bsdf_util.h,
 // closure/bssrdf.h).
 //

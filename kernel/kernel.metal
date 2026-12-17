@@ -24,7 +24,8 @@ struct KBoxResult {
 [[intersection(bounding_box, triangle_data, curve_data, instancing, instance_motion, primitive_motion)]]
 KBoxResult k_isect_point(constant KernelScene& scene [[buffer(1)]], ray_data KPointPayload& pl [[payload]],
                          uint inst [[instance_id]], uint prim [[primitive_id]], float3 o [[origin]],
-                         float3 d [[direction]], float tmin [[min_distance]], float tmax [[max_distance]])
+                         float3 d [[direction]], float tmin [[min_distance]], float tmax [[max_distance]],
+                         float time [[time]])
 {
     KBoxResult r;
     r.accept = false;
@@ -32,8 +33,10 @@ KBoxResult k_isect_point(constant KernelScene& scene [[buffer(1)]], ray_data KPo
     r.distance = tmax;
     if (inst == pl.inst && prim == pl.prim)
         return r; // the point the ray leaves (Cycles' intersection_skip_self)
-    KMesh m = scene.meshes[scene.instances[inst].mesh];
-    float4 c = scene.positions[m.first_vertex + scene.indices[(m.first_triangle + prim) * 3u]];
+    const uint mi = scene.instances[inst].mesh;
+    KMesh m = scene.meshes[mi];
+    // At the ray's time: a deforming cloud's centre and radius move (motion boxes, Cycles' motion_point).
+    float4 c = point_at(scene, m, mi, time, m.first_vertex + scene.indices[(m.first_triangle + prim) * 3u], true);
     float t;
     if (point_sphere_hit(c, o, d, tmin, tmax, t)) {
         r.accept = true;

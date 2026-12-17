@@ -62,7 +62,7 @@ struct RenderSettings {
     uint32_t seed = 0;
     // Metal only: wavefront integrator (kernel/wavefront.h) or the single
     // render kernel. Auto picks the wavefront when the scene has more than
-    // one material class (docs/benchmarks.md). The CPU device always runs
+    // one material class. The CPU device always runs
     // the single-kernel loop.
     enum class Integrator { Auto, Megakernel, Wavefront };
     Integrator integrator = Integrator::Auto;
@@ -99,7 +99,7 @@ struct RenderSettings {
     // (adaptive_min_samples()).
     float adaptive_threshold = 0.0f;
     uint32_t adaptive_min_samples = 0;
-    // Cycles' caustics controls (docs/PLAN.md 3.11). Defaults leave them
+    // Cycles' caustics controls. Defaults leave them
     // off, as the reference scenes render.
     float blur_glossy = 0.0f;    // Filter Glossy; 0 = off
     float clamp_direct = 0.0f;   // 0 = off

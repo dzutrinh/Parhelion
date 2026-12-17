@@ -9,8 +9,8 @@
 
 namespace parhelion {
 
-// Loads the geometry the Blender exporter wrote (blender/parhelion/export.py,
-// docs/PLAN.md 3.14 step 1): `index` is its JSON index, `dir` the directory
+// Loads the geometry the Blender exporter wrote (blender/parhelion/export.py):
+// `index` is its JSON index, `dir` the directory
 // holding its binary file. Replaces the scene's meshes, instances, materials
 // and camera, as load_gltf does, and produces the same Scene the glTF route
 // gives: glTF axes ((x, y, z) -> (x, z, -y)), UVs with v down, corners welded

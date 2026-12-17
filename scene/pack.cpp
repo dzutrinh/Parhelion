@@ -315,6 +315,22 @@ static void pack_points(const Scene& scene, const Mesh& m, PackedScene& ps)
             ps.indices.push_back(m.indices[i * 3 + k]);
         ps.tri_material.push_back(mat);
     }
+    // Deformation motion blur: every step's centres and radii, in point
+    // order (kernel/geometry.h point_at; Cycles' motion points). The Vector
+    // pass does not follow them, as curves.
+    if (m.motion_steps > 1 && n > 0 && !scene.motion_pass) {
+        if (m.motion_points.size() != n * m.motion_steps)
+            throw std::runtime_error("points '" + m.name + "': bad motion step data");
+        km.flags |= K_MESH_MOTION;
+        ps.features2 |= K_FEAT2_MOTION;
+        ps.mesh_motion.resize(ps.meshes.size() * 4, 0u);
+        const uint32_t first = uint32_t(ps.motion_verts.size());
+        ps.mesh_motion.push_back(first);
+        ps.mesh_motion.push_back(m.motion_steps);
+        ps.mesh_motion.push_back(uint32_t(n));
+        ps.mesh_motion.push_back(first); // no normals
+        ps.motion_verts.insert(ps.motion_verts.end(), m.motion_points.begin(), m.motion_points.end());
+    }
     ps.meshes.push_back(km);
 }
 
@@ -1062,7 +1078,31 @@ PackedScene pack_scene(const Scene& scene, bool light_tree, bool cycles_pick, bo
     // surfaces keep the CDF unless --light-tree.
     bool media_tree = ps.has_volumes && ps.lights.size() > 1;
     if ((light_tree || media_tree) && !ps.lights.empty()) {
-        LightTree tree = build_light_tree(ps.lights);
+        // Light linking: each light's receiver sets (its emitter instance's
+        // KLink, as kernel light_emitter) and the sets receivers use, for
+        // a tree per set (Cycles' specialized light trees).
+        std::vector<uint64_t> light_sets;
+        uint64_t receivers = 0;
+        if ((ps.linking & K_LINK_LIGHT) != 0u) {
+            receivers = 1; // the default set
+            for (const kernel::KLink& k : ps.inst_link)
+                receivers |= uint64_t(1) << (k.sets & 63u);
+            light_sets.reserve(ps.lights.size());
+            for (const kernel::KLight& l : ps.lights) {
+                uint32_t inst = UINT32_MAX;
+                if (std::bit_cast<int>(l.p0.w) == K_LIGHT_TRIANGLE) {
+                    inst = uint32_t(std::bit_cast<int>(l.e1.w));
+                } else {
+                    const uint32_t f = std::bit_cast<uint32_t>(l.emission.w);
+                    inst = f != 0u ? f - 1u : UINT32_MAX;
+                }
+                light_sets.push_back(inst < ps.inst_link.size()
+                                         ? (uint64_t(ps.inst_link[inst].light_hi) << 32) | ps.inst_link[inst].light_lo
+                                         : ~uint64_t(0));
+            }
+        }
+        LightTree tree = build_light_tree(ps.lights, light_sets, receivers);
+        ps.light_set_roots = std::move(tree.set_roots);
         ps.light_nodes = std::move(tree.nodes);
         ps.light_emitters = std::move(tree.emitters);
         ps.num_light_nodes = uint32_t(ps.light_nodes.size());

@@ -1700,6 +1700,25 @@ def _deform_state(ob, domain=None, viewport=False):
             ob.to_mesh_clear()
 
 
+def _cage_state(ob, depsgraph):
+    """An adaptively subdivided mesh's cage at the current frame, as _deform_state with no
+    normals (the renderer takes them from the limit surface at each step, as Cycles'
+    subdivision motion position attribute) and the domain "CAGE"."""
+    if ob is None or ob.type != "MESH":
+        return None
+    try:
+        me = mesh_at_level(ob, depsgraph, 0)
+    except RuntimeError:
+        return None
+    try:
+        if me is None:
+            return None
+        V, C, F = len(me.vertices), len(me.loops), len(me.polygons)
+        return _get(me.vertices, "co", V, 3), np.zeros(0, np.float32), "CAGE", (V, C, F)
+    finally:
+        ob.to_mesh_clear()
+
+
 def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motion=None, motion_pass=False,
                     dicing=None):
     """Writes the geometry of depsgraph's scene to bin_path; returns the JSON index.
@@ -1767,15 +1786,14 @@ def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motio
                                     and (bool(ob.original.modifiers)
                                          or getattr(ob.original.data, "shape_keys", None) is not None
                                          or _velocity_attribute(ob) is not None))))
-            if deform and adaptive_subsurf(ob, depsgraph.mode == "VIEWPORT") is not None:
-                deform = False
-                warn(f"mesh {ob.name}: deformation motion blur of adaptively subdivided meshes is not supported "
-                     "yet; the mesh is still (object motion is followed)")
+            if deform and not hair and adaptive_subsurf(ob, depsgraph.mode == "VIEWPORT") is not None:
+                deform = "cage"     # the cage sampled per step, diced by the renderer (_cage_state)
             if steps and ob.type == "POINTCLOUD" and (motion_pass or object_use_deform_motion(parent, ob)):
-                deform = "points"   # sampled to warn when the points move (_deform_motion)
+                deform = "points"   # sampled for their deformation motion (_point_motion_steps)
             motion_info.append((_motion_key(inst, ob), steps,
                                 inst.is_instance and inst.particle_system is not None,
-                                deform if deform == "points" else ("hair" if hair else "obj") if deform else False))
+                                deform if deform in ("points", "cage") else ("hair" if hair else "obj") if deform
+                                else False))
 
         for inst in depsgraph.object_instances:
             ob = inst.object
@@ -1893,9 +1911,16 @@ def _object_motion(depsgraph, motion, info, matrices, warn, deform=None):
                 if o.type == "POINTCLOUD" and o.name == name and inst.show_self:
                     pa = o.data.attributes.get("position")
                     n = len(pa.data) if pa is not None else 0
-                    return (_get(pa.data, "vector", n, 3), None, "POINTS", n) if n else None
+                    if not n:
+                        return None
+                    ra = o.data.attributes.get("radius")
+                    rad = (_get(ra.data, "value", n, 1) if ra is not None and ra.domain == "POINT"
+                           and ra.data_type == "FLOAT" else np.full(n, 0.01, np.float32))
+                    return (_get(pa.data, "vector", n, 3), rad, "POINTS", n)
             return None
         ob = depsgraph.objects.get(name)
+        if kind == "cage":
+            return _cage_state(ob, depsgraph)
         if kind != "hair":
             return _deform_state(ob, domain, depsgraph.mode == "VIEWPORT")
         k = ex.particle_hair_keys(ob) if ex is not None and ob is not None else None
@@ -2002,6 +2027,35 @@ def _velocity_motion(depsgraph, velocity, deform, half):
                          "normals": [n0] * 3}
 
 
+def _point_motion_steps(p0, r0, sampled):
+    """Cycles' export_pointcloud_motion over the non-centre steps in order (each a _deform_state
+    tuple: positions, radii, "POINTS", count; or None): motion starts at the first step with the
+    centre's point count whose positions differ (earlier steps take the centre's); after that, a
+    step with another count copies the points both have and keeps the centre's for the rest.
+    Returns the (positions, radii) of those steps, or None without motion."""
+    n = p0.size // 3
+    out, moving = [], False
+    for s in sampled:
+        if s is not None and s[3] == n and not moving:
+            if not np.array_equal(s[0], p0):
+                moving = True
+                out = [(p0, r0)] * len(out)
+                out.append((s[0], s[1]))
+                continue
+        if not moving or s is None:
+            out.append((p0, r0))
+            continue
+        if s[3] == n:
+            out.append((s[0], s[1]))
+            continue
+        k = min(n, s[3])
+        p, r = p0.copy(), r0.copy()
+        p[:k * 3] = s[0][:k * 3]
+        r[:k] = s[1][:k]
+        out.append((p, r))
+    return out if moving else None
+
+
 def _deform_motion(info, candidates, rest, dat, deform, warn):
     """Cycles' sync_mesh_motion over the sampled steps: rest[name] is the centre's
     _deform_state, dat[name][rel] each other step's."""
@@ -2016,10 +2070,17 @@ def _deform_motion(info, candidates, rest, dat, deform, warn):
             continue
         rels = [2.0 * j / (st - 1) - 1.0 for j in range(st)]
         if _dom == "POINTS":
-            if any(s is None or s[3] != topo or not np.array_equal(s[0], p0)
-                   for rel, s in dat[key].items() if rel != 0.0):
-                warn(f"point cloud {name}: its points move over the shutter; deformation motion blur of "
-                     "point clouds is not supported yet (object motion is followed)")
+            rec = records[mi]
+            if rec.get("kind") != "points" or rec.get("points") != topo:
+                continue
+            out = _point_motion_steps(p0, n0, [dat[key].get(rel) for rel in rels if rel != 0.0])
+            if out is None:
+                continue
+            out.insert(rels.index(0.0), (p0, n0))
+            rec["motion"] = {"steps": st,
+                             "positions": [blob.add(np.ascontiguousarray(p, np.float32)) for p, _ in out],
+                             "radius": [blob.add(np.ascontiguousarray(r, np.float32)) for _, r in out]}
+            done.add(mi)
             continue
         if _dom in ("CURVES", "HAIR"):
             rec = records[mi]
@@ -2051,6 +2112,16 @@ def _deform_motion(info, candidates, rest, dat, deform, warn):
         if not moved:
             continue
         rec = records[mi]
+        if _dom == "CAGE":
+            if rec.get("subd") is None:
+                warn(f"motion blur: {name}: without OpenSubdiv in the renderer the adaptive subdivision is "
+                     "uniform, and its deformation does not blur")
+                continue
+            if rec.get("vertices") != topo[0]:
+                continue
+            rec["motion"] = {"steps": st, "positions": [blob.add(s[0]) for s in steps]}
+            done.add(mi)
+            continue
         if rec.get("kind") == "curves" or rec.get("vertices") != topo[0]:
             continue
         rec["motion"] = {"steps": st,

@@ -2,7 +2,7 @@
 
 // Sky Texture host precompute (M5 sky step); PARHELION's own, written from
 // the published models and calibrated against Cycles 5.3 renders
-// (docs/PLAN.md, the sky step). The kernel half is kernel/svm/sky.h.
+//. The kernel half is kernel/svm/sky.h.
 
 #include "scene/scene.h"
 
@@ -40,7 +40,7 @@ void sky_single_scattering_sun(const SkySingleScattering& p, float bottom[3], fl
 float sky_earth_intersection_angle(float altitude, bool multiple_scattering = false);
 
 // Multiple Scattering (Blender's default sky), the same layout and
-// parameters: an approximation fitted to Cycles 5.3 (docs/PLAN.md, step 8b).
+// parameters: an approximation fitted to Cycles 5.3.
 void sky_multiple_scattering_lut(const SkySingleScattering& p, std::vector<float4>& out);
 void sky_multiple_scattering_sun(const SkySingleScattering& p, float bottom[3], float top[3]);
 
