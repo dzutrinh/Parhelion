@@ -185,10 +185,14 @@ K_INLINE float3 sobol_burley_3d(uint index, uint dimension_set, uint seed)
 // (Cycles' path_rng_pixel_init and blue_noise_indexing for Blue-Noise
 // Pure). `sequence_length` is a power of two at least the pixel's sample
 // count; the sequence seed is 0.
+K_INLINE uint sobol_rng_pixel(uint x, uint y, uint seed)
+{
+    return sp_reverse_bits(sp_reversed_bit_owen_base4(sp_reverse_bits(sp_morton2d(x, y)), seed));
+}
+
 K_INLINE uint sobol_pixel_index(uint x, uint y, uint sample, uint seed, uint sequence_length)
 {
-    uint rng_pixel = sp_reverse_bits(sp_reversed_bit_owen_base4(sp_reverse_bits(sp_morton2d(x, y)), seed));
-    return sample + rng_pixel * sequence_length;
+    return sample + sobol_rng_pixel(x, y, seed) * sequence_length;
 }
 
 K_NAMESPACE_END

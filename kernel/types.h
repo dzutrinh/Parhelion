@@ -24,6 +24,16 @@ K_NAMESPACE_BEGIN
 #define K_MESH_CURVES 32u
 #define K_MESH_CURVE_RIBBON 64u // Cycles' Rounded Ribbons (else 3D curves)
 #define K_MESH_CURVE_LINEAR 128u // linear segments (Cycles' poly curves)
+#define K_MESH_MOTION 256u // deforming: positions and normals per motion step (KernelScene::mesh_motion)
+// Point clouds (K_FEAT2_POINTS; Cycles' PointCloud, rendered as spheres). The
+// mesh's "vertices" are the points (xyz, w = radius; uvs.x = Point Info
+// Random) and each "triangle" is one point, its three indices the point's
+// (mesh-relative) index. Rays meet them through bounding boxes and a sphere
+// test (kernel/geometry.h point_sphere_hit).
+#define K_MESH_POINTS 512u
+// Vector pass (Cycles' MOTION_PASS): positions at the frame before and after, as steps 0 and 2
+// of mesh_motion (no motion blur; the BVH has the frame's positions).
+#define K_MESH_MOTION_PASS 1024u
 
 // KMaterial::flags
 #define K_MATF_ALPHA_BLEND 1u // alpha is fractional coverage (glTF BLEND)
@@ -38,6 +48,15 @@ K_NAMESPACE_BEGIN
 #define K_MATF_SVM_CLOSURE 512u
 #define K_MATF_THIN_GLASS 2048u // thin walls with transmission: shadow rays cross smooth ones (Cycles 5.3)
 #define K_MATF_VOL_CONST 1024u // volume graph with no spatial variation: homogeneous (Cycles: no SD_HETEROGENEOUS_VOLUME) // graph is a closure tree (K_FEAT_SVM_CLOSURE): see svm/closure.h
+// Cycles' material settings (Shader::use_transparent_shadow, use_bump_map_correction,
+// volume_interpolation_method, volume_sampling_method), as its SD_* shader flags.
+#define K_MATF_OPAQUE_SHADOW 4096u    // Transparent Shadows off: shadow rays stop at the surface
+#define K_MATF_NO_BUMP_CORR 8192u     // Bump Map Correction off (no SD_USE_BUMP_MAP_CORRECTION)
+#define K_MATF_VOL_CUBIC 16384u       // volume grids read with tricubic B-splines (SD_VOLUME_CUBIC)
+#define K_MATF_VOL_DISTANCE 32768u    // volume direct light: distance sampling only
+#define K_MATF_VOL_EQUIANGULAR 65536u // volume direct light: equiangular only (neither: MIS)
+#define K_MATF_DISPERSION 131072u     // Principled dispersion may be on (Cycles' SD_REQUIRES_WAVELENGTH)
+#define K_MATF_HAS_BUMP 262144u       // Cycles' SD_HAS_BUMP: a BSDF's Normal linked, or bump displacement (bake: Normal)
 
 // KTexture::flags (wrap modes per axis, glTF sampler)
 #define K_TEX_WRAP_S_CLAMP 1u
@@ -48,6 +67,11 @@ K_NAMESPACE_BEGIN
 
 // KLight type, stored as bits in p0.w
 #define K_LIGHT_TRIANGLE 0
+// An emissive triangle's e2.w: its primitive in the low bits; one-sided emission (Cycles'
+// emission_sampling FRONT or BACK) emits towards cross(e1, e2), or away from it with FLIP.
+#define K_TRI_LIGHT_PRIM 0x3FFFFFFFu
+#define K_TRI_LIGHT_ONE_SIDED 0x80000000u
+#define K_TRI_LIGHT_FLIP 0x40000000u
 #define K_LIGHT_POINT 1
 #define K_LIGHT_SPOT 2
 #define K_LIGHT_SUN 3
@@ -55,14 +79,78 @@ K_NAMESPACE_BEGIN
 
 // Ray masks: instances of meshes with transparent materials get their own
 // bit so shadow rays can test opaque geometry with one any-hit query.
+// Objects hidden from camera or shadow rays (Cycles' ray visibility) get
+// bits of their own, which those rays leave out.
 #define K_MASK_OPAQUE 1u
 #define K_MASK_ALPHA 2u
 #define K_MASK_VOLUME 4u // meshes with volume-only (boundary) triangles
+#define K_MASK_OPAQUE_NO_SHADOW 8u
+#define K_MASK_ALPHA_NO_SHADOW 16u
+#define K_MASK_OPAQUE_NO_CAMERA 32u
+#define K_MASK_ALPHA_NO_CAMERA 64u
+#define K_MASK_HIDDEN 128u // neither camera nor shadow rays
 #define K_MASK_ALL 255u
+#define K_MASK_CAMERA (K_MASK_ALL & ~(K_MASK_OPAQUE_NO_CAMERA | K_MASK_ALPHA_NO_CAMERA | K_MASK_HIDDEN))
+#define K_MASK_SHADOW_OPAQUE (K_MASK_OPAQUE | K_MASK_OPAQUE_NO_CAMERA)
+#define K_MASK_SHADOW_ALPHA (K_MASK_ALPHA | K_MASK_ALPHA_NO_CAMERA)
+#define K_MASK_SHADOW_ALL (K_MASK_SHADOW_OPAQUE | K_MASK_SHADOW_ALPHA | K_MASK_VOLUME)
+#define K_MASK_SURFACES (K_MASK_ALL & ~K_MASK_VOLUME)
+
+// Object ray visibility (KInstance::pad2 of a geometry instance), 1 = seen.
+#define K_VIS_CAMERA 1u
+#define K_VIS_SHADOW 2u
+#define K_VIS_ALL (K_VIS_CAMERA | K_VIS_SHADOW)
+#define K_VIS_HOLDOUT 4u // Cycles' object holdout (SD_OBJECT_HOLDOUT_MASK)
+// Ray visibility off for one ray type (Cycles' PATH_RAY_VISIBILITY_* cleared
+// on an object; SHADER_EXCLUDE_* on a light or the world). The same bits in
+// KInstance.pad2 (objects, light frames) and KernelParams.world_lamp:
+// such rays pass through the object / do not see the light, and light
+// samples leave out the closures of that kind (kernel/bsdf.h bsdf_eval).
+#define K_EXCL_DIFFUSE 256u
+#define K_EXCL_GLOSSY 512u
+#define K_EXCL_TRANSMIT 1024u
+#define K_EXCL_SCATTER 2048u
+#define K_EXCL_ALL (K_EXCL_DIFFUSE | K_EXCL_GLOSSY | K_EXCL_TRANSMIT | K_EXCL_SCATTER)
+#define K_VIS_SHADING_OFFSET_SHIFT 16u
+// Cycles' SD_OBJECT_MOTION: the instance moves during the shutter; its
+// transform at a ray's time comes from KernelScene::motion (kernel
+// instance_at; K_FEAT2_MOTION).
+#define K_VIS_MOTION 4096u
+// Cycles' SD_OBJECT_SHADOW_CATCHER (Object > Visibility > Shadow Catcher, or its instancer's):
+// camera paths split at it (kernel/integrator.h render_sample; K_FEAT2_CATCHER).
+#define K_VIS_CATCHER 8192u
+// Cycles' SD_OBJECT_CAUSTICS_CASTER / _RECEIVER (Object > Visibility > Shadow Caustics:
+// Cast, Receive; K_FEAT2_MNEE, kernel/mnee.h).
+#define K_VIS_CAUSTIC_CASTER 16384u
+#define K_VIS_CAUSTIC_RECEIVER 32768u
+
+// Cycles' frequency multiplier for the shading terminator offset
+// (scene/object.cpp: 1 / (1 - offset / 2)) from an instance's pad2.
+K_INLINE float terminator_frequency(uint pad2)
+{
+    float off = float(pad2 >> K_VIS_SHADING_OFFSET_SHIFT) * (1.0f / 65535.0f);
+    return 1.0f / (1.0f - 0.5f * off);
+}
+
+// The instance mask (K_MASK_*) of a mesh with flags K_MESH_* seen by the rays
+// in `vis` (K_VIS_*). Volume boundaries keep theirs.
+K_INLINE uint instance_mask(uint mesh_flags, uint vis)
+{
+    bool alpha = (mesh_flags & K_MESH_HAS_ALPHA) != 0u;
+    if ((mesh_flags & K_MESH_HAS_VOLUME_BOUND) != 0u) // shadow rays find these with the closest-hit loop
+        return K_MASK_VOLUME | (alpha ? K_MASK_ALPHA : 0u);
+    bool cam = (vis & K_VIS_CAMERA) != 0u, sh = (vis & K_VIS_SHADOW) != 0u;
+    if (cam && sh)
+        return alpha ? K_MASK_ALPHA : K_MASK_OPAQUE;
+    if (cam)
+        return alpha ? K_MASK_ALPHA_NO_SHADOW : K_MASK_OPAQUE_NO_SHADOW;
+    if (sh)
+        return alpha ? K_MASK_ALPHA_NO_CAMERA : K_MASK_OPAQUE_NO_CAMERA;
+    return K_MASK_HIDDEN;
+}
 
 #define K_NO_TEXTURE 0xFFFFFFFFu
 
-#define K_RR_START_BOUNCE 3u
 #define K_VOL_MAX_BOUNDS 16u // volume-only boundaries one path may cross (kernel/volume.h)
 
 // One mesh: a range of vertices and triangles in the global arrays.
@@ -93,11 +181,26 @@ struct KAttrDesc {
 };
 
 // Per-instance data for the Object Info node.
+// Light and shadow linking per instance, light frames included (Cycles' Object
+// receiver_light_set, blocker_shadow_set, light_set_membership, shadow_set_membership;
+// blender/parhelion/light_linking.py). Lights and emitters are linked by their object.
+struct KLink {
+    uint sets;      // receiver light set | blocker shadow set << 8 (0 to 63; 0: the default set)
+    uint light_lo;  // as an emitter: the light sets it lights (bit = set), all ones if not linked
+    uint light_hi;
+    uint shadow_lo; // as an emitter: the shadow sets whose objects block its light
+    uint shadow_hi;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
 struct KObjectInfo {
     float4 color;      // object colour, w = alpha
     float random;      // Cycles' object random number
     float pass_index;
-    float pad0, pad1;
+    uint attr_row;     // 1 + offset in attr_data of its Object/Instancer attribute values (0: none)
+    float pad1;
 };
 
 // One curve (hair strand) of a K_MESH_CURVES mesh.
@@ -114,7 +217,12 @@ struct KInstance {
     float4 nxform[3];  // inverse transpose of the 3x3 part (w unused)
     uint mesh;
     uint light_offset; // first entry in KernelScene::tri_lights; K_NO_LIGHT if no emissive triangle
-    uint pad1, pad2;
+    // Instances: Cycles' Shadow Terminator Geometry Offset (default 0.1; 0:
+    // off), as float bits. Light frames: the material (K_NO_SVM if none).
+    uint pad1;
+    // Instances: K_VIS_* in the low bits, and Shadow Terminator Shading
+    // Offset (0 to 1) * 65535 in bits 16-31. Light frames: K_LF_*.
+    uint pad2;
 };
 
 #define K_NO_LIGHT 0xFFFFFFFFu
@@ -170,6 +278,7 @@ struct KMaterial {
     uint svm_offset; // shader bytecode in KernelScene::svm (K_MATF_SVM), else K_NO_SVM
     uint vol_svm;      // the medium's node graph (K_FEAT2_VOLUME), else K_NO_SVM: then the constants above
     uint vol_instance; // the object a vol_svm medium belongs to (object coordinates)
+    float inv_abbe;    // Principled dispersion: saturate(scale) / max(Abbe number, 0), 0 none (K_MATF_DISPERSION)
 };
 
 // A dense density grid (heterogeneous volumes): values at integer index
@@ -209,7 +318,11 @@ struct KTexture {
 //             emission.w = area; e1.w / e2.w = instance / primitive (bits).
 //   POINT:    p0 = position; emission.rgb = radiant intensity (W/sr).
 //   SPOT:     as POINT; e1.xyz = unit axis (direction of the beam),
-//             e1.w = cos(half angle), e2.x = smoothstep width in cos units.
+//             e1.w = cos of the cone's half angle in world space (bounds
+//             sampling), e2.x = smoothstep width in cos units, e2.z = k and
+//             e2.w = cos(half angle) of the cone in the light's scaled local
+//             frame, where a direction at world cosine c has cosine
+//             c / sqrt(c^2 + (1 - c^2) k) (k = 1: unscaled).
 //   SUN:      e1.xyz = unit direction towards the sun; emission.rgb =
 //             irradiance on a surface facing it (W/m^2).
 // Lights from the manifest (M5 step 8, K_FEAT2_LIGHTS) also have a frame:
@@ -237,6 +350,9 @@ struct KLight {
 #define K_LF_ELLIPSE 2u   // area: disk or ellipse (else rectangle or square)
 #define K_LF_NO_CAMERA 4u // not seen by camera rays (Cycles' SHADER_EXCLUDE_CAMERA)
 #define K_LF_NO_MIS 8u    // not hit by other rays (use_multiple_importance_sampling off)
+#define K_LF_NO_SHADOW 16u // Cast Shadow off: its shadow rays test nothing (Cycles: tmin = tmax)
+#define K_LF_CAUSTICS 32u  // Shadow Caustics (Cycles' use_caustics): MNEE reaches receivers from it (world_lamp too)
+#define K_LF_MAX_BOUNCES_SHIFT 16u // bits 16-31: Max Bounces; light samples at deeper bounces get nothing
 #define K_AREA_NO_SPREAD 3.0e38f
 
 // Light tree (kernel/light_tree.h). Node 0 is the root. Emitter i is
@@ -275,12 +391,106 @@ struct KLightTreeEmitter {
 
 // Thin lens (Cycles' depth of field) in the w components, filled by the
 // device from RenderSettings (fill_lens_params); camera code leaves them 0.
+// Panoramic cameras (Cycles' PanoramaType; kernel/camera.h). 0: perspective.
+#define K_PANO_NONE 0u
+#define K_PANO_EQUIRECTANGULAR 1u
+#define K_PANO_FISHEYE_EQUIDISTANT 2u
+#define K_PANO_FISHEYE_EQUISOLID 3u
+#define K_PANO_MIRRORBALL 4u
+#define K_PANO_FISHEYE_LENS_POLYNOMIAL 5u
+#define K_PANO_EQUIANGULAR_CUBEMAP_FACE 6u
+#define K_PANO_CENTRAL_CYLINDRICAL 7u
+// In pano.x instead of a K_PANO_*: an orthographic camera (Cycles'
+// camera_sample_orthographic), parallel rays along forward.
+#define K_CAM_ORTHO 8u
+
 struct Camera {
     float4 origin;  // w: aperture radius (Cycles' aperturesize); 0 = pinhole
-    float4 forward; // unit; w: focus distance along forward
-    float4 right;   // scaled by tan(fov/2) * aspect; w: aperture blades (0 = round)
-    float4 up;      // scaled by tan(fov/2); w: blade rotation (radians)
+    float4 forward; // unit; w: focus distance (along forward; along the ray for a panorama)
+    // right, up: scaled by tan(fov/2) (* aspect for right); for an orthographic camera by half the
+    // view's height and width in scene units; unit for a panorama. w: aperture blades (0 = round)
+    // and blade rotation (radians).
+    float4 right;
+    float4 up;
+    float4 pano;        // x: K_PANO_* or K_CAM_ORTHO (uint bits), y: fisheye FOV, z: fisheye lens (mm), w: polynomial k0
+    float4 pano_range;  // equirectangular or central cylindrical range (Cycles'), or polynomial k1..k4
+    // x, y: a panorama's sensor width and height (mm) after Cycles' sensor fit; z, w: clip start and end
+    // (Cycles' nearclip and farclip; end 0: none). An orthographic view's start may be negative.
+    float4 pano_sensor;
+    // The image's extent x0, x1, y0, y1 (Cycles' viewplane): in units of right and up for a perspective
+    // or orthographic camera (-1, 1, -1, 1 unless shifted: lens shift, a viewport's zoom and offset),
+    // in u, v from the bottom left for a panorama (0, 1, 0, 1 unless a viewport shows more than the
+    // camera's frame).
+    float4 window;
+    // Spherical stereo (Cycles' spherical_stereo_transform): x: interocular offset (0: none), y:
+    // convergence distance (0: parallel), z, w: pole merge from and to (radians; to 0: none).
+    float4 stereo;
+    // Camera motion blur (Cycles' camera motion, sync_camera_motion): the camera at shutter open and
+    // close relative to the frame's, in its own axes (x right, y up, z back): rotations as
+    // quaternions (x, y, z, w), translations in xyz with, in w, the field of view's scale
+    // (tan(fov / 2) over the frame's; animated focal length, perspective only).
+    float4 motion_q_pre;
+    float4 motion_q_post;
+    float4 motion_t_pre;
+    float4 motion_t_post;
+    // x: 1 = motion blur (a shutter time per path, K_LUT_SHUTTER), y: 1 = rolling shutter (rows from
+    // the top), z: rolling shutter duration; w: motion steps when more than three (KernelScene::cam_motion),
+    // else 0.
+    float4 shutter;
 };
+
+// Extended passes (kernel/passes.h): slot indices into KernelParams::fpass.
+#define K_FP_EMISSION 0u
+#define K_FP_BACKGROUND 1u // Environment
+#define K_FP_AO 2u
+#define K_FP_DIFF_DIR 3u
+#define K_FP_DIFF_IND 4u
+#define K_FP_DIFF_COL 5u
+#define K_FP_GLOSS_DIR 6u
+#define K_FP_GLOSS_IND 7u
+#define K_FP_GLOSS_COL 8u
+#define K_FP_TRANS_DIR 9u
+#define K_FP_TRANS_IND 10u
+#define K_FP_TRANS_COL 11u
+#define K_FP_VOL_DIR 12u
+#define K_FP_VOL_IND 13u
+#define K_FP_MIST 14u
+#define K_FP_OBJECT_ID 15u   // sample 0, overwritten (x)
+#define K_FP_MATERIAL_ID 16u // sample 0, overwritten (x)
+#define K_FP_UV 17u
+#define K_FP_MOTION 18u      // Vector: xyzw summed, weight in K_FP_MOTION_WEIGHT's x
+#define K_FP_MOTION_WEIGHT 19u
+#define K_FP_BAKE 20u // baking (kp.bake): Position summed (as Cycles' bake writes it), Normal and Roughness
+#define K_FP_COUNT 21u
+#define K_FP_UNUSED 0xFFFFFFFFu
+
+// Baking (Cycles' bake, kernel/integrator/init_from_bake.h; kp.bake): the type in the low byte
+// (Blender's bake types), K_BAKE_USE_CAMERA (View From Active Camera), K_BAKE_SEED (vertex colour
+// targets: the random numbers from each texel's seed). Paths start on the bake target's triangle.
+#define K_BAKE_COMBINED 1u
+#define K_BAKE_AO 2u
+#define K_BAKE_SHADOW 3u
+#define K_BAKE_POSITION 4u
+#define K_BAKE_NORMAL 5u
+#define K_BAKE_UV 6u
+#define K_BAKE_ROUGHNESS 7u
+#define K_BAKE_EMIT 8u
+#define K_BAKE_ENVIRONMENT 9u
+#define K_BAKE_DIFFUSE 10u
+#define K_BAKE_GLOSSY 11u
+#define K_BAKE_TRANSMISSION 12u
+#define K_BAKE_TYPE_MASK 255u
+#define K_BAKE_USE_CAMERA 256u
+#define K_BAKE_SEED 512u
+// kp.bake_filter (Cycles' FILTER_CLOSURE_*): K_EXCL_DIFFUSE, _GLOSSY and _TRANSMIT drop those
+// closures where the path starts; K_BAKE_NO_DIRECT drops its light samples (and lights its
+// first bounce reaches); K_BAKE_NO_EMISSION every surface's emission.
+#define K_BAKE_NO_DIRECT 1u
+#define K_BAKE_NO_EMISSION 2u
+
+#define K_CRYPTO_OBJECT 1u
+#define K_CRYPTO_MATERIAL 2u
+#define K_CRYPTO_ASSET 4u
 
 struct KernelParams {
     Camera cam;
@@ -315,7 +525,59 @@ struct KernelParams {
                              // segments do (num_light_nodes > 0 with volumes) and surfaces use light_cdf
     uint filter;             // 1: pixel offsets from the filter table (K_LUT_FILTER); 0: 1 px box
     uint bounce_limits;      // K_FEAT2_BOUNCES: Cycles' diffuse | glossy << 10 | transmission << 20 bounce limits
+    uint world_lamp;         // the world's K_LF_NO_SHADOW, K_LF_NO_CAMERA and Max Bounces << K_LF_MAX_BOUNCES_SHIFT, as a lamp's
+    uint dispatch_offset;    // k_render: first row of this band; k_render_active: first active-list entry
+    uint sobol_first;        // 1: Cycles' Blue-Noise First (the viewport): sample 0 its own sequence
+    // Render region (Cycles' BufferParams full_x, full_y, full_width,
+    // full_height): the width x height image is this part of a full_width x
+    // full_height frame; rays and random numbers use frame pixels, so a
+    // region equals the same pixels of the whole frame. 0: the whole frame.
+    uint full_width;
+    uint full_height;
+    uint full_x; // the region's left column
+    uint full_y; // the region's top row (rows from the top)
+    float film_exposure; // Cycles' Film > Exposure: the image's scale at readout (here: adaptive sampling's error)
+    uint min_bounce; // Cycles' Min Light Bounces + 1: no Russian roulette for rays up to this bounce
+    uint film_transparent; // Film > Transparent: the world seen through transparency only is alpha 0
+    float transparent_roughness_sq; // Transparent Glass: Cycles' transparent_roughness_squared_threshold (< 0: off)
+    uint world_volume; // the world's medium (a material id), K_VOL_EMPTY (0xFFFF) without one: every camera
+                       // path starts inside it (Cycles' path_state_init, kernel_data.background.volume_shader)
+    uint linking;      // K_LINK_LIGHT | K_LINK_SHADOW: light or shadow linking in use (KernelScene::inst_link)
+    // Fast GI (Cycles' integrator ao_bounces, ao_bounces_distance, ao_bounces_factor and
+    // ao_additive_factor; K_FEAT2_FAST_GI): ao_bounces 0 is off.
+    uint ao_bounces;
+    float ao_distance;  // the world's AO Distance
+    float ao_factor;    // the world's AO Factor
+    uint ao_additive;   // 1: Fast GI method Add (KERNEL_FEATURE_AO_ADDITIVE), else Replace
+    uint pad_ao0;
+    uint pad_ao1;
+    // Extended passes (K_FEAT2_PASSES; Cycles' kernel_data.film pass offsets): float4 slots after
+    // the K_PASS_SLOTS fixed ones, K_FP_UNUSED when off. pass_stride: float4 per pixel.
+    uint fpass[K_FP_COUNT];
+    uint pass_stride;
+    uint aov_first;      // AOV outputs: aov_count slots from here (value AOVs in x)
+    uint aov_count;
+    uint crypto_first;   // Cryptomatte: crypto_depth slots per type in K_CRYPTO_* order, (id, weight) x 2
+    uint crypto_depth;
+    uint crypto_types;   // K_CRYPTO_* bits
+    uint lgroup_first;   // light groups: one slot each (rgb)
+    uint lgroup_count;
+    float mist_start;    // Cycles' film mist_start, 1 / mist_depth, mist_falloff
+    float mist_inv_depth;
+    float mist_falloff;
+    float pass_alpha_threshold; // Cycles' film pass_alpha_threshold
+    uint world_lgroup;   // the world's light group (Cycles' background lightgroup), ~0: none
+    uint use_caustics; // Cycles' integrator.use_caustics: casters, receivers and a caustic light (K_FEAT2_MNEE)
+    uint bake;          // K_BAKE_* (K_FEAT2_BAKE); 0: a render
+    uint bake_instance; // the bake target (KernelScene::bake_px: its texels)
+    uint bake_filter;   // K_BAKE_NO_* and K_EXCL_DIFFUSE, _GLOSSY, _TRANSMIT
+    uint pad_bake0;
+    uint pad_bake1;
 };
+
+#define K_LINK_LIGHT 1u
+#define K_LINK_SHADOW 2u
+#define K_LINK_AO_DISTANCE 4u // KLink::pad0: the object's AO Distance (float bits; 0: the world's)
 
 #define K_NO_WORLD 0xFFFFFFFFu
 

@@ -88,9 +88,10 @@ K_INLINE void svm_dP_frame(Surface s, float dP, K_OUT(float3) dx, K_OUT(float3) 
 K_INLINE void svm_triangle_world(KernelScene sc, Surface s, K_OUT(float3) p0, K_OUT(float3) p1, K_OUT(float3) p2,
                                  K_OUT(uint) i0, K_OUT(uint) i1, K_OUT(uint) i2)
 {
-    KInstance in = sc.instances[s.instance];
+    KInstance in = instance_at(sc, s.instance, s.time);
     KMesh mesh = sc.meshes[in.mesh];
-    if (K_HAS2(K_FEAT2_HAIR) && (mesh.flags & K_MESH_CURVES) != 0u) { // no triangle: a point
+    if ((K_HAS2(K_FEAT2_HAIR) && (mesh.flags & K_MESH_CURVES) != 0u) ||
+        (K_HAS2(K_FEAT2_POINTS) && (mesh.flags & K_MESH_POINTS) != 0u)) { // no triangle: a point
         i0 = i1 = i2 = mesh.first_vertex;
         p0 = p1 = p2 = s.p;
         return;
@@ -99,9 +100,10 @@ K_INLINE void svm_triangle_world(KernelScene sc, Surface s, K_OUT(float3) p0, K_
     i0 = sc.indices[tri * 3u + 0u] + mesh.first_vertex;
     i1 = sc.indices[tri * 3u + 1u] + mesh.first_vertex;
     i2 = sc.indices[tri * 3u + 2u] + mesh.first_vertex;
-    p0 = xform_point(in, sc.positions[i0].xyz);
-    p1 = xform_point(in, sc.positions[i1].xyz);
-    p2 = xform_point(in, sc.positions[i2].xyz);
+    const MeshTime mt = mesh_time(sc, mesh, in.mesh, s.time);
+    p0 = xform_point(in, vertex_at(sc, mt, i0));
+    p1 = xform_point(in, vertex_at(sc, mt, i1));
+    p2 = xform_point(in, vertex_at(sc, mt, i2));
 }
 
 // ---------------------------------------------------------------- Wireframe
@@ -201,8 +203,8 @@ K_INLINE float svm_ao(KG_PARAMS, Surface s, SvmPath sp, float3 N, float dist, ui
         float3 D = from_blender(T * d.x + B * d.y + N * sqrt(max(1.0f - dot(d, d), 0.0f)));
         float3 o = offset_surface(s, dot(D, s.ng) >= 0.0f ? s.ng : -s.ng);
         Hit h;
-        bool hit = local ? intersect_local(KG_ARGS, o, D, dist, s.instance, h)
-                         : intersect_any(KG_ARGS, o, D, dist, K_MASK_OPAQUE | K_MASK_ALPHA);
+        bool hit = local ? intersect_local(KG_ARGS, o, D, dist, s.instance, s.time, h)
+                         : intersect_any(KG_ARGS, o, D, dist, K_MASK_SURFACES, ray_self_of(s));
         if (!hit)
             unoccluded++;
     }
@@ -278,7 +280,7 @@ K_INLINE float3 svm_bevel(KG_PARAMS, Surface s, SvmPath sp, float radius, uint s
         float hits_w[K_BEVEL_MAX_HITS];
         for (uint k = 0u; k < 2u * K_BEVEL_MAX_HITS && tmax > 0.0f; k++) {
             Hit h;
-            if (!intersect_local(KG_ARGS, o, D, tmax, s.instance, h))
+            if (!intersect_local(KG_ARGS, o, D, tmax, s.instance, s.time, h))
                 break;
             Surface hs = surface_from_hit(sc, h, o, D);
             if (n < K_BEVEL_MAX_HITS) {
@@ -330,8 +332,8 @@ K_INLINE SvmRaycast svm_raycast(KG_PARAMS, Surface s, SvmPath sp, float3 P, floa
     if (o.x == s.p.x && o.y == s.p.y && o.z == s.p.z)
         o = offset_surface(s, dot(d, s.ng) >= 0.0f ? s.ng : -s.ng);
     Hit h;
-    bool hit = local ? intersect_local(KG_ARGS, o, d, length, s.instance, h)
-                     : intersect_closest(KG_ARGS, o, d, length, K_MASK_OPAQUE | K_MASK_ALPHA, h);
+    bool hit = local ? intersect_local(KG_ARGS, o, d, length, s.instance, s.time, h)
+                     : intersect_closest(KG_ARGS, o, d, length, K_MASK_SURFACES, h, ray_self_of(s));
     if (!hit)
         return r;
     Surface hs = surface_from_hit(sc, h, o, d);

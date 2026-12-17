@@ -14,6 +14,10 @@ namespace parhelion {
 // (sun phi, theta, zenith xyY, Perez coefficients Y, x, y).
 void sky_preetham(float3 sun_direction, float turbidity, float out[20]);
 
+// Hosek-Wilkie (XYZ) for the kernel's K_SKY_HOSEK: sun phi and theta, the
+// radiance of X, Y, Z, then the nine parameters of X, of Y, of Z.
+void sky_hosek(float3 sun_direction, float turbidity, float ground_albedo, float out[32]);
+
 struct SkySingleScattering {
     float sun_elevation = 0.2617994f;
     float sun_size = 0.009512f;

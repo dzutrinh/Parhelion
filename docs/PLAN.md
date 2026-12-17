@@ -495,6 +495,8 @@ Point Density, Particle Info and Hair Info (M6 with hair), OSL
   Cycles' renders. Hosek-Wilkie needs the paper's fitted dataset: still
   needs the owner's permission to download, so it stays unsupported until
   then.
+  **Hosek-Wilkie done 12-Dec-26** (owner: port it from Blender's
+  repository): see 3.14, Classroom.
   **Multiple Scattering, 11-Dec-26 (owner):** it is not a paper's model.
   Blender's is based on F. Garcia Linan's blog post "Real-time spectral
   rendering of the atmospheric medium" (https://fgarlin.com/blog/spectral-sky/);
@@ -586,6 +588,27 @@ use it. Order:
    (`src/integrator/bidirpath.cpp`, GPL-3.0: the design only, no code);
    implemented from the report. Unlike SORT's, ours must cover media
    (the null-scattering pdfs of 3.4.1 in the sums) and subsurface.
+4. **Tungsten's integrators** (added 12-Dec-26, owner), opt-in like
+   step 3, from Tungsten's `src/core/integrators/` (Bitterli; zlib
+   licence to be confirmed before any download, which needs the
+   owner's permission; porting its code needs attribution, otherwise
+   implemented from the papers). Each one is one `--integrator` value
+   and a Blender setting, compiled out when unused:
+   | Integrator | What it adds | Source |
+   |---|---|---|
+   | Light tracer (`light`) | Paths from the lights connected to the camera: caustics seen directly, the BDPT strategy t = 1 alone | Veach 1997 |
+   | Progressive photon mapping (`ppm`) | Hachisuka's original PPM (fixed visible points, shrinking radii), next to step 3's SPPM | Hachisuka, Ogaki and Jensen 2008 |
+   | Volumetric photon mapping: points, beams, planes (`photon`) | Photon points, beams (1D) and planes (2D) for media, with the point, beam and plane estimators: volume caustics and light shafts Cycles cannot converge | Jarosz et al. 2011 (beams); Bitterli and Jarosz 2017, "Beyond Points and Beams" (planes) |
+   | Primary-sample MLT (`pssmlt`) | Kelemen's Metropolis over the path tracer's or BDPT's random numbers: many independent chains on the GPU, normalised by a BDPT estimate of the image's brightness | Kelemen et al. 2002 |
+   | Multiplexed MLT (`mmlt`) | PSSMLT whose state also chooses the BDPT (s, t) strategy, so it mutates towards the strategy that carries a path | Hachisuka, Kaplanyan and Dachsbacher 2014 |
+   | Reversible-jump MLT (`rjmlt`) | MMLT with jumps between strategies that keep the path (inverse mapping), so a chain no longer loses its path when it changes strategy | Bitterli et al. 2017 |
+   Order: the light tracer and PPM with step 3 (they share its light
+   subpaths and photon pass); the MLT family after BDPT, PSSMLT first;
+   photon beams and planes after the volume work they need. Done
+   when: each converges to the path tracer's image (on its own, without
+   Filter Glossy or clamping) on the caustic, volume-caustic and
+   indirect-lit scenes, and an equal-time comparison against the path
+   tracer and BDPT says where it wins.
 
 ---
 
@@ -618,10 +641,10 @@ matches Cycles on a probe scene, as everything else does.
 | 4 | Portals | Area lights marked as portals sample the environment through them | Portal sampling in the environment light |
 | 5 | OpenVDB volumes | Volume objects from `.vdb`, density, temperature, colour, flame grids | Sparse bricks (8^3 leaves, as NanoVDB) written by the exporter through Blender's `openvdb` module; the majorant grid (roadmap 6) built from the bricks; NanoVDB itself needs the owner's permission (D11) |
 | 5 | Volume Info node and world volumes (added 11-Dec-26) | Volume Info (Color, Density, Flame, Temperature of volume objects); a volume shader on the world (global fog, camera inside it) | Volume Info reads the object's grids through the SVM; a world medium on every path's volume stack, which needs the camera inside a medium (3.4.1) |
-| 5 | Curves Info, Point Info, instancer attributes (added 11-Dec-26) | Curves Info (intercept, length, thickness, tangent, random), Point Info (position, radius, random); Attribute node's Instancer and View Layer types | With hair (M6) and point clouds; instancer attributes stored per instance, view-layer attributes as constants from the exporter |
-| 5 | Point clouds | Spheres per point, radius attribute | Bounding-box primitives with a sphere intersection function |
+| 5 | Curves Info, Point Info, instancer attributes (added 11-Dec-26) | Curves Info (intercept, length, thickness, tangent, random), Point Info (position, radius, random; done 15-Dec-26 with point clouds); Attribute node's Instancer and View Layer types | With hair (M6) and point clouds; instancer attributes stored per instance, view-layer attributes as constants from the exporter |
+| 5 | Point clouds (done 15-Dec-26) | Spheres per point, radius attribute | Bounding-box primitives with a sphere intersection function. Done: K_MESH_POINTS meshes (xyz centre, w radius; one "triangle" (i, i, i) per point), a bounding-box BLAS per cloud (Cycles' build_BLAS_pointcloud); with K_FEAT2_POINTS the kernel traces with Metal intersection queries and tests each box's sphere (Cycles' point_intersect_test: the front only; a ray skips the point it leaves). CPU: world-space spheres beside the curve segments (built-in BVH and Embree). Point Info (Position, Radius, Random = hash_uint2_to_float(i, 0)), point attributes, first material slot for every point (as Cycles), radius 0.01 without the attribute. Test blend_points (Geometry Nodes points with Point Info, random radii and a stored attribute, glass points): 0.30%, as much as two Parhelion renders differ. Motion blur (done 15-Dec-26): Metal's intersection queries take no motion tags, so the motion library links Cycles' way, an intersection function (kernel.metal k_isect_point, as __intersection__point) into each tracing pipeline, with an intersection function table per pipeline bound at buffer 14 (kernel `accel` carries it: K_ACCEL_PARAM / K_ACCEL_INIT). Test blend_motion_points (sliding, spinning and still clouds): 0.10%. Not yet: deformation and velocity motion of point clouds (sampled per step; warned only when the points move), Gaussian splats (warned, drawn as spheres) |
 | 5 | Gaussian splats (added 11-Dec-26) | Point clouds of type `GAUSSIAN_SPLAT` (Blender 5.3; glTF `KHR_gaussian_splatting` import): per-splat rotation, scale, opacity and spherical-harmonic radiance, read through the Attribute node; motion blur | Port of Cycles 5.3's splat code (D17): `gsplat_intersect.h` (3DGRT 2024, Sun et al. 2025), `motion_gsplat.h`, `types_spherical_harmonics.h`; built on the point-cloud primitives and compiled out when unused (Cycles' `KERNEL_FEATURE_GSPLATS`); the exporter passes the splat attributes through |
-| 5 | True displacement and adaptive subdivision | Displacement node, dicing rate in pixels | Subdivision and dicing on the CPU at load, displacement evaluated by the SVM in a compute pass, then the acceleration structure |
+| 5 | True displacement and adaptive subdivision (done 15-Dec-26) | Displacement node, dicing rate in pixels | Subdivision and dicing on the CPU at load, displacement evaluated by the SVM in a compute pass, then the acceleration structure. Adaptive subdivision done: subd/subd.cpp ports Cycles' scene/mesh_subdivision.cpp, subd/ (DiagSplit, EdgeDice, OsdPatch, attribute interpolation) and Camera::world_to_raster_size onto OpenSubdiv 3.8 (Homebrew; CMake option PARHELION_OPENSUBDIV). The exporter (export.py adaptive_subsurf) sends the cage, read by setting the evaluated object's last Subdivision Surface to level 0 for one to_mesh (Blender applies its deferred subdivision to every Python accessor), with face sizes, smooth flags, edge and vertex creases (Use Creases), scheme, boundary and UV smoothing, the dicing rate (pixel or object space, Max Subdivisions) and the dicing camera (index `dicing`, at the size rendered); blend_data.cpp dices at load (UV maps smooth face-varying, Generated smooth, other point attributes linear). Without OpenSubdiv (`parhelion --features`; PARHELION_OPENSUBDIV for the exporter), the exporter uses Blender's subdivision at one level that brings the longest cage edge to the dicing rate, warned. Tests blend_subdivision_adaptive (Suzanne with a UV checker, a creased cube with Generated, a Simple-subdivided cylinder with n-gon caps): 0.11%; blend_subdivision_adaptive_no_opensubdiv passes too. True displacement done: scene/displace.cpp ports Cycles' GeometryManager::displace (mesh_displace.cpp) and kernel_displace_evaluate. The compiler makes the Displacement output a program of its own (Cycles' SHADER_TYPE_DISPLACEMENT; Displacement Only drops the bump from displacement, Displacement and Bump keeps it between K_SVM_ENTER_BUMP_EVAL and K_SVM_LEAVE_BUMP_EVAL on the undisplaced position and normal, Cycles' NODE_ENTER_BUMP_EVAL). After the materials are compiled (load_cli_scene), the scene is packed up to its instances (pack_scene shading_only) and the kernel's interpreter runs each program on the host, once per Cycles vertex (Mesh::source_vertex: the weld splits Blender vertices), at its first corner of a displaced triangle, smooth shading forced, on the mesh's first instance; offsets go to object space, motion steps too. Normals as Cycles: corner normals (export.py face_smooth for the Corner domain) get the vertex normals' change, flat faces the face normal; vertex normals become the face average for Displacement Only; vertices split where corners now differ. Generated coordinates and the automatic texture space stay undisplaced. Test blend_displacement (a diced plane with Wave in object space, a sphere with Noise in world space, Suzanne with Auto Smooth and Displacement and Bump): 0.14%. Deviations, warned or noted: Cycles evaluates on its device (here the host, the same kernel code); tangents are made again per vertex (Lengyel), not MikkTSpace; the bump's filter width under Displacement and Bump is the ray's, not the undisplaced position's differentials; motion-step normals take the centre's change. The viewport dices for the 3D view (17-Dec-26, Cycles' sync_view): export.py view_dicing_record takes the view's matrix and window (camera-view zoom and offset included) at the region's full size, or the scene's Dicing Camera at that size, marked `view` so blend_data.cpp keeps its size over the render size; it applies at each viewport export (as Cycles, which dices again only when geometry syncs again, not while the view moves), and a change of preview dicing rate, Max Subdivisions, Dicing Camera or Offscreen Dicing Scale exports again. Checked: a view built from the camera gives the camera's record (perspective and orthographic with lens shift, 1e-7) and the same dicing; twice the region size dices finer (Suzanne scene 5160 to 9510 triangles). Not yet: deformation motion of adaptive meshes (warned; object motion is followed) |
 | 6 | Baking | Combined, diffuse, glossy, normal and other bake types to images | Rays from texel positions; later, only if the add-on needs it |
 
 DOF comes first, right after the Sobol sampler (both change camera
@@ -714,7 +737,8 @@ Risks:
   and then the `ctypes` library (D21).
 - Metal interpolates motion instances in hardware. If its quaternion
   interpolation differs from Cycles', more motion steps are exported, or
-  the transform is interpolated in the kernel.
+  the transform is interpolated in the kernel. (13-Dec-26: it matches;
+  Cycles uses the same Metal motion instances.)
 - Python export time for scenes with many objects, worst for motion
   steps (one `frame_set` per step). Measured in step 1 and step 7.
 - Hair intersection precision: Metal's curves against Cycles' (the
@@ -806,7 +830,14 @@ Step 3 (12-Dec-2026). `blender/parhelion/` is a Blender extension
 (`blender_manifest.toml`, GPL-3.0-or-later by Blender's rule, D24;
 validates and builds to a 28 KB zip; the renderer is not bundled: the
 add-on's preferences, else `$PARHELION_BINARY`, else `bin/parhelion`
-inside it). It registers the `PARHELION` engine, adds itself to every
+inside it). Owner's requests, 12-Dec-26: `tools/install_addon.sh`
+finds the newest Blender 5.3+ and the renderer (this checkout's build,
+`$PARHELION_BINARY`, PATH, Homebrew), records the renderer's path in the
+add-on (`install.json`, read after `$PARHELION_BINARY`) and installs and
+enables it (refused while Blender runs: it would save its own
+preferences on quit); `tools/package_addon.sh` makes a zip with the
+renderer inside as `bin/parhelion` (the add-on restores its executable
+bit: Blender's installer unzips without file modes). It registers the `PARHELION` engine, adds itself to every
 panel shown for Cycles (D23), and has one panel of its own (device,
 renderer found or not).
 - *Render.* `render()` exports the depsgraph it is handed
@@ -898,11 +929,35 @@ redraws itself while the session is busy.
   | camera move during a long render, post to first frame | 27 ms | 33 ms |
   Bathroom's 110 ms is the manifest, its node graphs and its textures read
   again; caching those (as meshes are) is the next saving.
-- *Not yet:* orthographic views; the camera view's zoom and offset (the
-  region is rendered with the view's own field of view); viewport
-  denoising; images and volume grids are written again on every export;
-  the frame is drawn as RGBA16F (half floats, uploaded whole each new
-  frame).
+- *Not yet:* viewport denoising; images and volume grids are written again on every export.
+- *Display path, ported from Cycles (15-Dec-2026; the owner saw Cycles'
+  viewport draw faster).* Before, each new frame was read back to the CPU,
+  divided by the sample count there, written to the film file as float32,
+  then copied twice in Python (numpy, a row flip) and uploaded as a new
+  RGBA16F texture. Now, as Cycles' film convert and `BlenderDisplayDriver`:
+  the server's `k_film_convert_half` (its own small library; the path
+  tracing kernels' cache stays) writes half4 RGBA, rows bottom first,
+  straight into a shared display buffer (`<socket>.display`: a 16 KiB
+  header page and two slots sized for the whole film, frames alternating
+  between them; the reader checks the generation after copying), and
+  `blender/parhelion/display.py` wraps the slot in a `gpu.types.Buffer`
+  without a copy, updates a `GPUStorageBuf` (Cycles' pixel buffer) and
+  unpacks it with a compute shader into an RGBA16F texture kept per frame
+  size (Cycles' texture update from the pixel buffer), drawn through the
+  display space shader as before. Denoised frames and devices without
+  `write_display` are converted on the CPU into the same buffer. Only
+  renders that ask for it (`"display": true`, the add-on's viewport) use
+  it; final renders and the float film are unchanged. Headless benchmark
+  (classroom, 1640x930 film at Pixel Size 2, a simulated orbit): Blender's
+  main thread per full-size frame 3.5 ms to 1.1 ms (median), per
+  navigation frame 0.17 to 0.08 ms; navigation frames (328x186, 4 samples)
+  13 ms on the server, at most about 53 new frames per second with the
+  camera posted every 4 ms, the same on both paths, so the server's
+  render loop, not the copy, sets the headless navigation rate. The GUI
+  frame rate against Cycles is still to be measured with the owner
+  (`PARHELION_VIEWPORT_STATS=1`). Test: `viewport_nodes_textures` checks
+  the display frame against a fresh server's film (half precision) and
+  that Blender's texture holds it exactly.
 - Test `viewport_nodes_textures`: load, a camera move, a transform edit, an
   in-place mesh edit, a material colour, a resize; each film equals a
   fresh server's for the same export, and the edits write, read and
@@ -931,6 +986,225 @@ redraws itself while the session is busy.
   for images already in memory (the renderer reads neither): 6.5 s, of
   which 4.9 s is Blender evaluating the hair mesh's subdivision on first
   access (Cycles pays it too). The renderer loads the export in 1.7 s.
+- *Reported by the owner (12-Dec-26, evening), fixed the same day*
+  (scene: san_miguel): the viewport made Blender's UI flash white and
+  parts of macOS turn pink. One sample of San Miguel takes 0.4 s at
+  1640x930 and 1.5 s at the Retina size 3280x1860, and the viewport's
+  pacing (render target_ms, 20 ms) could only go down to one sample per
+  command buffer, so the GPU was held for up to 1.5 s and macOS could not
+  draw any window meanwhile (9.4 GB peak memory, not the cause). Now
+  `Device::set_dispatch_splits` splits a sample into command buffers: the
+  megakernel by bands of rows, adaptive sampling by slices of the active
+  list, the wavefront by bounce iteration over ranges of at least 512k
+  pixels (140 small ranges per sample made a sample 1.9x slower; whole
+  iterations cost nothing). app/serve.cpp steers the count by the device's
+  longest command buffer. San Miguel at 3280x1860: longest command buffer
+  1.5 s to 31 ms, sample time unchanged (1.55 s).
+  - *Still flashing, second report:* a 1024-sample final render held
+    the GPU in 227 ms command buffers, and the whole render was queued
+    at once. Ported Cycles' submission rule (device/metal/queue.mm
+    synchronize after every kernel step): `next_command_buffer` commits
+    and waits, so nothing of ours waits queued on the GPU and macOS's
+    drawing gets it between our buffers. Against keeping one buffer
+    queued it costs San Miguel 12% in the Retina viewport (6.5 to
+    7.3 s for 4 samples) and 6% in final renders (8.5 to 9.0 s for 16). Splits also fall between the wavefront's shade and shadow
+    stages, with ranges of at least 256k pixels, and serve.cpp keeps
+    splitting while a sample is longer than the target. San Miguel:
+    viewport (3280x1860) longest buffer 18 ms; final render (1920x1080,
+    target 100 ms) 32 ms.
+  - *Memory:* the Metal device kept a full host copy of the packed
+    scene (1.3 GB for San Miguel) after uploading it. It now keeps
+    only `PackedSceneInfo` and the small arrays it reads later
+    (meshes, instances, lights, bytecode); vertices and indices are
+    read from the shared buffers. Peak 9.3 to 8.4 GB in the CLI,
+    4.9 GB in the server (Cycles: 14.5 GB). PARHELION_MEM=1 prints
+    the footprint at each step.
+- *Reported by the owner (12-Dec-26, evening), fixed the same day*
+  (scene: the Amy model): the final render never started. The file has
+  a render region, so Blender's result was the region's size while the
+  add-on sent the whole frame; setting the pass raised and the render
+  ended. The add-on now crops to the region (pixels as Cycles'
+  get_buffer_params) and warns that the whole frame is rendered;
+  addon_region checks the cropped and pasted regions against the
+  whole frame, bit for bit. Rendering only the region stays in CA3.
+  - *Then slow, and closing the render window hung Blender:* the
+    add-on set each pass with `rect = array`, which Blender converts
+    value by value (1.8 s for 1080x1920 RGBA). Progress events come
+    every 250 ms, so the add-on fell ever further behind, and after a
+    cancel it still worked through hundreds of queued events. Now
+    `_set_rect` uses `rect.foreach_set` (under 1 ms), and
+    Server.request passes on only the latest of the progress events
+    already read. Final renders in Blender's window now batch samples as Cycles'
+    render scheduler (get_num_samples_to_path_trace): 1 first, then
+    one display update's worth (1 s below 32 samples, then 2 s),
+    rounded to a power of two (`render` request `batch_updates`);
+    splitting keeps each command buffer short, and the megakernel and
+    active list take a split batch one sample at a time. Amy, 64
+    samples at 1080x1920: 16 updates instead of 63, longest command
+    buffer 48 ms, same time.
+- *Viewport scheduler ported from Cycles (12-Dec-26, at the owner's
+  request to follow Cycles on Metal):* the viewport's render requests
+  are `interactive` (app/serve.cpp), as Cycles' render scheduler:
+  - Navigation: a fresh image (after any change) starts with one frame
+    at 1/d of the window's resolution with min(d / pixel size, 4)
+    samples (get_num_samples_during_navigation), d chosen so it takes
+    about 1/30 s with 40% slack by the last image's first full-size
+    sample, never below 128 pixels on the long axis
+    (update_start_resolution_divider); 8 pixel sizes before any timing.
+    Past 8 pixel sizes, one more frame at 4. That frame is not split
+    (the full size's splits made it wait ~150 times: 190 ms to 55 ms).
+  - Then samples in batches sized for the display's update interval:
+    0.1 s in the first second, then 0.25, 0.5, 1 and 2 s
+    (guess_display_update_interval_in_seconds), one display update per
+    batch.
+  - Pixel Size Automatic is 2 above a UI scale of 1.5, as
+    blender/sync.cpp (it rounded before).
+  San Miguel in a 3280x1860 Retina viewport (1640x930 film): first image
+  after a change 450-550 ms to 55-75 ms (a 252x143 frame of 4 samples);
+  64 samples 28 s either way, 29 display updates instead of 63. Not
+  ported: Cycles adds the display's own update time to the first
+  sample's time; Parhelion does not measure Blender's drawing.
+- *Reported by the owner (12-Dec-26, night): orbiting flashed black and
+  was not smooth.*
+  - Black: a render cancelled before its first full-size sample (every
+    camera move cancels) still wrote its empty accumulation to the
+    film. Now the film keeps the image shown (the navigation frame or
+    the last one) when no full-size sample was done.
+  - Latency: a change was noticed only between batches, so San Miguel
+    finished a 430 ms sample first. As Cycles (is_cancel_requested
+    between kernel steps), the viewport's renders check for requests
+    after every command buffer (`Device::set_abort_check`,
+    `RenderAborted`; the partial sample is dropped by a reset). Cancel
+    430 ms to 3-5 ms.
+  - Sampling: Cycles' Sampling Pattern is exported
+    (`sampling_pattern`). Automatic is Blue-Noise (first) in the
+    viewport and Blue-Noise (pure) in final renders, as blender/sync.cpp;
+    Blue-Noise (first) is ported from kernel/sample/pattern.h
+    (blue_noise_indexing: sample 0 is a 1-sample sequence of its own,
+    seed 0x0cd0519f, the rest (sample - 1) + rng_pixel * length;
+    K_PATH_SOBOL_FIRST, KernelParams::sobol_first, the branched AO and
+    Bevel numbers too). Other patterns warn and use pure. nodes_textures
+    at 1 sample: low-frequency error (2-pixel blur) 12% lower than pure;
+    the total error is the same (blue noise moves noise to high
+    frequencies, it does not remove it).
+  - Seen while testing: a freshly compiled server (every pipeline
+    rebuilt) hung the GPU on its first unsplit 16-sample command buffer
+    with the generic kernel; not seen with cached pipelines. Headless
+    renders are not split (bit-exact with the CLI), unlike Cycles,
+    which syncs after every kernel step everywhere.
+- *Reported by the owner (12-Dec-26, late): the viewport ignored the
+  render region (Ctrl B), and its Denoise setting did nothing.*
+  - Render region, as Cycles' BufferParams (full_x, full_y, full_width,
+    full_height): KernelParams `full_*` place the image in the frame;
+    rays, the rolling shutter and the random numbers use frame pixels,
+    so a region is bit-identical to the same pixels of the whole frame
+    (checked at three regions, edges included). The server's "update"
+    takes `region`; final renders render only the region (no more
+    crop); the viewport sends its border (BKE_camera_view_render_border:
+    the view's own, or the scene's region in the camera view) and draws
+    the image there only.
+  - Viewport denoising, as Cycles (blender/sync.cpp get_denoise_params,
+    integrator/render_scheduler.cpp work_need_denoise): Automatic is
+    OIDN; its Quality (Balanced), Prefilter (Fast), Passes (Albedo) and
+    Start Sample are used; navigation frames are denoised too; an update
+    is skipped past 4 s and 20 samples when the last one is under 1 s
+    old; the last sample is always denoised. Final renders now follow
+    the scene's Quality, Prefilter and Passes as well (they were always
+    High, Accurate, Albedo and Normal: Cycles' defaults).
+  - OIDN filters and buffers are kept between calls, as Cycles'
+    denoiser_oidn.cpp: a new filter compiled its network every call.
+    San Miguel viewport (820x465): 113 ms per denoise to 21 ms; 64
+    samples 10.7 s without denoising, 12.1 s with it (the guiding
+    passes 0.9 s of that).
+- *Cycles settings audit (13-Dec-26, owner: "I don't remember all the
+  settings that we should follow").* docs/CYCLES_SETTINGS.md lists all
+  170 settings of Cycles' add-on with their status. Two gaps affected
+  scenes left at Cycles' defaults, both ported:
+  - Shadow terminator geometry offset (default 0.1; Cycles' kernel/light/
+    sample.h shadow_ray_offset and shadow_ray_smooth_surface_offset):
+    shadow rays from smooth-shaded triangles near the terminator start
+    on the curved surface the vertex normals describe. KInstance::pad1
+    holds the offset; Cycles reads Blender's own Object property (the
+    add-on's object.cycles one is left over). A coarse sphere: RMSE
+    against Cycles 0.017 before, 0.0012 (noise) now at 0.1 and at 0.
+    Test blend_terminator (offsets 0.1, 0, 1). glTF scenes carry no Blender
+    object settings and use 0 (their Cycles references are rendered at
+    0, tools/make_reference_scenes.py); Blender exports give every
+    object its value (unnamed instances: Blender's default 0.1).
+  - Viewport adaptive sampling: the viewport used the final render's
+    threshold (0.01); now the viewport's (render "adaptive"; default
+    0.1). San Miguel 64 samples 11.0 s, now 6.6 s.
+  - Every other unfollowed setting that changes the image now warns when
+    changed from Cycles' default (scene_export.warn_unfollowed).
+  - Six more settings followed (13-Dec-26):
+    - Film > Exposure scales the image when it is resolved and adaptive
+      sampling's error (KernelParams film_exposure);
+    - Use Animated Seed (Cycles' hash_uint2 of the frame and seed, in
+      scene_export.render_seed); each view of a multi-view render gets
+      its own seed, as Cycles' session.cpp;
+    - view layer Samples with Use / Bounded / Ignore;
+    - Time Limit for final renders (the server's render "time_limit";
+      batches end at the limit; then the denoise);
+    - the viewport's Pause (nothing renders and the image stays); the
+      viewport's samples are now a total, so the render resumes to it;
+    - the world's ray visibility Camera. Diffuse, glossy, transmission
+      and scatter: done 13-Dec-26 (see Six more).
+    Test blend_film_world (exposure 1.6, world hidden from the camera)
+    passes against Cycles.
+  - Six more (13-Dec-26):
+    - Russian roulette as Cycles' (q = min(sqrt(max |throughput|), 1),
+      after Min Light Bounces; was q = min(max, 0.95) from bounce 3);
+    - Sample Subset (final renders: sample indices start at the offset);
+    - Simplify's camera and distance culling (export.ObjectCulling, a
+      port of blender/object_cull.cpp; the viewport uses the scene camera);
+    - Simplify's Texture Limit and Texture Resolution (apply_texture_limit,
+      Cycles' power-of-two box filter);
+    - the shading terminator offset (shift_cos_in in eval and sample; the
+      per-instance value in KInstance.pad2's upper 16 bits).
+    Found by reading Cycles' native reads: Film > Transparent (alpha) was
+    not supported. Done the same day (Cycles' PATH_RAY_TRANSPARENT_BACKGROUND):
+    transparency in the albedo slot's w, alpha = 1 - T/samples (noisy alpha,
+    denoised colour), Transparent Glass, the Holdout closure, object and
+    collection holdouts (also without Film Transparent, as Cycles). Test
+    blend_film_alpha compares colour and alpha (parhelion-diff --layer A).
+    The CPU device has no alpha: it warns. Seen on the way: rough glass
+    (roughness 0.4) reads about 1% brighter than Cycles, with or without
+    Film Transparent; not yet looked into.
+    Then ray visibility by ray type (Cycles' PATH_RAY_VISIBILITY_* and
+    SHADER_EXCLUDE_*) for objects, lights, emissive meshes and the world:
+    K_EXCL_* bits in KInstance.pad2 and world_lamp; the ray type comes from
+    the Light Path state (K_FEAT2_LIGHT_PATH, turned on when anything
+    excludes a ray type); a hidden object is passed straight through (as
+    Cycles' traversal skips it), a hidden light or world gives nothing, and
+    light samples leave out the excluded closures by Cycles' classes but
+    keep their pdf. Instances AND their instancer's visibility; Indirect
+    Only collections hide from the camera. Test blend_ray_visibility; each
+    exclusion alone moves it past the limit. Volume Scatter follows the
+    same rule but no test covers it.
+- *Reported by the owner (12-Dec-26), fixed the same day* (scene:
+  junkshop, the character with a colander on her head):
+  - *Slow switch to Parhelion:* the export took 51 s, of which 49.6 s
+    went to decoding the 144 packed textures and encoding them again as
+    PNG (41.7 s in zlib). Packed PNG, JPEG and EXR files are now written
+    as their own bytes (graphs.py _packed; a 16-bit PNG, found from its
+    header, still goes out as float EXR, and Image.is_float is not read
+    because it decodes the image). The renderer then decoded them on one
+    thread; GraphImages::preload now decodes every image of the graphs on
+    all cores before the materials compile, and files are read in one
+    call. Junkshop: export 51 s to 1.7 s (viewport) and 54.6 s to 5.2 s
+    with Blender's start (final render); load 6.9 s to 1.35 s; images
+    bit-identical. The first run on a new feature set also compiles
+    specialised kernels (22 s), cached afterwards.
+  - *Face white-grey:* Blender loaded an add-on installed at 08:51 that
+    labelled 16-bit (float) textures written as EXR with their sRGB colour
+    space; the renderer refused that for the Face (and Furniture)
+    materials, which fell back to their viewport colours, and the refusal
+    reached only the server's log. The current exporter labels such
+    pixels linear; tools/install_addon.sh reinstalled it. The load reply
+    now carries such fallbacks ("warnings"): a final render reports them
+    and the viewport's stats line counts them. The face now matches
+    Cycles where Cycles' hair does not cover or shade it. The particle
+    hair now renders (section 3.14, step 5, particle hair).
 - *Two one-off test failures, not reproduced (12-Dec-26):*
   `addon_nodes_sky_ms` once (other Blender jobs running at the same time;
   log lost) and `cycles_caustics_clamp` once in a full run (mean 0.308%
@@ -977,7 +1251,234 @@ Real-file gaps (12-Dec-2026), from the production benchmark scenes
   Per Island runs Cycles' union-find in edge order in Python, so the
   island values are Cycles' own. Probe (subdivided Suzanne, 9 cubes in
   one mesh), 64 spp: RMS 0.62 and 0.67 of 255.
-- Left for later milestones: displacement (MP step 5).
+- *Classroom* (owner's request, 12-Dec-26: "find the cause"; it rendered
+  at a fifth of Cycles' brightness, mean 20 against 102 at 1920x1080).
+  Six causes, each probed against Cycles:
+  - The window portal's Sky Texture is Hosek-Wilkie, which was not
+    supported, so the whole material fell back to an opaque viewport
+    colour and walled the windows. First a bake (Cycles rendered the sky
+    over the sphere on export); then, with the owner's permission to take
+    the model from Blender's repository (github.com/blender/blender,
+    `intern/sky`), a native port so new settings or Blender versions need
+    no bake: the authors' XYZ datasets (`scene/sky_hosek_data.inc`,
+    BSD-3-Clause, numbers unchanged), their parameter blend
+    (`sky_hosek`, scene/sky.cpp) and Cycles' `sky_radiance_hosek`
+    (`K_SKY_HOSEK`). Six probes (turbidity 1 to 10, albedo 0 to 1, sun
+    from the zenith to below the horizon; world and a Reflection-driven
+    surface), 16 spp: means within 0.03 of 255, RMS 0.53 (noise).
+  - Seven materials have Bump Only displacement (Blender's default
+    method), which fell back the same way. Now Cycles'
+    `bump_from_displacement`: dot(displacement, N) at the point and the
+    two dP offsets into a bump of distance 1, `K_SVM_SET_NORMAL` sets the
+    shading normal before the surface graph, which compiles afresh after
+    it; the Displacement node (`K_SVM_DISPLACEMENT`, object or world
+    space). Probe: mean within 0.06, RMS 2.7 (noise at 16 spp). The
+    Displacement and Both methods still fall back (MP step 5).
+  - Object ray visibility (roadmap 2, camera and shadow so far): the
+    portal and the lamp globes are hidden from shadow rays, the portal
+    from the camera. `K_VIS_*` per instance, turned into instance masks
+    (`instance_mask`, kernel/types.h); camera rays (bounce 0) and shadow
+    rays leave the hidden ones out. Diffuse, glossy, transmission and
+    volume scatter: done 13-Dec-26 (see Six more).
+  - Lights inside collection instances were dropped (the exporter walked
+    `scene.objects`): each ceiling lamp holds a point light. Now
+    `graphs._light_instances` (the depsgraph's instances in the add-on,
+    a walk of collection instances with their offsets in the CLI), light
+    data keyed by full name (linked data can share a local name).
+  - Light Max Bounces: Cycles 5.3 drops a light's samples past it (NEE
+    only, `light_select_reached_max_bounces`); bits 16-31 of the lamp
+    flags. Lamp probe 57.0 against 56.6.
+  - Light picking. Each lamp's point light sits inside a glass globe
+    hidden from shadow rays only, so light samples reach it and BSDF rays
+    do not, and the BSDF rays' MIS share of it is lost (in Cycles too).
+    That share depends on how often NEE picks the light: ours picked by
+    power, which knew nothing of the light's node strength, so the lamps
+    came out 15% darker (grey materials, lamps only, direct light, linear,
+    stable from 64 to 512 spp; our light tree gave -0.3%). Scenes whose
+    Cycles has the light tree off (manifest `use_light_tree`) now pick as
+    Cycles' light distribution does: emissive triangles by area in one
+    half, other lights and the world uniformly in the other (`pack_scene`
+    cycles_pick). Lamps-only: exact.
+  Glossy blur and clamping were checked too: their code is Cycles' (the
+  clamp is the sum of the channels against 3 times the setting) and
+  turning either off in both renderers moved the gap by under 0.5%.
+  Comparisons are in linear EXR: noise lowers an 8-bit image's mean
+  (gamma, clipping), which had made the gap look larger and hid the
+  clamp's role. Result at 480x270, 64 spp, CPU, the scene's own settings:
+  linear mean within 0.4% of Cycles (each third of the frame within
+  0.5%); display mean 103.8 against 103.8 (20 against 103 before).
+  With clamping off (not the scene's setting) Cycles was 18.6% brighter,
+  all of it in about 1,000 pixels of the top-right windows, where camera
+  rays pass the transparent portal to the eaves outside. Not caustics:
+  `exterior_fillLight`, an area light with Multiple Importance off. Such
+  a light is never hit by other rays, so its light sample takes the
+  whole weight (Cycles sets the BSDF pdf to 0, surface_shader_bsdf_eval);
+  ours applied the usual MIS weight (about 0.001 for this large light
+  with a small pick probability) and lost nearly all of it. Fixed
+  12-Dec-26 (LightSample::no_mis, surface and volume light samples):
+  unclamped within 0.2% of Cycles, clamped still 0.3%. Probes on the way,
+  each matching Cycles in linear: a point light inside a glass globe
+  hidden from shadow rays, and the window-portal material (Hosek sky by
+  the reflection vector, curves, strength 20) on a sphere.
+- *Embree for the CPU device* (owner's request, 12-Dec-26, after the
+  qualitative comparison): Embree 4.5.0 from Homebrew, an optional
+  dependency. CMake `PARHELION_CPU_BVH` = auto (Embree if found), embree
+  (required) or builtin (not linked); a build with it runs the built-in
+  BVH with `PARHELION_CPU_BVH=builtin` in the environment.
+  `device/cpu/embree_bvh.cpp` instances one Embree scene per mesh, as
+  Cycles' CPU device does, with the instance masks as Embree ray masks;
+  curves stay world-space user geometry through the ported Cycles
+  intersector, so their hits are the built-in BVH's; subsurface's local
+  queries trace the mesh's scene in object space. Same images (linear
+  means equal to 4 decimals on the classroom and a fur ball). Embree has
+  no Metal backend (CPUs, and Intel GPUs through SYCL), so the GPU device
+  keeps Metal's ray tracing. Per-sample cost, Msamples/s (two sample
+  counts, 4 and 36, so export and BVH build cancel):
+  | Scene | Built-in BVH | Embree | Cycles CPU | PARHELION Metal |
+  |---|---|---|---|---|
+  | bmw27, 480x270 | 2.45 | 4.55 | 5.60 | 23.4 |
+  | classroom, 1920x1080 | 0.59 | 1.05 | 2.12 | 4.16 |
+  Embree makes our CPU 1.8 times faster; Cycles' CPU stays 1.2 to 2
+  times ahead, so the rest is shading and integration, not traversal.
+- *Panoramic cameras* (owner's request, 12-Dec-26; the window-portal
+  probe had silently rendered as perspective): all seven of Cycles'
+  projections, ported from kernel/camera/projection.h and
+  camera_sample_panorama into kernel/camera.h, both ways (Window texture
+  coordinates use the inverse), with the panorama's depth of field: the
+  aperture across each ray, to the sphere of focus. Camera, Window,
+  Vector Transform and Camera Data use Cycles' panorama camera space (x
+  ahead, y left, z up; the mirror ball looks along -y); the depth pass is
+  the distance. The add-on's exporter computes the kernel's values from
+  Blender's settings as Cycles' camera sync does (export.py panorama:
+  equirectangular and cylindrical ranges, the fisheyes' sensor fit), each
+  convention checked against Cycles in linear EXR: 13 probes within 0.22%
+  (means), differences only noise. Anamorphic bokeh (aperture ratio) was
+  already there for perspective cameras and holds for panoramas: blades
+  and ratio turn with each ray's direction from the view axis, as in
+  Cycles, so at the image centre the shape averages to a disc. Tests:
+  blend_pano_* and blend_pano_dof (tools/make_blend_tests.py).
+- *Orthographic cameras and clipping* (owner's request, 12-Dec-26):
+  Cycles' camera_sample_orthographic. Rays run along the view axis from
+  the pixel's point on the near-clip plane (a probe showed Cycles starts
+  them at Clip Start, not twice it as its projection maths suggests); the
+  view's height is Orthographic Scale across the fitted side (export.py
+  ortho_height, as blender_camera_viewplane); depth of field from an
+  aperture of radius 1 / (2 f-stop) scene units, blades and ratio as for
+  perspective; ray differentials a pixel's size with no spread. Window
+  coordinates are linear in the image plane; for the world a camera ray
+  takes its origin and any other ray its direction as a point, as Cycles.
+  Clip Start and Clip End now hold for every camera: the near clip moves
+  the ray's origin (also making Light Path Ray Length count from there,
+  as in Cycles), and a camera ray, through pass-through surfaces too,
+  ends at the far plane (a sphere for a panorama: camera_clip_tmax) and
+  sees the world beyond. The add-on's viewport renders orthographic views
+  and clips as Blender's view: the height and clip planes come from the
+  view's window matrix, checked against Blender's camera projection for
+  each sensor fit. Five scenes match Cycles in linear EXR (means within
+  0.02%, the rest noise): blend_ortho, blend_ortho_fit, blend_ortho_dof,
+  blend_clip_persp, blend_pano_clip.
+- *The rest of Cycles' cameras* (owner's request "add all camera supports
+  from Cycles", 12-Dec-26). The kernel camera gained an image window
+  (Cycles' viewplane), spherical stereo values and camera motion
+  (kernel/types.h Camera, 224 bytes); the camera record is parsed in one
+  place (scene/blend_data.h parse_camera_record) for the .blend loader
+  and the server's `update`, which now takes a whole record with the
+  dof_* keys.
+  - Lens shift and non-square pixels: the window moved by the shift in
+    units of the fitted side (export.py camera_window, as
+    blender_camera_viewplane); Window coordinates follow it. Checked
+    against Blender's own shifted projection for 24 fit, aspect and shift
+    cases (to 1e-6).
+  - Depth of field focused on a bone's head (focus_subtarget), and on a
+    stereo eye's own position.
+  - Viewport: the camera view's zoom and offset come from the window
+    matrix's off-centre terms; the camera view has the camera's depth of
+    field, other views none (as Cycles); a panoramic camera is seen
+    through in camera view (the view's part of the camera frame, Cycles'
+    pano_viewplane).
+  - Stereo 3D (off-axis, parallel, toe-in; pivots left, right, centre)
+    and multi-view (suffix cameras): each view its own camera record,
+    rendered one after another by the add-on into the render result's
+    views (`--camera-view NAME` on the CLI). Eye matrices and shifts equal
+    RenderEngine.camera_model_matrix and camera_shift_x exactly for all 9
+    mode and pivot pairs; the suffix cameras equal camera_override.
+    Spherical stereo per ray (Cycles' spherical_stereo_transform, pole
+    merge) for perspective and panoramic cameras; the add-on sets
+    bl_use_spherical_stereo.
+  - Camera motion blur: the camera at shutter open, centre and close
+    (Motion Position moves the whole scene's frame, as Cycles), slerp and
+    linear translation, a perspective camera's zoom, the shutter curve's
+    inverted CDF (K_LUT_SHUTTER), the rolling shutter. Each setting alone
+    matches Cycles (block error 0.1 to 0.25%).
+  - Object motion blur (13-Dec-26, M6 step 7 first stage): the exporter
+    samples each object's transform at Cycles' motion times (motion_steps,
+    the instancer's settings, missing steps as Object::update_motion);
+    scene/pack.cpp decomposes the keys (transform_decompose,
+    transform_motion_decompose); Metal builds a motion instance structure
+    with component transforms (Cycles' bvh.mm with use_pcmi), intersected
+    at the ray's time by a kernel variant compiled with K_MOTION (Cycles'
+    __METALRT_MOTION__: cmake embeds a second preprocessed source). Shading
+    and light sampling interpolate the instance at the ray's time
+    (geometry.h instance_at, nlerp as Cycles' GPU path). Test
+    blend_motion_object (rotation, a curved path with 2 steps, scale, an
+    emitter, a collection instance, motion blur off): block error 0.19%.
+    Known gaps: volume shading at the shutter centre, the CPU device
+    (warned), and the decomposition runs in renderer axes, so only sheared
+    moving objects can differ from Cycles.
+  - Deformation motion blur (13-Dec-26, M6 step 7 second stage): the
+    exporter samples a deforming mesh's positions and normals at its
+    object's motion steps (Cycles' sync_mesh_motion: none without real
+    motion, off with a warning when the topology changes); the loader welds
+    them as the centre's; Metal builds a motion triangle structure per
+    deforming mesh (Cycles' bvh.mm: one vertex buffer per step, clamped),
+    intersected with primitive_motion (the K_MOTION kernel); shading, light
+    sampling on emissive triangles, the terminator offset and node-graph
+    triangle reads interpolate positions and normals at the ray's time
+    (geometry.h mesh_time, Cycles' motion_triangle.h). Test
+    blend_motion_deform (Wave, shape keys, an animated Simple Deform on a
+    moving object with 2 steps, a deforming emitter, Deformation off):
+    block error 0.10%. Gaps: the
+    CPU device (warned), deforming meshes are rebuilt on every viewport
+    update (not kept).
+  - Curves deformation motion blur (13-Dec-26, M6 step 7 third stage): the
+    exporter samples a Curves object's keys and radii at its motion steps
+    (Cycles' export_hair_curves_motion); the packer repeats each step's
+    control points in the layout of the centre's (motion_verts); Metal
+    builds a motion curve structure (Cycles' bvh.mm build_BLAS_hair: one
+    control point and radius keyframe per step); the curve shading, ribbon
+    rules and Curves Info Thickness read keys at the ray's time
+    (geometry.h curve_key_at, Cycles' motion_curve.h). Test
+    blend_motion_curves (strands swaying and growing in radius under
+    Geometry Nodes driven by the frame, and swaying with Deformation off):
+    block error 0.10% (0.60% with the curve motion left out).
+  - Particle hair deformation motion blur (13-Dec-26, M6 step 7 fourth
+    stage): the exporter samples the particle hair strands (the same path
+    cache read as the centre) at the emitter's motion steps, as Cycles'
+    sync_particle_hair / ExportCurveSegmentsMotion (a change above 1e-5
+    counts as motion). For both Curves objects and particle hair, a strand
+    whose key count changed is resampled to the centre's count, strands past
+    the step's keep the centre, and motion starts at the first step with
+    all keys and a change (Cycles' export_hair_motion_validate_attribute).
+    Test blend_motion_particle_hair (hair riding a Wave modifier, curled
+    children with an animated kink amplitude, Deformation off): block error
+    0.42% at half size (0.61% with the motion left out); the rest is thin
+    hair noise, the static strands differ as much.
+  - Kernel compile time (13-Dec-26, owner's request): the 18 pipelines of a
+    feature set compile at the same time, at most the Metal compiler
+    service's concurrent task count less one (Cycles' kernel.mm compile
+    threads), and a pipeline missing from the archive is compiled once,
+    then added (Cycles' order; it was added, then compiled again). A cold
+    compile of the generic set: 403 s before, 158 s after (M4 Pro, 11 at
+    once).
+  - Tests (tools/make_blend_tests.py, all against Cycles): blend_cam_shift,
+    blend_cam_shift_ortho, blend_cam_pixel_aspect, blend_dof_bone,
+    blend_stereo_{offaxis,toe,spherical,pano}_{left,right},
+    blend_multiview_{left,right}, blend_motion, blend_motion_rolling.
+  - Not ported: the Custom (OSL) camera. It needs an OSL runtime, and
+    Cycles itself runs OSL only on the CPU and OptiX, not Metal.
+  - Known gap: with motion blur and a far clip plane, the clip uses the
+    frame's camera, not the moved one.
+- Left for later milestones: displacement and Both methods (MP step 5).
 - *Filmic view* (owner's request, 12-Dec-26, after comparing Tungsten's
   renders of the coffee maker and spaceship): our linear output equals
   Cycles' (coffee maker mean 0.14757 against 0.14759); Tungsten's PNGs
@@ -987,6 +1488,340 @@ Real-file gaps (12-Dec-2026), from the production benchmark scenes
   `--view filmic` (`K_VIEW_FILMIC`) applies that curve; the viewer's V
   key cycles AgX, Standard and Filmic. Not a Blender view, so a scene's
   own view settings never select it.
+
+Step 5, hair (12-Dec-2026; Curves objects, particle hair later). Curves
+are a mesh kind (`K_MESH_CURVES`, ribbon and linear flags; `KCurve` per
+curve) on Metal curve geometry and, on the CPU, a port of Cycles'
+`curve_intersect.h`. Curves Info and Hair Info read intercept (per key,
+written on pack), length, thickness, tangent normal and random. Ported
+BSDFs: Principled Hair Chiang (absorption, melanin or colour
+parametrisation) and Hair (reflection, transmission); Huang was refused
+with a message until CA7 (done 15-Dec-26, below). `bsdf_sample` reports the
+lobe (reflect, transmit) so bounce counts and Light Path types follow
+Cycles' labels. Two faults found by the probes: instances of meshes with
+no triangles were skipped at pack, which dropped every curve object; and
+the per-curve Random was `hash_uint(i)` where Cycles uses
+`hash_uint2(i, 0)` (measured on 16 curves). Fur ball (1500 strands, 64
+spp, RMS is noise), mean of 255, Parhelion against Cycles:
+| Case | Ribbons | 3D curves |
+|---|---|---|
+| Curves Info Random | 118.4 / 118.4 | 119.2 / 119.2 |
+| Chiang, colour | 87.1 / 88.6 | 88.3 / 88.8 |
+| Chiang, melanin | 61.4 / 62.7 | 61.9 / 61.6 |
+| Hair (old) | 129.2 / 130.9 | 131.0 / 132.7 |
+CPU and Metal agree (Curves Info, before the Random fix: 119.70 / 119.69).
+
+Particle hair (12-Dec-2026, owner's request after junkshop rendered without
+the character's hair). Ported from Cycles 5.3.1's own source
+(`intern/cycles`, downloaded with the owner's permission: blender/curves.cpp,
+device/metal/bvh.mm, kernel/device/metal): each Hair system drawn as Path,
+modifier enabled for render or viewport, not in edit modes, becomes curves of
+the emitter (export.py write_particle_hair): co_hair keys (every key kept; past
+a strand's cache the previous key, as Cycles), children instead of parents,
+the viewport's Display Amount, radius by length along the strand with Radius
+Scale halved (Cycles treats it as a diameter), shape, close tip, the system's
+material slot, Random numbered across systems. Kernel rules found missing on
+the way, all now as Cycles: a ray ignores every segment of the curve it leaves
+(`RaySelf`; Cycles' self primitive for curves is the whole curve), ribbon hits
+nearer than 2 r are passed on Metal too, hits on Catmull-Rom end caps are
+passed, linear curves get sphere caps, a Curves object whose first curve is
+poly is linear thick curves, and on curves each closure samples with its own
+normal as Ng with no bump term (ribbons were 5 to 12% dark in indirect light
+without it). Tests `blend_particle_hair` (ribbons, 0.2% limits) and
+`blend_particle_hair_thick` (3D curves: Cycles' own CPU and Metal differ by
+0.54% there, so 0.4% / 0.6% limits; Parhelion 0.20% / 0.50%). Per-strand UV,
+vertex colour and Generated attributes from the emitter followed in CA6
+(15-Dec-26, test blend_particle_hair_attributes).
+
+### 3.15 Cycles coverage audit (CA, 12-Dec-2026)
+
+Owner's rule: Parhelion must be a drop-in Cycles replacement on macOS, and a
+setting it can't follow must be reported, never ignored. Four read-only passes
+compared Cycles 5.3.1's sync code (`intern/cycles/blender`: sync.cpp,
+object.cpp, mesh.cpp, curves.cpp, light.cpp, shader.cpp, camera.cpp) and
+properties.py with what the add-on exports and the renderer reads. Each gap is
+listed once, in the batch that fixes it, most-used first within a batch.
+
+Two plumbing faults found on the way:
+- Renderer warnings outside material compilation (lights in app/cli.cpp
+  `unsupported()`, world failures, IES, light graph failures) go to stderr,
+  i.e. server.log only, and never reach Blender. They must go into
+  `load_notes`.
+- `scene_export.settings()` takes `warn` and never calls it.
+
+**CA1. Wrong today, small fixes (do first).**
+| Gap | Cycles | Fix |
+|---|---|---|
+| Adaptive threshold not ×5; 0 means automatic (1/samples); auto min samples formula | scene/integrator.cpp:494-525 | done |
+| Light temperature colour | blender/light.cpp:52-56 | done (test ca1_lights) |
+| World Max Bounces, Cast Shadow exported but not read | blender/light.cpp:137,142 | done: read, applied to world light samples as Cycles. Matches since CA5 (15-Dec-26): a constant world is not a light in Cycles |
+| Spot cone with non-uniform object scale | scene/light.cpp:186-195 | done for X = Y scale (test ca1_lights, 0.009%); X != Y warned (elliptical in Cycles) |
+| Linear colour spaces other than Rec.709 read as Rec.709 | shader.cpp:926 | done in CA7 (15-Dec-26): the export converts through OCIO |
+| Spurious spot `use_square` warning | not synced | done |
+| Render region | | done (12-Dec-26): only the region is rendered (KernelParams full_*), in final renders and in the viewport (Ctrl B, or the scene's region in the camera view) |
+| Denoising Quality, Prefilter, Passes; viewport denoising | | done (12-Dec-26): `--denoise-quality/-prefilter/-guides`; the viewport's denoiser from its start sample, as Cycles' render scheduler. Use GPU and OptiX/DLSS: not applicable on a Mac (OIDN picks the Metal GPU) |
+| Point-cloud warning given twice | | done |
+| Renderer warnings outside materials reach only server.log | | done: lights, world, light graphs, IES and colour-space notes go to Blender |
+
+**CA2. Missing and silent: warn now, implement in the batches below.** Every
+item in CA3-CA7 gets a warning in the same change that lists it, until it is
+implemented: passes enabled but not produced, film transparent, holdout and
+indirect-only, shadow catcher, light/shadow linking, light groups, AOVs,
+cryptomatte, world volume (a world with only a volume renders black with no
+message; deformation motion is done for meshes, Curves objects and particle hair, 13-Dec-26),
+adaptive subdivision (done 15-Dec-26), smoke domains, dispersion, `from_instancer`, animated
+seed, time limit, view-layer overrides and per-layer samples and denoise,
+material settings (done 15-Dec-26, emission_sampling too), Fast GI, custom OSL camera (n/a, warned 15-Dec-26), curves-object attributes. Shadow catcher, dispersion and `from_instancer` done 15-Dec-26.
+
+**CA3. Film and passes.** Done 16-Dec-26 on Metal (docs/CYCLES_SETTINGS.md, "View layer
+passes"): the light, data, AOV, Cryptomatte and light-group passes are a strided film
+(`KernelParams::pass_stride`, K_FEAT2_PASSES), written as Cycles' light_passes.h / data_passes.h
+and read as pass.cpp. blend_passes compares 24 passes with Cycles' multilayer EXR (most
+under 0.4% mean; Glossy Direct, Transmission Indirect follow Combined's own small
+differences); addon_passes checks the add-on's render result is the CLI's, bit for bit.
+Vector, Shadow Catcher and Render Time followed 16-Dec-26 (test blend_passes_motion; Vector
+through Cycles' MOTION_PASS export: frames -1 and +1, no blur). Gaps, warned: Volume
+Scatter/Transmit/Majorant (Cycles debug passes of its volume guiding); CPU device (no
+extended passes); volume emission in light groups. The film is
+reached through the scene table's pointer, so the encoder must `useResource` it: kernels
+specialised without the fixed passes otherwise lost most writes (0.25x at 1024 spp).
+Film Transparent and transparent glass: done 13-Dec-26 (Metal). Passes: Mist, Vector, Object/Material Index, Emission, Environment, AO, the
+diffuse/glossy/transmission/volume direct/indirect/colour passes, Shadow
+Catcher, Sample Count; AOV output node and view-layer AOVs; light groups;
+cryptomatte; pass_alpha_threshold; Cycles film exposure; animated seed; time
+limit; view-layer denoise toggle, denoiser input passes / prefilter / quality;
+viewport denoising and viewport adaptive settings.
+
+**Wavefront shadows: split into search and shading (17-Dec-26).** In the viewport (wavefront
+integrator, no passes) Amy's face showed magenta, yellow and rainbow streaks where the hair cards
+(alpha-textured Principled, transmittance 1 - alpha, grey by construction) shadow it; final renders
+(megakernel) matched Cycles. Isolated to the single `k_wf_shadow` as compiled for the scene's
+feature set (traversal and the whole node interpreter inlined in one loop): the generic build of
+that kernel, the same set's `k_render`, and generated shader code all rendered it right; buffer
+fills and a zeroed SVM stack changed nothing; no source error found, so treated as a Metal compiler
+fault. A first workaround ran the generic `k_wf_shadow` (5 to 10% slower). Lasting fix, following
+Cycles' `intersect_shadow` / `shade_shadow`: shadow rounds of `k_wf_shadow_isect` (opaque test,
+then the next K_WF_SH_HITS = 4 transparent hits, Cycles' INTEGRATOR_SHADOW_ISECT_SIZE_GPU, stored
+unshaded) and `k_wf_shadow_shade` (crosses them in order with the media between, through
+`shadow_walk_hit` / `shadow_walk_miss` in integrator.h, the same steps as the megakernel's
+`shadow_transmittance(_volumes)`); rays that go on are queued to the next round, the last round
+finishes them in place. Rounds: ceil((transparent bounces + volume bounds + 2) / 4), at most 16;
+scenes without alpha or media run round 0's search only. Memory: 104 bytes a path more (about
+210 MB at the 2M-path pool), only for scenes with alpha or media. Amy, specialised kernels: clean
+(chroma error against the megakernel 0.0067; broken 0.0225, generic workaround 0.0080), and
+faster (960x540, 64 spp: 2.48 to 2.62 s against 2.77 s before, 2.92 to 3.05 s with the
+workaround). Shadow node mask (Cycles' KERNEL_FEATURE_NODE_MASK_SURFACE_SHADOW, kernel/svm/types.h
+K_NODE_MASK_SHADOW): shadow rays evaluate graphs without the RAYTRACE group (AO gives 1, Bevel
+the normal, Raycast no hit) and write no AOVs. `k_wf_shadow_shade` builds the interpreter with
+that mask (template argument NM of material_eval_call, svm_run, svm_step), so it carries no
+tracing nodes; the megakernel keeps one full interpreter for all its off-path evaluations and
+generated code is shared, so both also skip those nodes at run time for K_LP_SHADOW paths.
+Before, Parhelion traced them for shadow rays. Test blend_shadow_nodes (tools/make_blend_tests.py
+shadow_nodes): spheres made transparent by AO and Raycast cast no shadow, 0.003% (mean) and
+0.03% (blocks) from Cycles. No Amy regression test (the scene is the
+user's; small alpha-card scenes did not reproduce it); the wavefront tests check the split
+against the megakernel.
+
+**Baking.** Done 16-Dec-26 on Metal (docs/CYCLES_SETTINGS.md, "Baking"). The add-on's
+`RenderEngine.bake` reads Blender's BakePrimitive/BakeDifferential/BakeSeed passes and writes
+them as a texel file. The server bakes it (`--bake FILE --bake-type T --bake-filter N
+--bake-object NAME --bake-size W H [--bake-camera] [--bake-seed]`): film pixel = texel. The kernel
+(`bake_start` in integrator.h, Cycles' init_from_bake) jitters the barycentrics, converts
+Blender's barycentrics to Cycles' and starts the path at the target's triangle (t = 1, from above the surface or
+toward the camera). Position and Normal (without SD_HAS_BUMP, `K_MATF_HAS_BUMP`) take the fast path. The filters
+are Cycles' filter_closures at the texel (no direct light, no emission, closure classes,
+transparency to alpha). The readout (render_output.cpp `bake_image`) is each type's pass in
+Blender's Z-up axes. Adaptive subdivision is off while baking, as Cycles. Test addon_bake
+(tools/bake_test.py): 25 cases against Cycles' bakes of the same scene, each within Cycles' own
+seed-to-seed noise. Gaps: CPU device (error), no denoise of bakes (warned), vertex-colour
+seeds' sample pattern.
+
+**CA4. Object flags.** Done 15-Dec-26 (AO distance with CA5's Fast GI).
+Shadow terminator geometry and shading offsets, holdout (object and
+collection), indirect-only collections, camera and distance culling, ray
+visibility for objects, lights and world, instance visibility ANDed with the
+instancer's, volume objects' visibility and Object Info: done (13-Dec-26 and
+before). Shadow catcher (done 15-Dec-26): Cycles' path split; a camera path
+that still sees the transparent background splits at its first catcher, the
+main path writes Combined (and the matte before the split), the copy sees only
+catchers (K_PATH_CATCHER_PASS, shadow rays skip non-catchers) and writes the
+catcher sum, shading the background first under an opaque film; the host
+composes as Cycles' film_get_pass_pixel_shadow_catcher, approximate unless the
+Shadow Catcher pass is on (the viewport always approximate). Catchers force
+the single-kernel integrator; the CPU device warns and renders them as
+ordinary objects. Tests blend_shadow_catcher 0.19%/0.45%,
+blend_shadow_catcher_alpha RGB 0.34%/1.91% (looser limits: black background),
+alpha 0.16%/0.36%. AO distance: read only by Fast GI, so it waits for CA5
+(warned).
+
+**CA5. Lights and world.** Done 16-Dec-26 (MNEE added)
+- Light and shadow linking: Blender's depsgraph light-linking cache ported
+  (`blender/parhelion/light_linking.py`; receiver and blocker sets, 64 emitter
+  collections); per-instance KLink table; light samples skip unlinked lights,
+  BSDF rays skip them past the camera; shadow rays ignore non-blockers; Cycles'
+  shadow-linking pass adds shadow-linked emitters met by BSDF rays. A
+  restarted shadow ray could overshoot its mesh-light target (33% loss): the
+  emitter itself at the ray's end counts as reached, as Cycles' light-prim
+  self skip. Tests blend_light_linking 0.06%, blend_shadow_linking. Gaps:
+  media receive as the default set (warned); no per-set light trees (noise).
+- World volume (tests blend_world_volume, blend_world_volume_graph;
+  noise-limited, thresholds 1.2% block, 0.4% mean); world ray visibility
+  (done 13-Dec-26).
+- World sampling: a world that does not vary with direction is not a light,
+  as Cycles' has_surface_spatial_varying (judged from the baked map). This
+  fixed the world's Cast Shadow off (+5.3%) and Max Bounces 1 (-0.35%) to
+  0.008%, and Fast GI with an AO distance (6.7% to 0.009%).
+- View-layer world override and Environment filter (tests
+  blend_world_override, blend_environment_off). Gap: the glTF path ignores
+  the override.
+- Fast GI Replace and Add with world AO factor and distance and the object
+  AO distance (tests blend_fast_gi, blend_fast_gi_add). Linking and Fast GI
+  run on the single render kernel; its shadow rays (NEE, AO, linking pass)
+  share one trace call site (three inlined copies tripled the Metal compile
+  to 11+ min).
+- Shadow caustics (16-Dec-26): Cycles' MNEE ported (`kernel/mnee.h` from
+  `kernel/integrator/mnee.h`): object Cast/Receive and light/world Shadow
+  Caustics flags, the manifold walk at receivers replacing NEE for caustic
+  lights, Filter Glossy off after a walk, caustic lights culled for rays
+  leaving casters after a receiver. Single render kernel (K_FEAT2_MNEE) and
+  the CPU device. Test blend_mnee: 0.63% mean / 2.95% blocks, inside Cycles'
+  own seed spread (without MNEE: 9.7% / 65%). Gaps: the walk's shader
+  evaluation sees approximate Light Path bounce state; no dispersion; a
+  textured light shader is evaluated at the original sample point.
+
+**CA6. Geometry and attributes.** Done 15-Dec-26 (gaps in
+docs/CYCLES_SETTINGS.md: velocity blur keeps mesh normals; smoke colour and
+velocity grids; subdivided meshes' named-map tangents). Velocity blur, Curves
+and particle hair attributes, edge/quaternion attributes, named-map
+MikkTSpace, smoke domains and the camera's motion toggle and steps landed
+15-Dec-26 with tests blend_velocity_blur, blend_curve_attributes,
+blend_particle_hair_attributes, blend_mesh_attribute_domains,
+blend_tangent_uvmaps, blend_smoke_domain, blend_camera_motion_steps and
+blend_camera_motion_off (all under 0.22% block). The camera's extra steps
+use the megakernel (wavefront off while they are present).
+Generated coordinates from undeformed ORCO (done 13-Dec-26: the add-on
+exports the positions before shape keys and modifiers, as the
+`.parhelion_orco` attribute, for deformed meshes whose materials read
+Generated: the evaluated mesh's rest_position when Add Rest Position is on,
+else the original vertices when the vertex count holds, else a warning; the
+kernel's svm_generated reads it. Test blend_generated_orco: bent cube,
+shape-keyed sphere, waved and subdivided grid with Add Rest Position: block
+error 0.09%, 1.0% without. Gap: a changed vertex count without Add Rest
+Position follows the deformed surface, warned); deformation motion blur
+(done 13-Dec-26), velocity motion blur; attributes on Curves objects and
+particle hair (UV, colour, Generated, generic); mesh edge-domain and
+quaternion/matrix attributes; MikkTSpace for non-render UV maps; adaptive
+subdivision with dicing rate (done 15-Dec-26); smoke domains (Mantaflow grids); camera object
+motion toggle and steps.
+
+**CA7. Shading.** Done 15-Dec-26 (gaps noted per item).
+Principled dispersion; `from_instancer` UV and Generated; material
+use_transparent_shadow, use_bump_map_correction, volume interpolation,
+step rate, sampling (done 15-Dec-26: Cycles' shader flags as K_MATF_OPAQUE_SHADOW,
+K_MATF_NO_BUMP_CORR, K_MATF_VOL_CUBIC and K_MATF_VOL_DISTANCE/EQUIANGULAR;
+Transparent Shadows off makes shadow hits opaque unless the material has a
+volume; Bump Map Correction off drops bump_shadowing_term's diffuse part and
+maybe_ensure_valid_specular_reflection; Cubic reads grids with
+kernel_image_interp_3d's tricubic B-spline (grid_sample_cubic), pads the
+volume bounds by 2 voxels as scene/volume.cpp and widens the majorant
+footprint; Volume Sampling picks the direct-light method per medium and ORs
+them over the stack as volume_stack_sample_method, distant lights always
+distance; step rate is n/a, only biased ray marching reads it. Test
+blend_material_settings: 0.05% mean, 0.32% block. The blend path also now
+gives named-grid Volume objects to the SVM volume compiler, where the fixed
+Principled path dropped the grid and rendered uniform density); emission_sampling
+(done 15-Dec-26: Automatic light-samples an emitter only when its estimate exceeds
+0.5, as Shader::estimate_emission; None is left to BSDF hits with no MIS; Front and
+Back mark the triangle light one-sided (bits in KLight e2.w), sample it only from
+its emitting side, give it a one-sided cone in the light tree and MIS only from
+that side, as triangle_light_sample and SD_MIS_FRONT/BACK; glTF scenes keep
+Front and Back for every emitter. Test blend_emission_sampling, every mode and a
+mirrored Front panel: 0.13%/0.23%; it guards against bias, not the side choice,
+which only moves noise. Gap: Cycles' 0.1 scale for Emission nodes from automatic
+conversion); Principled dispersion (done 15-Dec-26: Cycles' bsdf_glass_ior at a
+sampled wavelength with dispersion_throughput_weight, once per path; test
+blend_dispersion 0.05%/0.18%, 1.17% block without dispersion); `from_instancer`
+UV and Generated (done 15-Dec-26: per-instance dupli columns; test
+blend_instancer_info 0.02%/0.18%, which also covers Particle Info, Volume Info and
+negative emission, now added as Cycles adds it); nodes that make a whole
+material fall back while Cycles evaluates them: Integer/Boolean Math, Get
+Vector Component, vector/bool/int inputs, repeat and closure zones, Menu
+Switch (Cycles inlines these; done 15-Dec-26: the exporter runs a port of
+Blender's inline_shader_node_tree, blender/parhelion/inline.py, as Cycles'
+sync does, with repeat zones never preserved: groups, reroutes and muted
+nodes flatten as before; Switch, Index Switch, Menu Switch and Enable Output
+pick their input when the selector is constant and become Mix nodes (a chain
+for Index Switch) when it varies; repeat zones unroll; closure zones,
+Evaluate Closure and Combine/Separate/Join Bundle resolve; Implicit
+Conversion vanishes; constants convert as Blender's DataTypeConversions, the
+linked conversions to Boolean as Math > 0; nodes with constant inputs fold
+where Blender folds them (Value, the Integer/Boolean/Vector/String inputs,
+Math, Integer and Boolean Math, Get Vector Component, Combine/Separate XYZ,
+Clamp, string nodes) and the short circuits (And/Or with a constant, Mix
+Shader at 0 or 1, products with zero) apply; the inliner's errors and the
+Warning node's message go to the graph's "notes", printed as render
+warnings. The compiler gains Cycles' int socket type (ints stored as their
+bits, NODE_CONVERT FI/IF/IV/CI/VI) and the Integer Math, Boolean Math and Get
+Vector Component nodes (K_SVM_INTEGER_MATH, K_SVM_BOOLEAN_MATH,
+K_SVM_GET_VECTOR_COMPONENT, ports of integer_math.h, boolean_math.h and
+sepcomb_vector.h), and the Integer, Boolean and Vector input nodes. Test
+blend_node_inlining (eight materials, one per feature): 0.01% mean, 0.29%
+block. Gaps: Python folds no trigonometric, logarithmic or smooth Math
+operations, nor Vector Math, Map Range, Mix or textures, so a switch on such
+a constant becomes a Mix node (the same image) and a repeat count from one
+reports an error; Find in String, Match String and Format String report
+an error instead of evaluating; Material Output nodes inside node groups and
+AOV outputs are not collected; Warning nodes inside groups and zones report
+only when their output is used), Particle/Volume Info (done 15-Dec-26 with Point Info: per-instance particle columns, Volume Info as Attribute nodes), Attribute
+object/instancer/view-layer (done 15-Dec-26: the add-on resolves them as
+Blender's BKE lookup does, measured against Cycles: a custom property, then an
+RNA path; the object before its data; for Instancer a Geometry Nodes
+instance attribute, then the instancer, then the object; for View Layer the
+view layer, the scene, then the world; scalars become (v, v, v, 1), arrays of
+1-4 fill (0, 0, 0, 1), anything else is not found. OBJECT and INSTANCER
+values go per instance into a table read by K_SVM_OBJECT_ATTR, VIEW_LAYER
+folds to constants; Fac is the average, Alpha w. Test blend_attribute_types:
+0.01% mean, 0.13% block. Gaps: only top-level Geometry Nodes instance
+attributes (nested instances read the instancer's), no particle-system
+specifics, lights read zeros), UDIM/sequence/movie images (done 15-Dec-26: UDIM
+tiles as kernel_image_udim_map, a table after the image op; the sequence frame's
+file as image_user_file_path; a movie's first frame only, warned for any other.
+Gap: Cycles' final renders load only the tiles the UV corners fall in
+(Attribute::get_uv_tiles), Parhelion every tile. Test blend_image_tiles
+0.09%/0.26%), image colour spaces (done 15-Dec-26: the export converts any space
+but sRGB, Linear Rec.709 and Non-Color to scene linear through Blender's OCIO
+config, byte images rounded to half as Cycles stores them; a file Blender never
+decoded has an empty colour space, which Cycles reads as scene linear, and so does
+Parhelion. Test blend_image_colorspaces 0.03%/0.03%), texture mapping panel
+(done 15-Dec-26: Cycles' TextureMapping as remapped axes and a Mapping transform,
+on every texture node; test blend_texture_mapping 0.01%/0.11%), Vector Displacement (done 15-Dec-26: K_SVM_VECTOR_DISPLACEMENT, Cycles' svm_node_vector_displacement in tangent, object and world space; tangent space uses the default UV map's tangents, or the triangle's dPdu without them, as Cycles; test blend_vector_displacement 0.08%; under Displacement and Bump the bump reads the displaced mesh's tangents, Cycles the undisplaced ones), true displacement (done 15-Dec-26), Huang hair (done 15-Dec-26: K_CL_HAIR_HUANG, a port of bsdf_principled_hair_huang.h with near and far field, elliptical cross-sections and the R/TT/TRT lobe weights; the add-on computes Blender's curve normals, which Python can't read, with a port of its minimum-twist, Z-up and free normals and tilt (blender/parhelion/curve_normals.py, within 3e-5 of Blender's), only when a material needs them; particle hair has none, as in Cycles; as Cycles, hits outside the ellipse are transparent for path rays but not for shadow rays; the model's extra random numbers come from a per-closure LCG seed rather than Cycles' sd->lcg_state; tests blend_hair_huang 0.16%/0.49% and blend_hair_huang_ribbons 0.06%/0.34%); EEVEE-only nodes
+(Shader to RGB, Specular) where Cycles leaves them unlinked instead of
+dropping the material (done 15-Dec-26: parse_graph drops the node types Cycles' sync never
+creates, the EEVEE-only, light-loop, line-style and Squeeze nodes, with their links, and a
+Material Output with nothing in Surface renders black as in Cycles instead of falling back;
+test blend_eevee_nodes 0.01%); missing images (done 15-Dec-26: an Image or Environment
+Texture whose file is gone, or that has no image, renders Cycles' IMAGE_MISSING_RGBA,
+magenta with alpha 1, with a warning, instead of the export failing on the image's empty
+pixels or the material falling back; seen in tests/scenes/demo/blend/classroom.blend, whose
+texture paths go one directory too far up: it now renders as Cycles, all magenta); custom OSL
+camera (n/a, warned 15-Dec-26: Parhelion has no OSL; Cycles itself runs it on CPU and
+OptiX only); generated images (done 15-Dec-26: the export already wrote their pixels, the
+compiler now takes them as Cycles takes builtin images; Blender sets a generated image's colour
+space only when it builds the pixels, so the export reads it after saving them, and an empty
+colour space is Cycles' auto, sRGB for byte images and linear for float ones; the demo
+classroom's coat now matches Cycles, 0.42% mean over the frame at 256 spp; test
+blend_image_sources: byte UV grid, float colour grid, blank, a missing file and no image,
+0.02% mean, 0.12% block).
+
+**Defaults that already match (no work, listed so they aren't re-audited):**
+sampling pattern (Blue-Noise Pure = Automatic for final), pixel jitter,
+scrambling distance, min light/transparent bounces, light sampling threshold,
+direct light sampling type, volume ray-marching settings, path guiding (CPU
+only in Cycles), device and performance settings.
+
+Done when: each item is implemented or, where Parhelion can't follow,
+reported in Blender, and a test scene per batch renders against Cycles.
+Audit notes: scratch `audit/*.md` (12-Dec-2026).
 
 ## 4. Where a Metal-only design can beat Cycles
 
@@ -1208,7 +2043,7 @@ of M3. Numbers are recorded per milestone in `docs/benchmarks.md`.
 | M4 | Light tree, adaptive sampling, denoising, render passes, homogeneous and heterogeneous volumes, random-walk subsurface; added 10-Dec-26: thin film, anisotropy, sheen, car-paint flakes | A production still renders end to end from the CLI. **Done 10-Dec-26** (section 10) |
 | M5 | Node graphs from Blender (3.10): every Cycles shader, texture, input and utility node that applies to meshes, world and volume graphs, the missing Principled options and sized lights; MSL generator tested against the interpreter (H1). Approved 10-Dec-26 (D15) | Every node in 3.10 matches Cycles on its probe scene; the M4 scenes keep their images and speed; a node-heavy still renders end to end from the CLI |
 | M6 | Blender add-on (`RenderEngine`, final and viewport), hair as native Metal curves with the hair BSDFs (roadmap 22), multi-level instancing (roadmap 21), motion blur with rolling shutter (moved from M5, D15). Planned 12-Dec-26 (3.14); D21 to D23 approved 12-Dec-26, D24 (licences) open; steps 1 (direct export), 2 (render server) and 3 (add-on, final render) done 12-Dec-26 | A `.blend` renders from inside Blender (3.14 step 3); viewport latency measured (step 4); hair, instancing and motion blur match Cycles on their probes |
-| MC | Caustics (3.11), requested 10-Dec-26 alongside M5: Cycles' Filter Glossy, sample clamping and caustics toggles; Cycles' MNEE shadow caustics; then pbrt-v4's BDPT and SPPM as opt-in integrators. **Step 1 done 10-Dec-26:** Filter Glossy, clamping and both toggles match Cycles (tests `cycles_caustics*`); Cycles multiplies the clamp values by 3 internally. **Priority** (10-Dec-26): next after M5 step 4 and the sampler work; MNEE gains the unbiased completion option, and LuxCore-style hybrid light tracing, VCM (SmallVCM MIS) and a photon caustic cache join the opt-in set (docs/renderer-study-notes.md) | Each Cycles feature matches Cycles on its scene; the opt-in integrators converge to the path tracer's image on caustic scenes without Filter Glossy or clamping |
+| MC | Caustics (3.11), requested 10-Dec-26 alongside M5: Cycles' Filter Glossy, sample clamping and caustics toggles; Cycles' MNEE shadow caustics; then pbrt-v4's BDPT and SPPM as opt-in integrators; then Tungsten's light tracer, PPM, volumetric photon beams and planes, and Metropolis (PSSMLT, multiplexed, reversible-jump; 3.11 step 4, added 12-Dec-26). **Step 1 done 10-Dec-26:** Filter Glossy, clamping and both toggles match Cycles (tests `cycles_caustics*`); Cycles multiplies the clamp values by 3 internally. **Priority** (10-Dec-26): next after M5 step 4 and the sampler work; MNEE gains the unbiased completion option, and LuxCore-style hybrid light tracing, VCM (SmallVCM MIS) and a photon caustic cache join the opt-in set (docs/renderer-study-notes.md) | Each Cycles feature matches Cycles on its scene; the opt-in integrators converge to the path tracer's image on caustic scenes without Filter Glossy or clamping |
 | MP | Cycles parity on Metal (3.12), requested 10-Dec-26: depth of field and other cameras, filters, light-path limits, visibility, film transparency, shadow catcher, passes, AOVs, light groups, Cryptomatte, light and shadow linking, portals, OpenVDB, point clouds, Gaussian splats, displacement, baking. DOF first, after the Sobol sampler; DOF done 11-Dec-26 | Each feature matches Cycles on its probe scene; scenes that do not use a feature keep their speed (compiled out) |
 | PG | Path guiding on the GPU, requested 10-Dec-26 as a priority with MC: Cycles guides only on the CPU (Open PGL), so its Metal backend has none. Learned directional distributions (Practical Path Guiding SD-trees, or a hash grid of von Mises-Fisher mixtures), trained progressively during the render, MIS-combined with BSDF sampling; surfaces first, then volumes. Prototype on the CPU device, then Metal (docs/performance-roadmap.md) | Unbiased: Cycles tests pass with guiding on; lower error than unguided at equal time (equal-time benchmark) on interior, indirect-lit and caustic scenes; no loss on simple scenes |
 | MB | Materials beyond Cycles (3.13), requested 11-Dec-26: Ashikhmin-Shirley, DreamWorks fabric, MERL measured BRDFs, Fourier tabulated BSDFs | Each matches its paper or reference implementation and passes white furnace, reciprocity and chi-square tests; scenes without them keep their images and speed |

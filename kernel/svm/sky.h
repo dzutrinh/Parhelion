@@ -3,11 +3,12 @@
 // The kernel half is ported from Cycles 5.2 kernel/svm/sky.h (Apache-2.0,
 // porting approved as D17). The host precompute that feeds it, the
 // Preetham coefficients and the Nishita LUT and sun disc, is Parhelion's
-// own (scene/sky.cpp). Hosek-Wilkie is not supported.
+// own (scene/sky.cpp), Hosek-Wilkie's from the authors' datasets.
 //
 // Directions are in Blender's frame (Z up) and are not normalised, as in
 // Cycles. Program layout after the op word and `dir|out`:
 //   Preetham: phi, theta, radiance x/y/z, Perez coefficients Y[5], x[5], y[5]
+//   Hosek:    phi, theta, radiance X/Y/Z, parameters X[9], Y[9], Z[9]
 //   Nishita:  texture (a uint word), then sun elevation, sun rotation,
 //             angular diameter (< 0: no disc), sun intensity, earth
 //             intersection angle, disc bottom XYZ, disc top XYZ
@@ -23,7 +24,9 @@ K_NAMESPACE_BEGIN
 
 #define K_SKY_PREETHAM 0u
 #define K_SKY_NISHITA 1u
+#define K_SKY_HOSEK 2u
 #define K_SKY_PREETHAM_WORDS 20u
+#define K_SKY_HOSEK_WORDS 32u
 #define K_SKY_NISHITA_WORDS 11u // after the texture word
 
 K_INLINE float svm_sky_safe_acos(float x) { return acos(kclamp(x, -1.0f, 1.0f)); }
@@ -63,6 +66,34 @@ K_INLINE float3 svm_sky_preetham(float3 dir, K_THREAD const float* w)
     float y = w[4] * svm_sky_perez(w[15], w[16], w[17], w[18], w[19], theta, gamma);
     float Y = w[2] * svm_sky_perez(w[5], w[6], w[7], w[8], w[9], theta, gamma);
     return svm_sky_rgb_clamped(svm_sky_xyY_to_xyz(x, y, Y));
+}
+
+// "An Analytic Model for Full Spectral Sky-Dome Radiance" (Hosek, Wilkie):
+// one channel's radiance (Cycles' sky_radiance_internal).
+K_INLINE float svm_sky_hosek_channel(K_THREAD const float* c, float theta, float gamma)
+{
+    float ctheta = cos(theta), cgamma = cos(gamma);
+    float expM = exp(c[4] * gamma);
+    float rayM = cgamma * cgamma;
+    float mieM = (1.0f + rayM) / pow(1.0f + c[8] * c[8] - 2.0f * c[8] * cgamma, 1.5f);
+    float zenith = sqrt(ctheta);
+    return (1.0f + c[0] * exp(c[1] / (ctheta + 0.01f))) *
+           (c[2] + c[3] * expM + c[5] * rayM + c[6] * mieM + c[7] * zenith);
+}
+
+// Cycles' sky_radiance_hosek; `w` holds the K_SKY_HOSEK_WORDS floats.
+K_INLINE float3 svm_sky_hosek(float3 dir, K_THREAD const float* w)
+{
+    float theta = svm_sky_safe_acos(dir.z);
+    float phi = -atan2(dir.y, dir.x) + 0.5f * K_PI;
+    float sunphi = w[0], suntheta = w[1];
+    float cospsi = sin(theta) * sin(suntheta) * cos(sunphi - phi) + cos(theta) * cos(suntheta);
+    float gamma = svm_sky_safe_acos(cospsi);
+    theta = min(theta, 0.5f * K_PI - 0.001f);
+    float3 xyz = make_float3(svm_sky_hosek_channel(w + 5, theta, gamma) * w[2],
+                             svm_sky_hosek_channel(w + 14, theta, gamma) * w[3],
+                             svm_sky_hosek_channel(w + 23, theta, gamma) * w[4]);
+    return svm_sky_rgb_clamped(xyz) * (K_2PI / 683.0f);
 }
 
 // Cycles' precise_angle.

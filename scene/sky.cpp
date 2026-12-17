@@ -1,5 +1,12 @@
 // Sky Texture host precompute (M5 sky step); PARHELION's own.
 //
+// Hosek-Wilkie: L. Hosek, A. Wilkie, "An Analytic Model for Full Spectral
+// Sky-Dome Radiance" (SIGGRAPH 2012), XYZ version: the parameter sets blend
+// the fitted datasets (scene/sky_hosek_data.inc, BSD-3-Clause) with a
+// quintic Bernstein in the cube root of the solar elevation, linearly in
+// ground albedo and turbidity, as the authors' sample code that Blender
+// ships (intern/sky); the sun angles as Cycles' sky_texture_precompute_hosek.
+//
 // Preetham: A. J. Preetham, P. Shirley, B. Smits, "A Practical Analytic
 // Model for Daylight" (SIGGRAPH 1999), Appendix A: zenith luminance and
 // chromaticity, and the Perez distribution coefficients, as functions of
@@ -27,6 +34,36 @@ namespace parhelion {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+
+#include "scene/sky_hosek_data.inc"
+
+// One Hosek-Wilkie coefficient (element k of rows `stride` wide; stride 9 for
+// the parameter sets, 1 for the radiance): the elevation blend of the
+// dataset's six control points at both albedos and the two bracketing
+// turbidities (ArHosekSkyModel_CookConfiguration and _CookRadianceConfiguration).
+double hosek_cook(const double* dataset, int stride, int k, double turbidity, double albedo, double elevation)
+{
+    int t = int(turbidity);
+    double tr = turbidity - double(t);
+    double s = std::pow(elevation / (kPi / 2.0), 1.0 / 3.0), u = 1.0 - s;
+    const double b[6] = {std::pow(u, 5.0),
+                         5.0 * std::pow(u, 4.0) * s,
+                         10.0 * std::pow(u, 3.0) * std::pow(s, 2.0),
+                         10.0 * std::pow(u, 2.0) * std::pow(s, 3.0),
+                         5.0 * u * std::pow(s, 4.0),
+                         std::pow(s, 5.0)};
+    auto blend = [&](int turb, int alb) {
+        const double* m = dataset + stride * 6 * (10 * alb + turb - 1);
+        double r = 0.0;
+        for (int j = 0; j < 6; j++)
+            r += b[j] * m[k + stride * j];
+        return r;
+    };
+    double res = (1.0 - albedo) * (1.0 - tr) * blend(t, 0) + albedo * (1.0 - tr) * blend(t, 1);
+    if (t == 10)
+        return res;
+    return res + (1.0 - albedo) * tr * blend(t + 1, 0) + albedo * tr * blend(t + 1, 1);
+}
 
 double perez(const double c[5], double theta, double gamma)
 {
@@ -501,6 +538,30 @@ void sky_preetham(float3 sun_direction, float turbidity, float out[20])
         out[5 + i] = float(cY[i]);
         out[10 + i] = float(cx[i]);
         out[15 + i] = float(cy[i]);
+    }
+}
+
+void sky_hosek(float3 sun_direction, float turbidity, float ground_albedo, float out[32])
+{
+    static const double* const kXYZ[3] = {kHosekDatasetXYZ1, kHosekDatasetXYZ2, kHosekDatasetXYZ3};
+    static const double* const kRad[3] = {kHosekDatasetXYZRad1, kHosekDatasetXYZRad2, kHosekDatasetXYZRad3};
+    double sx = sun_direction.x, sy = sun_direction.y, sz = sun_direction.z;
+    double l = std::sqrt(sx * sx + sy * sy + sz * sz);
+    if (l > 0.0) {
+        sx /= l;
+        sy /= l;
+        sz /= l;
+    }
+    double theta = std::clamp(std::acos(std::clamp(sz, -1.0, 1.0)), 0.0, kPi / 2.0);
+    // Cycles clamps turbidity to [0, 10]; below 1 the datasets have no row
+    // (Blender's property stops at 1).
+    double T = std::clamp(double(turbidity), 1.0, 10.0), A = ground_albedo, elevation = kPi / 2.0 - theta;
+    out[0] = float(std::atan2(sx, sy));
+    out[1] = float(theta);
+    for (int c = 0; c < 3; c++) {
+        out[2 + c] = float(hosek_cook(kRad[c], 1, 0, T, A, elevation));
+        for (int i = 0; i < 9; i++)
+            out[5 + 9 * c + i] = float(hosek_cook(kXYZ[c], 9, i, T, A, elevation));
     }
 }
 

@@ -66,7 +66,7 @@ def main():
                          if not m.endswith("-gltf/scene.json")]
             assert len(manifests) == 1, manifests
             cam = json.loads(Path(manifests[0]).read_text())["blend_data"]["camera"]
-            srv.update(camera_matrix=cam["matrix"], yfov=cam["yfov"])
+            srv.update(camera=cam)
             srv.render()
             assert np.array_equal(srv.film(), film), "the camera sent through update gives another image"
             print("camera update reproduces the image")

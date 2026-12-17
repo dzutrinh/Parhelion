@@ -12,7 +12,7 @@ namespace parhelion {
 // Metal (K_NOINLINE, KG_PARAMS, K_OUT). A mismatch fails every Metal library
 // build, so the base library's compile at start-up checks it.
 static const char* const kSignature =
-    "__attribute__((noinline)) static bool svm_gen_run(KernelScene sc, instance_acceleration_structure accel, "
+    "__attribute__((noinline)) static bool svm_gen_run(KernelScene sc, k_accel_t accel, "
     "Camera cam, Surface s, float3 wi, SvmPath sp, thread SvmResult& r, thread ClosureList& L, bool build, "
     "uint caustics_off)";
 
@@ -89,7 +89,7 @@ std::string svm_generate_msl(const PackedScene& ps, SvmGenStats* stats)
         const Group& g = groups[gi];
         // Shared functions stay calls; a function with one use is inlined.
         std::snprintf(line, sizeof line,
-                      "%s bool svm_gen_%zu(KernelScene sc, instance_acceleration_structure accel, Camera cam, "
+                      "%s bool svm_gen_%zu(KernelScene sc, k_accel_t accel, Camera cam, "
                       "thread Surface& s, float3 wi, SvmPath sp, thread SvmResult& r, thread ClosureList& L, bool build, "
                       "uint caustics_off, uint cbase, uint code)\n"
                       "{\n"

@@ -55,12 +55,30 @@ K_NAMESPACE_BEGIN
     X(KObjectInfo, object_info) /* per instance (node graphs only) */                     \
     X(float4, texels_f)        /* float images (K_TEX_FLOAT), row 0 = top */            \
     X(uint, lamps)             /* lights rays can hit (K_FEAT2_LIGHTS), indices into lights */ \
-    X(KCurve, curves)          /* curves of K_MESH_CURVES meshes */
+    X(KCurve, curves)          /* curves of K_MESH_CURVES meshes */                       \
+    X(uint, inst_motion)       /* 2 per instance (K_FEAT2_MOTION): first key in motion, keys */ \
+    X(float4, motion)          /* Cycles' DecomposedTransform, 4 per key (kernel instance_at) */ \
+    X(uint, mesh_motion)       /* 4 per mesh (K_MESH_MOTION): positions, steps, vertices, normals */ \
+    X(float4, motion_verts)    /* deforming meshes: steps x vertices positions, then normals */ \
+    X(KLink, inst_link)        /* per instance with kp.linking != 0: light and shadow linking */ \
+    X(float4, cam_motion)      /* the camera's motion steps past three: rotation, translation | scale */ \
+    X(float4, inst_pass)       /* per instance (K_FEAT2_PASSES): pass index, Cryptomatte object and asset \
+                                  ids, light group (uint bits, ~0: none) */                \
+    X(float2, mat_pass)        /* per material (K_FEAT2_PASSES): pass index, Cryptomatte id */ \
+    X(float4, motion_pass)     /* Vector pass: per instance Cycles' object_motion_pass, the frame \
+                                  before then after as 3 rows each (6 float4) */          \
+    X(float4, bake_px)         /* baking (K_FEAT2_BAKE): 2 per film pixel, Blender's BakePixel: \
+                                  u, v, triangle (int bits, -1: none), seed (uint bits); \
+                                  du/dx, du/dy, dv/dx, dv/dy */
 
 #ifdef K_MSL
 // A mesh's own primitive acceleration structure (its MTLResourceID).
 struct KMeshAS {
+#ifdef K_MOTION
+    acceleration_structure<primitive_motion> as; // motion triangles for deforming meshes
+#else
     primitive_acceleration_structure as;
+#endif
 };
 #endif
 
@@ -73,6 +91,9 @@ struct KernelScene {
 #else
     const device KMeshAS* mesh_as; // per mesh, for intersect_local
 #endif
+    // The film's passes (K_PASS_SLOTS fixed slots, then KernelParams::fpass), written per
+    // pixel by the thread that owns it (the single render kernel); null without passes.
+    K_GLOBAL float4* film;
 };
 
 // Barycentrics follow Metal: p = (1 - u - v) * p0 + u * p1 + v * p2.
@@ -83,6 +104,21 @@ struct Hit {
     uint prim;
     float u;
     float v;
+    float time; // the ray's shutter time (0 to 1; K_FEAT2_MOTION), from RaySelf
+};
+
+// The surface a ray leaves (Cycles' ray->self): the instance and primitive
+// it starts on; prim K_NO_SELF for none (the camera, a volume scatter). Only
+// curves use it: such a ray ignores every segment of the curve it leaves, as
+// Cycles skips its own primitive, which for curves is the whole curve
+// (device/metal/kernel.metal, segment.prim). Triangles keep their offsets.
+#define K_NO_SELF 0xFFFFFFFFu
+// The ray's shutter time, 0 to 1 (Cycles' ray->time), travels with it:
+// moving instances are intersected and shaded at that time (K_FEAT2_MOTION).
+struct RaySelf {
+    uint inst;
+    uint prim;
+    float time;
 };
 
 K_NAMESPACE_END

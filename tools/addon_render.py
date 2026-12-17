@@ -3,13 +3,14 @@ the output to a 32-bit RGB EXR (docs/PLAN.md 3.14 step 3; cmake/addon_test.cmake
 
     Blender -b scene.blend --python tools/addon_render.py -E PARHELION -o OUT/frame_#### -f 1 \\
         -- [--percentage 50] [--samples N] [--denoise] [--passes] [--check-passes CLI.exr STATUS]
-           [--move-camera]
+           [--move-camera] [--border X0 Y0 X1 Y1 [--crop]]
 
 Blender runs the script before -E and -f, so the engine exists when the render starts.
 
   --denoise       keep Cycles' denoising on (else off: the CLI renders without it)
   --passes        turn on the Depth, Normal, Position and denoising passes
-  --check-passes  compare those passes, as the engine fills them into the render result,
+  --check-passes  compare those passes and the view layer's extended passes (passes.py: light,
+                  data, Cryptomatte, AOV and light-group passes), as the engine fills them into the render result,
                   with the CLI's EXR of the same scene (`--passes depth,normal,position,
                   denoise`): equal, Normal and the denoising passes within 1e-3; writes "ok" or the
                   differences to STATUS. Blender 5.3 writes
@@ -17,6 +18,8 @@ Blender runs the script before -E and -f, so the engine exists when the render s
                   show them.
   --move-camera   keyframe the camera 0.5 units along its x axis between frames 1 and 2
                   (the animation test: each frame is exported from its own depsgraph)
+  --border        a render region, in fractions of the frame (Blender's border_min_x, min_y,
+                  max_x, max_y); --crop: Crop to Render Region (else pasted into the frame)
 """
 
 import sys
@@ -54,6 +57,11 @@ for sc in bpy.data.scenes:
         for vl in sc.view_layers:
             vl.use_pass_z = vl.use_pass_normal = vl.use_pass_position = True
             vl.cycles.denoising_store_passes = True
+    if "--border" in argv:
+        r = sc.render
+        r.use_border = True
+        r.border_min_x, r.border_min_y, r.border_max_x, r.border_max_y = map(float, _arg("--border", 4))
+        r.use_crop_to_border = "--crop" in argv
     if "--move-camera" in argv and sc.camera is not None:
         cam = sc.camera
         cam.keyframe_insert("location", frame=1)
@@ -90,6 +98,20 @@ if "--check-passes" in argv:
                         msgs.append(f"{name}: max relative difference {err}")
                 elif not np.array_equal(got, exp):
                     msgs.append(f"{name}: max difference {np.abs(got - exp).max()}")
+            # The extended passes (CA3, blender/parhelion/passes.py): bit for bit.
+            from parhelion import passes as extended
+            for name, chans, _ in extended.pass_list(bpy.context.view_layer):
+                if name not in layer.passes:
+                    msgs.append(f"{name}: not in the render result")
+                    continue
+                keys = [f"{name}.{c}" for c in chans]
+                if not all(k in ch for k in keys):
+                    msgs.append(f"{name}: not in the CLI's EXR")
+                    continue
+                got = np.array(layer.passes[name].rect, np.float32)
+                exp = np.stack([ch[k] for k in keys], -1)[::-1].reshape(-1, len(chans))
+                if got.shape != exp.shape or not np.array_equal(got.view(np.uint32), exp.view(np.uint32)):
+                    msgs.append(f"{name}: differs from the CLI's")
         except Exception as e:  # noqa: BLE001 - reported through STATUS
             msgs.append(f"error: {e}")
         Path(status).write_text("\n".join(msgs) if msgs else "ok")

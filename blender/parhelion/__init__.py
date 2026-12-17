@@ -21,7 +21,8 @@ if bpy is not None:
 
         binary_path: bpy.props.StringProperty(
             name="Renderer", subtype="FILE_PATH",
-            description="The parhelion executable (else $PARHELION_BINARY, else bin/parhelion in the add-on)")
+            description="The parhelion executable (else $PARHELION_BINARY, else the one install_addon.sh "
+                        "found, else bin/parhelion in the add-on)")
 
         def draw(self, context):
             self.layout.prop(self, "binary_path")

@@ -55,6 +55,23 @@ if(NOT MODE STREQUAL "animation")
   return()
 endif()
 
+# Region: the whole frame, then a render region cropped and pasted; the region's pixels
+# must be the whole frame's (tools/check_region.py).
+if(MODE STREQUAL "region")
+  set(border 0.13 0.21 0.71 0.86)
+  blender(LOG full ARGS -o "${OUT}/full_####" -f 1 -- --percentage 25 --samples 16)
+  blender(LOG crop ARGS -o "${OUT}/crop_####" -f 1 -- --percentage 25 --samples 16 --border ${border} --crop)
+  blender(LOG paste ARGS -o "${OUT}/paste_####" -f 1 -- --percentage 25 --samples 16 --border ${border})
+  execute_process(COMMAND ${BLENDER} -b --factory-startup --python-exit-code 1
+                          --python ${SOURCE_DIR}/tools/check_region.py --
+                          ${OUT}/full_0001.exr ${OUT}/crop_0001.exr ${OUT}/paste_0001.exr ${border}
+                  OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "@@REGION ok")
+    message(FATAL_ERROR "render region:\n${out}")
+  endif()
+  return()
+endif()
+
 # Animation: frame 1 alone, then frames 1-2 with -a.
 blender(LOG still ARGS -o "${OUT}/still_####" -f 1 -- --percentage 25 --samples 16 --move-camera)
 blender(LOG anim ARGS -o "${OUT}/anim_####" -s 1 -e 2 -a -- --percentage 25 --samples 16 --move-camera)

@@ -103,8 +103,9 @@ wavefront integrator with material sorting is the next step.
 (`path_init`, `path_shade`, shadow rays) as separate dispatches over
 compacted queues, with up to 2M paths in flight. Images agree with the
 megakernel to float rounding (`wavefront_*` tests). `--integrator auto`
-(the default) uses the wavefront when a scene has more than one material
-class (distinct K_FEAT_* set), otherwise the megakernel.
+(the default) used the wavefront when a scene had more than one material
+class (distinct K_FEAT_* set), otherwise the megakernel; since 13-Dec-2026
+it is always the wavefront (section "13-Dec-2026: wavefront by default").
 
 Default settings, Cycles measured in the same session:
 
@@ -389,4 +390,51 @@ Same tool and method as above; idle GPU.
 - Against the Cycles reference at 4096 spp the block error drops from
   0.23% to 0.13%. Scenes without media are byte-identical (the segment's
   sampler dimensions are hashed apart from the vertex's).
+
+## 13-Dec-2026: wavefront by default
+
+The megakernel had fallen behind: since the 12-Dec sky step it lost up to
+35% (cornell 94 to 58 Msamples/s), while the wavefront integrator kept its
+speed and now leads on every default scene. `--integrator auto` therefore
+always runs the wavefront, as Cycles does on Metal (it has no
+megakernel); `--integrator mega` still runs the megakernel.
+
+M4 Pro, 1024 spp, Msamples/s; old = the build of 11-Dec 22:53:
+
+| Scene | Old mega | Old wavefront | New mega | New wavefront |
+|---|---|---|---|---|
+| cornell | 87.6 | 102.7 | 58.3 | 104.7 |
+| hdri_spheres | 247.2 | 263.8 | 179.0 | 241.0 |
+| material_grid | 118.8 | 250.7 | 111.1 | 226.3 |
+| textures | 106.5 | 148.3 | 112.2 | 145.9 |
+| lights | 73.4 | 70.8 | 46.4 | 65.7 |
+| dense | 24.2 | 48.7 | 21.3 | 50.4 |
+| carpaint | 226.0 | 294.3 | 228.6 | 278.2 |
+
+At 1, 4 and 16 spp (viewport-sized passes) the wavefront is ahead or level
+on cornell, hdri_spheres and lights (hdri_spheres at 4 spp: 13 vs 10 ms).
+Open: the megakernel's own loss since 12-Dec.
+
+The wavefront's own loss (5 to 10%, all in the shade stage) came from code
+the 12 and 13-Dec features added to every shading point. It now compiles out
+where a scene does not use it, as the other feature bits (no change in what
+is rendered): K_FEAT2_TERMINATOR (shadow terminator offsets, about 8% of
+material_grid's shade stage), K_FEAT2_LIGHT_OPTS (light and world Cast
+Shadow, MIS, Max Bounces, ray visibility, Camera visibility of the world),
+K_FEAT2_HOLDOUT (holdouts and Film > Transparent: the transparent-background
+path flag), and the hair test in the BSDFs (K_FEAT2_HAIR). Best of 3, same
+session:
+
+| Scene | 11-Dec wavefront | Now |
+|---|---|---|
+| hdri_spheres | 270 | 280 |
+| cornell | 88 | 94 |
+| dense | 45 | 47 |
+| material_grid | 251 | 244 |
+| lights | 70 | 68 |
+| carpaint | 284 | 277 |
+
+The rest on material_grid, lights and carpaint (2 to 3%) is not located.
+Not the cause: Cycles' Russian roulette (the old rule put back: no speed
+change), motion blur (already compiled out without K_FEAT2_MOTION).
 

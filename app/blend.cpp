@@ -1,3 +1,4 @@
+#include "subd/subd.h"
 #include "app/blend.h"
 
 #include <algorithm>
@@ -165,6 +166,9 @@ bool blend_to_manifest(const std::string& blend, std::string& manifest, bool for
     std::string cmd = sh_quote(blender.string()) + " -b --factory-startup --disable-autoexec " +
                       sh_quote(src.string()) + " --python-exit-code 1 --python " + sh_quote(script.string()) +
                       " -- --out " + sh_quote(dir.string()) + (gltf ? " --gltf" : "") + " 2>&1";
+    // The exporter dices adaptive subdivision itself without OpenSubdiv here
+    // (export.py renderer_features); a value already set wins (tests).
+    setenv("PARHELION_OPENSUBDIV", subd::has_opensubdiv() ? "1" : "0", 0);
     FILE* pipe = popen(cmd.c_str(), "r");
     if (!pipe)
         return fail("could not run Blender");

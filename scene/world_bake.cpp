@@ -40,7 +40,7 @@ static bool instance_bounds(const PackedScene& ps, const std::vector<uint32_t>& 
     for (uint32_t ii : instances) {
         const kernel::KInstance& in = ps.instances[ii];
         const kernel::KMesh& me = ps.meshes[in.mesh];
-        if (me.flags & K_MESH_CURVES)
+        if (me.flags & (K_MESH_CURVES | K_MESH_POINTS))
             continue;
         for (uint32_t k = 0; k < me.num_triangles * 3; k++) {
             kernel::float4 p = ps.positions[me.first_vertex + ps.indices[me.first_triangle * 3 + k]];
@@ -88,6 +88,23 @@ static bool cell_range(float3 lo, float3 hi, simd::uint3 res, float3 a, float3 b
     return true;
 }
 
+float world_volume_majorant(PackedScene& ps, uint32_t mat)
+{
+    kernel::KMaterial m = ps.materials[mat];
+    kernel::KernelScene ks = host_scene(ps);
+    kernel::VolClosure c = kernel::svm_eval_volume(ks, m, mat, kernel::float3{0.0f, 0.0f, 0.0f},
+                                                   kernel::float3{0.0f, 0.0f, -1.0f});
+    auto finite_max = [](kernel::float3 v) {
+        float x = std::max({v.x, v.y, v.z, 0.0f});
+        return std::isfinite(x) ? x : 0.0f;
+    };
+    float st = finite_max(c.st), se = finite_max(c.se);
+    kernel::KVolMajorant& vm = ps.vol_majorants[mat];
+    vm.lo = kernel::float4{0.0f, 0.0f, 0.0f, std::max(st, se)};
+    vm.scale = kernel::float4{0.0f, 0.0f, 0.0f, st};
+    return std::max(st, se);
+}
+
 float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint32_t>& instances,
                            const std::vector<int32_t>& graph_grids)
 {
@@ -108,7 +125,9 @@ float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint
     if (!graph) {
         // Density grid: a cell's bound is the largest voxel whose trilinear
         // support meets it (values at integer index coordinates; outside
-        // the grid the value is 0), so it holds exactly.
+        // the grid the value is 0), so it holds exactly. Cubic
+        // (K_MATF_VOL_CUBIC): the B-spline reaches one voxel further each
+        // way, and its weights are positive, so the same holds there.
         const kernel::KGrid& g = ps.grids[uint32_t(m.vol_grid)];
         const float k = m.vol_scatter.w * std::max({m.vol_extinction.x, m.vol_extinction.y, m.vol_extinction.z});
         if (!bounded) { // no objects: the global bound everywhere
@@ -121,6 +140,7 @@ float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint
         uint32_t vmax = std::max({g.dims.x, g.dims.y, g.dims.z});
         simd::uint3 res = majorant_res(lo, hi, std::clamp(vmax / 2u, 1u, 32u));
         uint32_t first = uint32_t(ps.vol_cells.size());
+        const int reach = (m.flags & K_MATF_VOL_CUBIC) != 0u ? 1 : 0;
         float3 cell = (hi - lo) / float3{float(res.x), float(res.y), float(res.z)};
         auto to_index = [&](float3 p) {
             float3 q;
@@ -141,8 +161,8 @@ float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint
                     int a[3], b[3];
                     bool outside = false;
                     for (int r = 0; r < 3; r++) {
-                        a[r] = int(std::floor(qlo[r]));
-                        b[r] = int(std::floor(qhi[r])) + 1;
+                        a[r] = int(std::floor(qlo[r])) - reach;
+                        b[r] = int(std::floor(qhi[r])) + 1 + reach;
                         int d = int(g.dims[r]);
                         outside = outside || a[r] < 0 || b[r] >= d;
                         a[r] = std::max(a[r], 0);
@@ -253,6 +273,11 @@ float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint
                 slices.push_back({uint32_t(gi), z});
         std::atomic<size_t> next_slice{0};
         std::mutex merge;
+        // At a voxel, trilinear reads give the voxel's own value; the
+        // cubic B-spline would blur it, so voxels are read linearly.
+        const bool cubic = (m.flags & K_MATF_VOL_CUBIC) != 0u;
+        kernel::KMaterial m_voxel = m;
+        m_voxel.flags &= ~K_MATF_VOL_CUBIC;
         float vox_st = 0.0f, vox_all = 0.0f;
         auto voxels = [&] {
             std::vector<float> mx(ncell, 0.0f), mn(ncell, 1e30f);
@@ -265,15 +290,17 @@ float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint
                                  simd::float3{g.to_index[0].z, g.to_index[1].z, g.to_index[2].z}};
                 simd::float3x3 Ai = simd::inverse(A);
                 float3 t{g.to_index[0].w, g.to_index[1].w, g.to_index[2].w};
-                // World half-extent of a voxel's trilinear support (one index unit each way).
-                float3 ext = simd::abs(Ai.columns[0]) + simd::abs(Ai.columns[1]) + simd::abs(Ai.columns[2]);
+                // World half-extent of a voxel's trilinear support (one index unit each way;
+                // cubic: two).
+                float3 ext = (simd::abs(Ai.columns[0]) + simd::abs(Ai.columns[1]) + simd::abs(Ai.columns[2])) *
+                             (cubic ? 2.0f : 1.0f);
                 const uint32_t z = slices[si].z;
                 for (uint32_t y = 0; y < g.dims.y; y++)
                     for (uint32_t x = 0; x < g.dims.x; x++) {
                         float3 p = Ai * (float3{float(x), float(y), float(z)} - t);
                         if (simd::any(p + ext < lo) || simd::any(p - ext > hi))
                             continue;
-                        kernel::VolClosure c = kernel::svm_eval_volume(ks, m, mat, kernel::float3{p.x, p.y, p.z},
+                        kernel::VolClosure c = kernel::svm_eval_volume(ks, m_voxel, mat, kernel::float3{p.x, p.y, p.z},
                                                                        kernel::float3{0.0f, 0.0f, -1.0f});
                         float st = std::max({c.st.x, c.st.y, c.st.z});
                         float se = std::max({c.se.x, c.se.y, c.se.z});
@@ -338,7 +365,7 @@ std::vector<float3> bake_world(const PackedScene& ps, uint32_t world, const kern
                 kernel::float3 d = kernel::env_uv_to_direction(u, v);
                 kernel::SvmPath sp = kernel::svm_path_none();
                 sp.vis = K_LP_EMISSION; // Cycles: shader_eval_background, PATH_RAY_EMISSION
-                kernel::float3 c = kernel::world_eval(ks, cam, d, sp, world);
+                kernel::float3 c = kernel::world_eval(ks, cam, d, sp, world, kernel::float3{0, 0, 0}, false);
                 for (int k = 0; k < 3; k++)
                     if (!std::isfinite(c[k]) || c[k] < 0.0f)
                         c[k] = 0.0f;

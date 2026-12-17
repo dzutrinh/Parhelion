@@ -59,7 +59,7 @@ int main(int argc, char** argv)
         return 1;
     PackedScene packed;
     try {
-        packed = pack_scene(scene, opts.light_tree);
+        packed = pack_scene(scene, opts.light_tree, opts.cycles_distribution);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "scene: %s\n", e.what());
         return 1;

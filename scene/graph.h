@@ -36,6 +36,23 @@ struct ShaderGraph {
     std::vector<ShaderNode> nodes;
     std::vector<ShaderLink> links;
     int output = -1;
+    // AOV Output nodes (ShaderNodeOutputAOV), which Cycles runs after the shader (graph "aovs").
+    std::vector<int> aov_outputs;
+    // The material's Displacement method (Blender's Material.displacement_method):
+    // BUMP (Bump Only, Blender's default), DISPLACEMENT or BOTH.
+    std::string displacement_method = "BUMP";
+    // The material's Cycles settings (Blender's Material.use_transparent_shadow and
+    // material.cycles): Transparent Shadows, Bump Map Correction, Volume
+    // Interpolation (LINEAR, CUBIC) and Volume Sampling (DISTANCE, EQUIANGULAR,
+    // MULTIPLE_IMPORTANCE).
+    bool transparent_shadow = true;
+    bool bump_map_correction = true;
+    std::string volume_interpolation = "LINEAR";
+    std::string volume_sampling = "MULTIPLE_IMPORTANCE";
+    std::string emission_sampling = "AUTO"; // material.cycles.emission_sampling
+    // What the exporter's node inlining reported (Blender's inline_shader_node_tree
+    // errors and warnings, which Cycles shows in the node editor).
+    std::vector<std::string> notes;
 
     const ShaderNode* node(int id) const;
     // The link into (node, socket), or null when the input is unlinked.
@@ -56,8 +73,11 @@ struct SceneGraphs {
     json::Value meshes;
     json::Value objects;
     json::Value scene_time; // {"frame", "seconds"} (Scene Time node); null when absent
+    json::Value view_layer_attributes; // {name: [r, g, b, a]} (Attribute node, View Layer); null when absent
     // The world's node graph (world.use_nodes), else empty (M5 step 7).
     std::vector<ShaderGraph> world;
+    json::Value world_cycles; // the world's Cycles settings (max_bounces, use_shadows, ...); null when absent
+    json::Value world_visibility; // world.cycles_visibility (camera, diffuse, glossy, transmission, scatter)
     // Light objects (M5 step 8, tools/export_scene.py light_objects): when
     // present they replace the glTF lights. Node graphs by light data name.
     json::Value light_objects;
@@ -70,6 +90,14 @@ bool parse_scene_graphs(const json::Value& graphs, const std::filesystem::path& 
 // Names the glTF "_HX_<n>" attributes and sets texture spaces and Object
 // Info values from graphs.meshes / graphs.objects.
 void apply_graph_geometry(const SceneGraphs& graphs, Scene& scene);
+// Per-object Cycles settings from the "objects" records (both the glTF and
+// the .blend data paths): the shadow terminator geometry offset.
+void apply_object_settings(const SceneGraphs& graphs, Scene& scene);
+// Cycles' Texture Limit and Texture Resolution (scene/image_cache.cpp
+// load_image_full): an image larger than `limit` pixels on a side, or any
+// image with resolution < 1, is scaled by the largest power of two not above
+// min(resolution, limit / size), with Cycles' box filter. Returns how many.
+int apply_texture_limit(Scene& scene, uint32_t limit, float resolution);
 
 // Images loaded from graph files, shared between materials.
 class GraphImages {
@@ -80,7 +108,14 @@ public:
     uint32_t texture(Scene& scene, const std::filesystem::path& file, Wrap wrap, std::string& why,
                      bool allow_float = false);
 
+    // Decodes the image files of these graphs (any image record with a "file",
+    // relative to graphs.base_dir) on all cores now; texture() then takes them
+    // from here instead of decoding one at a time (a scene's 144 textures:
+    // seconds of its load). Files that fail are left for texture() to report.
+    void preload(const SceneGraphs& graphs);
+
 private:
+    std::map<std::string, Image> ready_;     // preloaded, by texture()'s key
     std::map<std::string, uint32_t> images_; // canonical path -> scene.images index
     std::map<std::pair<uint32_t, Wrap>, uint32_t> textures_;
 };

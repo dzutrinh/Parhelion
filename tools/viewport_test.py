@@ -5,7 +5,7 @@ cmake/viewport_test.cmake). Run by headless Blender:
         -- --parhelion build/parhelion --out DIR [--object NAME] [--material NAME]
 
 A ViewportSession (blender/parhelion/viewport.py) renders the scene's camera at 160x90, then
-in turn: another camera, a moved object (transform edit), a mesh edited in place (its
+in turn: another camera, an orthographic view, a moved object (transform edit), a mesh edited in place (its
 geometry, forget() told as view_update would), a material colour changed, and a resized
 film. After each, its film must equal what a fresh server renders for the same export and
 camera, and the "edit" must have kept what did not change: the untouched meshes' files
@@ -26,7 +26,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "blender"))
 from parhelion import export, scene_export  # noqa: E402
 from parhelion.server import Server  # noqa: E402
-from parhelion.viewport import ViewportSession  # noqa: E402
+from parhelion.viewport import ViewportSession, camera_message  # noqa: E402
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 exe = argv[argv.index("--parhelion") + 1]
@@ -61,8 +61,15 @@ def do_export():
     return path, time.perf_counter() - t0
 
 
-def camera(m, yfov):
-    return tuple(float(m[r][c]) for r in range(4) for c in range(4)), yfov
+def camera(m, yfov, ortho_height=None, clip=(0.0, 0.0)):
+    """A view as viewport.view_camera gives it (no depth of field)."""
+    rec = {"matrix": [float(m[r][c]) for r in range(4) for c in range(4)], "dof_aperture_size": 0.0,
+           "clip_start": clip[0], "clip_end": clip[1]}
+    if yfov is not None:
+        rec["yfov"] = yfov
+    if ortho_height is not None:
+        rec["ortho_height"] = ortho_height
+    return rec
 
 
 def scene_camera():
@@ -70,14 +77,18 @@ def scene_camera():
     return camera(cam.matrix_world, export.yfov(cam.data.angle, r.resolution_x, r.resolution_y, cam.data.sensor_fit))
 
 
-def fresh(path, cam_state, size):
-    """The same state rendered by a new server: load, camera and size, SAMPLES."""
+def fresh(path, cam_state, size, interactive=False):
+    """The same state rendered by a new server: load, camera and size, SAMPLES. interactive: as
+    the viewport (Cycles' scheduler and Sampling Pattern Automatic's Blue-Noise (first))."""
     s = Server(exe, log_path=str(out / "fresh.log"))
     try:
         s.load(["--manifest", str(path)])
-        s.request({"cmd": "update", "camera": {"matrix": list(cam_state[0]), "yfov": cam_state[1]},
-                   "width": size[0], "height": size[1]})
-        s.render(samples=SAMPLES, progress_ms=10000)
+        s.request({"cmd": "update", "camera": camera_message(cam_state), "width": size[0], "height": size[1]})
+        if interactive:
+            s.request({"cmd": "render", "samples": SAMPLES, "progress_ms": 10000, "target_ms": 20,
+                       "interactive": True, "pixel_size": 1})
+        else:
+            s.render(samples=SAMPLES, progress_ms=10000)
         return s.film()
     finally:
         s.close()
@@ -112,9 +123,17 @@ try:
     # Camera: orbit a little, as navigation does.
     from mathutils import Matrix
     m1 = Matrix.Rotation(0.15, 4, "Z") @ cam.matrix_world
-    cam1 = camera(m1, cam0[1] * 0.9)
+    cam1 = camera(m1, cam0["yfov"] * 0.9)
     vp.post(camera=cam1)
     same(vp, path, cam1, SIZE, "camera")
+    persp = frame(vp)
+
+    # An orthographic view, clipped as Blender's (its start behind the view point).
+    cam_o = camera(m1, None, 6.0, (-20.0, 20.0))
+    vp.post(camera=cam_o)
+    same(vp, path, cam_o, SIZE, "orthographic view")
+    check(not np.array_equal(frame(vp), persp), "orthographic view: differs from the perspective one")
+    vp.post(camera=cam1)
 
     # Transform edit: move the first mesh object.
     meshes = [o for o in sc.objects if o.type == "MESH" and o.visible_get() and not o.modifiers]
@@ -186,13 +205,44 @@ try:
 finally:
     vp.close()
 
-# The add-on's dispatches (about 20 ms each, from 1 sample): the same image but for rounding.
+# The add-on's dispatches (Cycles' viewport scheduler: batches from 1 sample): the same image
+# as a fresh interactive render but for rounding; Blue-Noise (first) differs from the pure
+# pattern of final renders.
 vp = ViewportSession(exe, log_path=str(out / "viewport_adaptive.log"))
 try:
     vp.post(load=["--manifest", str(path)], camera=cam1, size=size2, samples=SAMPLES)
-    a, b = frame(vp), fresh(path, cam1, size2)
+    a, b = frame(vp), fresh(path, cam1, size2, interactive=True)
     err = float((np.abs(a - b) / np.maximum(1.0, np.abs(b))).max())
     check(err < 1e-5, f"adaptive dispatches: film within 1e-5 of a fresh server's ({err:g})")
+    pure = fresh(path, cam1, size2)
+    diff = float(np.abs(a - pure).mean())
+    check(diff > 1e-4, f"viewport sampling: Blue-Noise (first), not the final render's pure pattern ({diff:g})")
+finally:
+    vp.close()
+
+# The add-on's display path (Cycles' display driver): half floats in the display buffer, rows
+# bottom first, converted on the GPU; then Blender's side (display.GpuDisplay: storage buffer,
+# compute unpack into a texture) gives the same pixels.
+vp = ViewportSession(exe, log_path=str(out / "viewport_display.log"), display=True)
+try:
+    vp.post(load=["--manifest", str(path)], camera=cam1, size=size2, samples=SAMPLES)
+    assert vp.wait_idle(120), "the viewport did not finish"
+    got = vp.display.array()
+    check(got is not None and got[0]["samples"] == SAMPLES and got[1].shape == (size2[1], size2[0], 4),
+          "display: a whole frame in the display buffer")
+    if got is not None:
+        d = got[1]
+        ref = np.clip(b, 0.0, 65504.0)
+        err = float((np.abs(d - ref) / np.maximum(1e-3, np.abs(ref))).max())
+        check(err < 2e-3, f"display: half floats of a fresh server's film ({err:g})")
+        import gpu
+        gpu.init()
+        from parhelion.display import GpuDisplay
+        gd = GpuDisplay()
+        hdr = vp.display.read(None, lambda h, px: gd.update(h["width"], h["height"], px))
+        t = np.array(gd.texture.read(), np.float32).reshape(size2[1], size2[0], 4)[::-1]
+        check(hdr is not None and np.array_equal(t, d), "display: Blender's texture holds the frame "
+              f"(max difference {float(np.abs(t - d).max()):g})")
 finally:
     vp.close()
 

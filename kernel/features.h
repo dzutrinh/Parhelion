@@ -64,7 +64,22 @@
 #define K_FEAT2_PRINCIPLED_N 64u // closure trees with more than one Principled BSDF (kernel/svm/svm.h)
 #define K_FEAT2_BOUNCES 128u  // per-type bounce limits (diffuse, glossy, transmission): depths in the path state
 #define K_FEAT2_HAIR 256u     // curve geometry (K_MESH_CURVES) and the hair BSDFs
-#define K_FEAT2_CTX (K_FEAT2_LIGHT_PATH | K_FEAT2_DIFF | K_FEAT2_BOUNCES) // path state kept in the wavefront ctx array
+#define K_FEAT2_MOTION 512u   // object motion blur: moving instances (K_VIS_MOTION), a time per path
+// The three below only compile code out where a scene does not use it (no
+// change in what is rendered).
+#define K_FEAT2_TERMINATOR 1024u // a shadow terminator offset (geometry or shading) on some instance
+#define K_FEAT2_HOLDOUT 2048u    // object holdouts, Holdout closures or Film > Transparent: K_PATH_TRANSPARENT_BG
+#define K_FEAT2_POINTS 8192u     // point clouds (K_MESH_POINTS): bounding-box geometry, intersection queries
+#define K_FEAT2_SELF (K_FEAT2_HAIR | K_FEAT2_MOTION | K_FEAT2_POINTS) // RaySelf kept in the wavefront state
+#define K_FEAT2_CATCHER 16384u   // shadow catcher objects (K_VIS_CATCHER): the path split and its passes
+#define K_FEAT2_LIGHT_OPTS 4096u // lights or world with Cast Shadow or MIS off, Max Bounces, ray visibility
+#define K_FEAT2_DISPERSION 32768u // Principled dispersion (kernel/spectral.h): the path's spectral flag in ctx
+#define K_FEAT2_LINKING 65536u   // light or shadow linking (kp.linking): the single render kernel only
+#define K_FEAT2_FAST_GI 131072u  // Fast GI (kp.ao_bounces): the single render kernel only
+#define K_FEAT2_PASSES 262144u   // extended passes (kp.fpass, AOVs, Cryptomatte, light groups): the single render kernel only
+#define K_FEAT2_MNEE 524288u     // shadow caustics (kernel/mnee.h, kp.use_caustics): the single render kernel only
+#define K_FEAT2_BAKE 1048576u    // baking (kp.bake): paths start on the bake target; the single render kernel only
+#define K_FEAT2_CTX (K_FEAT2_LIGHT_PATH | K_FEAT2_DIFF | K_FEAT2_BOUNCES | K_FEAT2_DISPERSION) // path state kept in the wavefront ctx array
 #define K_FEAT2_ALL 0xffffffffu
 
 #define K_FEAT_MICROFACET (K_FEAT_COAT | K_FEAT_METAL | K_FEAT_GLASS | K_FEAT_SPECULAR)

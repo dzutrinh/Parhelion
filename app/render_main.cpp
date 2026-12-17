@@ -16,6 +16,8 @@
 // Example, reproducing a Cycles reference:
 //   parhelion --manifest tests/scenes/cornell.json --exr cornell.exr
 
+#include "subd/subd.h"
+#include <mach/mach.h>
 #include "app/cli.h"
 #include "app/json_writer.h"
 #include "app/render_output.h"
@@ -40,7 +42,7 @@ static void usage()
 {
     std::fprintf(stderr,
                  "usage: parhelion [scene.glb | scene.blend] [--manifest m.json|m.blend] [--reexport] [--hdri env.exr] [--hdri-strength x]\n"
-                 "              [--world r,g,b] [--width N] [--height N] [--spp N] [--bounces N] [--volume-bounces N]\n"
+                 "              [--world r,g,b] [--camera-view NAME] [--width N] [--height N] [--spp N] [--bounces N] [--volume-bounces N]\n"
                  "              [--blur-glossy X] [--clamp-direct X] [--clamp-indirect X] [--caustics all|none|reflective|refractive]\n"
                  "              [--seed N] [--sampler sobol|pcg] [--aperture R --focus-distance D [--blades N]\n"
                  "               [--blade-rotation DEG] [--aperture-ratio X]] [--device metal|cpu] [--out x.png] [--exr x.exr]\n"
@@ -153,15 +155,30 @@ static int render_job(Device& dev, MetalDevice* mdev, const CliOptions& opts, co
         rs.passes |= K_PASS_DENOISE | (denoiser->needs_depth() ? K_PASS_DEPTH : 0u);
     }
 
+    // PARHELION_MEM: the process's memory footprint at each step.
+    auto mem = [](const char* at) {
+        if (!std::getenv("PARHELION_MEM"))
+            return;
+        task_vm_info_data_t vi{};
+        mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+        if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vi), &n) == KERN_SUCCESS)
+            std::fprintf(stderr, "mem: %s: footprint %.0f MB\n", at, vi.phys_footprint / 1e6);
+    };
+    mem("start");
     auto t_load = std::chrono::steady_clock::now();
     Scene scene;
     if (!load_cli_scene(opts, scene)) {
         rep.error = "could not load the scene (see standard error)";
         return 1;
     }
+    rs.passes |= alpha_passes(opts, scene);
+    if (rs.vector_pass && scene.motion_pass) // the Vector pass's data (scene/pack.cpp motion_pass)
+        rs.fpasses |= 1u << K_FP_MOTION;
+    mem("loaded");
     PackedScene packed;
     try {
-        packed = pack_scene(scene, opts.light_tree);
+        packed = pack_scene(scene, opts.light_tree, opts.cycles_distribution);
+        mem("packed");
     } catch (const std::exception& e) {
         return fail(std::string("scene: ") + e.what());
     }
@@ -186,6 +203,7 @@ static int render_job(Device& dev, MetalDevice* mdev, const CliOptions& opts, co
         return fail(e.what());
     }
     double upload_ms = secs_since(t_upload) * 1000.0;
+    mem("uploaded");
     rep.upload_ms = upload_ms;
     rep.width = rs.width;
     rep.height = rs.height;
@@ -241,7 +259,7 @@ static int render_job(Device& dev, MetalDevice* mdev, const CliOptions& opts, co
             t0 = std::chrono::steady_clock::now();
         }
     }
-    auto rgb = resolve(accum);
+    auto rgb = resolve(accum, rs.film_exposure);
 
     // Samples actually taken (adaptive sampling stops converged pixels).
     double taken = 0;
@@ -269,6 +287,7 @@ static int render_job(Device& dev, MetalDevice* mdev, const CliOptions& opts, co
         auto t_dn = std::chrono::steady_clock::now();
         DenoiseImages in = denoise_inputs(dev, accum, rgb, rs, cam.to_kernel(rs.width, rs.height),
                                           denoiser->needs_depth());
+        apply_denoise_settings(opts.denoise, in);
         std::vector<kernel::float3> clean;
         std::string err;
         if (!denoiser->denoise(in, clean, &err))
@@ -285,7 +304,7 @@ static int render_job(Device& dev, MetalDevice* mdev, const CliOptions& opts, co
         return fail("could not write " + out.png);
     if (!out.exr.empty()) {
         std::string err;
-        ExrImage img = exr_with_passes(dev, accum, rgb, rs, opts.render.passes, denoiser ? &noisy : nullptr);
+        ExrImage img = exr_with_passes(dev, accum, rgb, rs, opts.render.passes | (rs.passes & K_PASS_ALPHA), denoiser ? &noisy : nullptr);
         if (!write_exr_channels(out.exr, img, &err))
             return fail(err);
     }
@@ -318,6 +337,11 @@ static int serve(const std::string& socket_path, const std::string& device_name)
 
 int main(int argc, char** argv)
 {
+    // Build features the Blender add-on asks for (export.py renderer_features).
+    if (argc == 2 && std::string(argv[1]) == "--features") {
+        std::printf("{\"opensubdiv\": %s}\n", parhelion::subd::has_opensubdiv() ? "true" : "false");
+        return 0;
+    }
     for (int i = 1; i < argc; i++)
         if (std::string(argv[i]) == "--serve") {
             std::string device = "metal";

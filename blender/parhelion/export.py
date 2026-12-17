@@ -29,7 +29,9 @@ Index (format 1):
              type: FLOAT, FLOAT2, FLOAT_VECTOR or FLOAT_COLOR (ints and booleans as
              FLOAT); domain POINT (V), CORNER (C) or FACE (F) values
   instances  {count N, names [N], mesh (N), matrices (16N, row-major),
-              colors (4N), pass_index (N), random (N)}
+              colors (4N), pass_index (N), random (N),
+              attributes {names [K] ("object:NAME", "instancer:NAME"), data (4NK)}:
+              Attribute node values of type Object and Instancer (object_attributes.py)}
   camera     {name, matrix [16, row-major], yfov} (vertical field of view, as the
              glTF exporter computes it)
 
@@ -38,12 +40,19 @@ mesh data and materials share it. Instances are flattened (every depsgraph
 instance becomes one entry; multi-level instancing is step 6).
 """
 
+import json
+import math
+import os
+import subprocess
 import time
 
 import bpy
 import numpy as np
 
-from .graphs import GEOMETRY_EXTRAS, _tree_geometry_extras, _tree_reads_attributes, object_random
+from .curve_normals import curve_normals
+from . import object_attributes, passes
+from .graphs import (GEOMETRY_EXTRAS, _tree_geometry_extras, _tree_reads_attributes, object_random,
+                     tree_needs_curve_normals, tree_reads_generated)
 
 FORMAT = 1
 
@@ -52,12 +61,75 @@ FORMAT = 1
 # Blender attribute type -> (exported type, components, foreach_get property).
 _ATTRIBUTE_TYPES = {
     "FLOAT": ("FLOAT", 1, "value"), "INT": ("FLOAT", 1, "value"), "INT8": ("FLOAT", 1, "value"),
-    "BOOLEAN": ("FLOAT", 1, "value"), "FLOAT2": ("FLOAT2", 2, "vector"), "INT32_2D": ("FLOAT2", 2, "value"),
+    "BOOLEAN": ("FLOAT", 1, "value"), "FLOAT2": ("FLOAT2", 2, "vector"),
     "FLOAT_VECTOR": ("FLOAT_VECTOR", 3, "vector"), "FLOAT_COLOR": ("FLOAT_COLOR", 4, "color"),
-    "BYTE_COLOR": ("FLOAT_COLOR", 4, "color"),
+    "BYTE_COLOR": ("FLOAT_COLOR", 4, "color"), "QUATERNION": ("FLOAT4", 4, "value"),
 }
+# Cycles' AttributeConverter (blender/attribute_convert.h): no converter for 2D integer vectors
+# (INT32_2D, INT16_2D) or matrices (FLOAT4X4), so Cycles leaves those attributes out, as here;
+# quaternions are float4 (w, x, y, z), interpolated as such.
 _SKIP_ATTRIBUTES = {"position", "sharp_face", "sharp_edge", "material_index"}
-_ATTRIBUTE_DTYPES = {"INT": np.int32, "INT8": np.int32, "INT32_2D": np.int32, "BOOLEAN": bool}
+_ATTRIBUTE_DTYPES = {"INT": np.int32, "INT8": np.int32, "BOOLEAN": bool}
+# Prefix + UV map name: that map's MikkTSpace tangents (scene/svm_compiler.h kSvmTangentPrefix).
+_TANGENT_PREFIX = "\x02tangent:"
+
+
+def _edge_to_point(me, V, E, vals, comps, boolean):
+    """An edge attribute on the vertices, as Blender's domain interpolation that Cycles asks for
+    (blender/mesh.cpp: Edge read as Point): the mean of a vertex's edges (booleans: true if any
+    is), loose vertices zero."""
+    ev = _get(me.edges, "vertices", E, 2, np.int32).reshape(-1, 2)
+    v = vals.reshape(E, comps).astype(np.float64)
+    acc = np.zeros((V, comps))
+    cnt = np.zeros(V)
+    np.add.at(acc, ev[:, 0], v)
+    np.add.at(acc, ev[:, 1], v)
+    np.add.at(cnt, ev.ravel(), 1.0)
+    if boolean:
+        return (acc > 0.0).astype(np.float32).reshape(-1)
+    return (acc / np.maximum(cnt, 1.0)[:, None]).astype(np.float32).reshape(-1)
+
+
+def _tangent_uv_maps(tree, seen=None):
+    """UV maps whose tangents a node tree reads by name (Normal Map in tangent space, Tangent
+    along a UV map), through node groups."""
+    seen = set() if seen is None else seen
+    if tree is None or tree.name in seen:
+        return set()
+    seen.add(tree.name)
+    out = set()
+    for n in tree.nodes:
+        if n.type == "NORMAL_MAP" and n.space == "TANGENT" and n.uv_map:
+            out.add(n.uv_map)
+        elif n.type == "TANGENT" and n.direction_type == "UV_MAP" and n.uv_map:
+            out.add(n.uv_map)
+        elif n.type == "GROUP" and n.node_tree is not None:
+            out |= _tangent_uv_maps(n.node_tree, seen)
+    return out
+
+
+def _srgb_to_linear(c):
+    c = np.asarray(c, np.float64)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+_SURFACE_READS = {"UVMAP", "TEX_COORD", "ATTRIBUTE", "VERTEX_COLOR", "TEX_IMAGE", "NORMAL_MAP", "TANGENT"}
+
+
+def _reads_surface_data(mats):
+    """Whether a material may read UVs, colours or other attributes (top-level nodes and node
+    groups)."""
+    def walk(tree, seen):
+        if tree is None or tree.name in seen:
+            return False
+        seen.add(tree.name)
+        for n in tree.nodes:
+            if n.type in _SURFACE_READS:
+                return True
+            if n.type == "GROUP" and walk(n.node_tree, seen):
+                return True
+        return False
+    return any(m is not None and m.use_nodes and walk(m.node_tree, set()) for m in mats)
 
 
 def yfov(angle, width, height, sensor_fit):
@@ -67,6 +139,316 @@ def yfov(angle, width, height, sensor_fit):
     if width >= height:
         return 2.0 * math.atan(math.tan(angle * 0.5) / aspect) if sensor_fit != "VERTICAL" else angle
     return angle if sensor_fit != "HORIZONTAL" else 2.0 * math.atan(math.tan(angle * 0.5) / aspect)
+
+
+def ortho_height(cd, width, height):
+    """An orthographic camera's view height in scene units, as Cycles' blender_camera_viewplane:
+    Orthographic Scale spans the fitted side (Auto: the wider one)."""
+    horizontal = cd.sensor_fit == "HORIZONTAL" or (cd.sensor_fit == "AUTO" and width > height)
+    return cd.ortho_scale * height / width if horizontal else cd.ortho_scale
+
+
+# Blender's panorama_type -> kernel/types.h K_PANO_*.
+PANORAMA_TYPES = {"EQUIRECTANGULAR": 1, "FISHEYE_EQUIDISTANT": 2, "FISHEYE_EQUISOLID": 3, "MIRRORBALL": 4,
+                  "FISHEYE_LENS_POLYNOMIAL": 5, "EQUIANGULAR_CUBEMAP_FACE": 6, "CENTRAL_CYLINDRICAL": 7}
+
+
+def panorama(cd, width, height):
+    """A panoramic camera's settings in the kernel's terms (kernel/camera.h), computed as
+    Cycles' camera sync does; None for other cameras. width, height: the render size times
+    the pixel aspect, for the fisheyes' sensor fit."""
+    import math
+    if cd.type != "PANO":
+        return None
+    t = cd.panorama_type
+    rec = {"type": PANORAMA_TYPES.get(t, PANORAMA_TYPES["FISHEYE_EQUISOLID"]), "fov": cd.fisheye_fov,
+           "lens": cd.fisheye_lens, "k0": 0.0, "range": [0.0, 0.0, 0.0, 0.0],
+           "sensor_w": cd.sensor_width, "sensor_h": cd.sensor_height}
+    if t == "EQUIRECTANGULAR":
+        # longitude increases to the right, latitude upwards (phi = -longitude)
+        rec["range"] = [cd.longitude_min - cd.longitude_max, -cd.longitude_min,
+                        cd.latitude_min - cd.latitude_max, -cd.latitude_min + 0.5 * math.pi]
+    elif t == "CENTRAL_CYLINDRICAL":
+        r = cd.central_cylindrical_radius if cd.central_cylindrical_radius != 0.0 else 1.0
+        rec["range"] = [-cd.central_cylindrical_range_u_min, -cd.central_cylindrical_range_u_max,
+                        cd.central_cylindrical_range_v_min / r, cd.central_cylindrical_range_v_max / r]
+    elif t == "FISHEYE_LENS_POLYNOMIAL":
+        rec["k0"] = cd.fisheye_polynomial_k0
+        rec["range"] = [cd.fisheye_polynomial_k1, cd.fisheye_polynomial_k2, cd.fisheye_polynomial_k3,
+                        cd.fisheye_polynomial_k4]
+    if t in ("FISHEYE_EQUISOLID", "FISHEYE_LENS_POLYNOMIAL"):
+        # The sensor fitted to the image, as for a perspective camera.
+        if cd.sensor_fit == "AUTO":
+            horizontal, size = width > height, cd.sensor_width
+        elif cd.sensor_fit == "HORIZONTAL":
+            horizontal, size = True, cd.sensor_width
+        else:
+            horizontal, size = False, cd.sensor_height
+        if horizontal:
+            rec["sensor_w"], rec["sensor_h"] = size, size * height / width
+        else:
+            rec["sensor_w"], rec["sensor_h"] = size * width / height, size
+    return rec
+
+
+def camera_window(cd, width, height, shift_x=None):
+    """The image window of a shifted lens (kernel/types.h Camera::window) in units of the view's
+    half extents, as Cycles' blender_camera_viewplane moves its viewplane: a shift of 1 is the
+    fitted side's width. None when unshifted. width, height: the render size times the pixel
+    aspect. shift_x: a stereo view's own (stereo_shift_x)."""
+    if cd.type == "PANO":
+        return None
+    sx = cd.shift_x if shift_x is None else shift_x
+    horizontal = cd.sensor_fit == "HORIZONTAL" or (cd.sensor_fit == "AUTO" and width > height)
+    a = width / height
+    ox, oy = (2.0 * sx, 2.0 * cd.shift_y * a) if horizontal else (2.0 * sx / a, 2.0 * cd.shift_y)
+    if ox == 0.0 and oy == 0.0:
+        return None
+    return [-1.0 + ox, 1.0 + ox, -1.0 + oy, 1.0 + oy]
+
+
+def _flat(m):
+    return [float(m[i][j]) for i in range(4) for j in range(4)]
+
+
+def stereo_model_matrix(cam, is_left):
+    """A stereo eye's camera matrix, as Blender's camera_stereo3d_model_matrix (what
+    RenderEngine.camera_model_matrix gives Cycles), normalised."""
+    import math
+    from mathutils import Matrix
+    st = cam.data.stereo
+    io, conv, mode, pivot = st.interocular_distance, st.convergence_distance, st.convergence_mode, st.pivot
+    m = cam.matrix_world
+    if (pivot == "LEFT" and is_left) or (pivot == "RIGHT" and not is_left):
+        return m.normalized()
+    size = m.to_scale()
+    sizemat = Matrix.Diagonal((size[0], size[1], size[2], 1.0))
+    fac = 0.5 if pivot == "CENTER" else 1.0
+    fac_signed = fac if is_left else -fac
+    if mode == "TOE":
+        if pivot == "CENTER":
+            fac, fac_signed = -fac, -fac_signed
+        angle = math.atan(io * 0.5 / conv) / fac
+        c, s = math.cos(angle * fac_signed), math.sin(angle * fac_signed)
+        rot = Matrix.Identity(4)
+        rot[0][0], rot[0][2], rot[2][0], rot[2][2] = c, -s, s, c
+        if pivot == "CENTER":
+            toein = rot.copy()
+            toein[0][3] = io * fac_signed
+            out = m.normalized() @ toein @ sizemat
+        else:
+            t = Matrix.Identity(4)
+            t[0][3] = -io * fac_signed
+            out = m.normalized() @ rot @ t @ rot @ sizemat
+    else:   # OFFAXIS, PARALLEL: a sideways step only
+        out = m.normalized() @ Matrix.Translation((-io * fac_signed, 0.0, 0.0)) @ sizemat
+    return out.normalized()
+
+
+def stereo_shift_x(cd, is_left):
+    """A stereo eye's lens shift, as Blender's camera_stereo3d_shift_x: off-axis convergence
+    shifts each eye towards the convergence plane."""
+    st = cd.stereo
+    if st.convergence_mode != "OFFAXIS" or (st.pivot == "LEFT" and is_left) or (st.pivot == "RIGHT" and not is_left):
+        return cd.shift_x
+    fac = 0.5 if st.pivot == "CENTER" else 1.0
+    return cd.shift_x + (st.interocular_distance / cd.sensor_width) * (cd.lens / st.convergence_distance) * \
+        (fac if is_left else -fac)
+
+
+def render_views(scene):
+    """The views a render makes: [(name, eye, camera object)]; eye is "left" or "right" for
+    stereo 3D (Blender's left and right views), None for a multi-view camera found by its
+    suffix (BKE_camera_multiview_render); [] without multi-view."""
+    r = scene.render
+    cam = scene.camera
+    if not r.use_multiview or cam is None:
+        return []
+    if r.views_format == "STEREO_3D":
+        return [(v.name, v.name, cam) for v in r.views if v.use and v.name in ("left", "right")]
+    out = []
+    name = cam.name
+    for v in r.views:
+        if not v.use:
+            continue
+        best, ob = -1, cam
+        for w in r.views:
+            n = len(w.camera_suffix)
+            if n >= best and n <= len(name) and name.endswith(w.camera_suffix):
+                found = scene.objects.get(name[:len(name) - n] + v.camera_suffix)
+                if found is not None:
+                    best, ob = n, found
+        out.append((v.name, None, ob))
+    return out
+
+
+def spherical_stereo(scene, cam):
+    """Whether Cycles renders this camera's stereo per ray (BKE_camera_multiview_spherical_stereo
+    with an engine that supports it): stereo 3D, perspective or panoramic, Spherical Stereo on."""
+    r = scene.render
+    return (r.use_multiview and r.views_format == "STEREO_3D" and cam.data.type in ("PERSP", "PANO")
+            and cam.data.stereo.use_spherical_stereo)
+
+
+def camera_record(scene, cam, width, height, eye=None):
+    """The camera as the renderer takes it (scene/blend_data.h parse_camera_record), at the
+    current frame: matrix (row-major), vertical field of view, projection (panorama,
+    orthographic), clip planes, lens shift (window) and pixel aspect; eye: a stereo eye
+    ("left", "right"), by camera matrix and shift or, for spherical stereo, per ray. width,
+    height: the render size times the pixel aspect."""
+    cd = cam.data
+    m, shift_x = cam.matrix_world, None
+    rec = {"name": cam.name, "yfov": yfov(cd.angle, width, height, cd.sensor_fit)}
+    if eye is not None:
+        if spherical_stereo(scene, cam):
+            st = cd.stereo
+            rec["stereo"] = [(-0.5 if eye == "left" else 0.5) * st.interocular_distance,
+                             0.0 if st.convergence_mode == "PARALLEL" else st.convergence_distance,
+                             st.pole_merge_angle_from if st.use_pole_merge else 0.0,
+                             st.pole_merge_angle_to if st.use_pole_merge else 0.0]
+        else:
+            m = stereo_model_matrix(cam, eye == "left")
+            shift_x = stereo_shift_x(cd, eye == "left")
+    rec["matrix"] = _flat(m)
+    pano = panorama(cd, width, height)
+    if pano is not None:
+        rec["panorama"] = pano
+    elif cd.type == "ORTHO":
+        rec["ortho_height"] = ortho_height(cd, width, height)
+    rec["clip_start"], rec["clip_end"] = cd.clip_start, cd.clip_end
+    win = camera_window(cd, width, height, shift_x)
+    if win is not None:
+        rec["window"] = win
+    r = scene.render
+    if r.pixel_aspect_x != r.pixel_aspect_y:
+        rec["pixel_aspect"] = r.pixel_aspect_x / r.pixel_aspect_y
+    return rec
+
+
+def render_size(scene):
+    """The render size times the pixel aspect: Cycles frames the camera with the size
+    Blender renders at, the percentage applied and truncated (render_resolution_x)."""
+    r = scene.render
+    return (r.pixel_aspect_x * max(1, r.resolution_x * r.resolution_percentage // 100),
+            r.pixel_aspect_y * max(1, r.resolution_y * r.resolution_percentage // 100))
+
+
+def camera_records(scene, cam):
+    """The camera record at the current frame: with multi-view, the plain camera plus "views",
+    each view's own record."""
+    w, h = render_size(scene)
+    rec = camera_record(scene, cam, w, h)
+    views = render_views(scene)
+    if views:
+        rec["views"] = {name: camera_record(scene, ob, w, h, eye) for name, eye, ob in views}
+    return rec
+
+
+def _relative_motion(c, t, fov_scale):
+    """The camera at time t relative to c (both normalised camera matrices), in c's own axes:
+    rotation quaternion (x, y, z, w, w >= 0) and translation with the field of view's scale."""
+    r = c.to_3x3().transposed() @ t.to_3x3()
+    q = r.to_quaternion()
+    if q.w < 0.0:
+        q.negate()
+    d = c.to_3x3().transposed() @ (t.translation - c.translation)
+    return [q.x, q.y, q.z, q.w], [d.x, d.y, d.z, fov_scale]
+
+
+def shutter_times(scene):
+    """(frame of the camera's centre, shutter open, close) as Cycles' sync_motion: the shutter
+    is Shutter frames long, centred on the frame, or starting or ending there."""
+    r = scene.render
+    frame = scene.frame_current + scene.frame_subframe
+    half = 0.5 * r.motion_blur_shutter
+    centre = frame + {"START": half, "END": -half}.get(r.motion_blur_position, 0.0)
+    return centre, centre - half, centre + half
+
+
+def set_frame(frame_set, t):
+    import math
+    f = math.floor(t)
+    frame_set(int(f), t - f)
+
+
+def camera_motion(depsgraph, rec, frame_set, times, warn=print):
+    """Adds Cycles' camera motion blur to the camera record `rec` made at the shutter's centre:
+    the camera (and each view's) at shutter open and close, the field of view's scale for a
+    perspective camera, the rolling shutter and the shutter curve. frame_set(frame, subframe)
+    evaluates the scene at another time (the engine's, or Scene.frame_set); the caller puts
+    the frame back. times: shutter_times before the scene moved to the shutter's centre. Objects'
+    motion is export_geometry's."""
+    import math
+    from mathutils import Matrix
+    scene = depsgraph.scene
+    r = scene.render
+    centre, t_open, t_close = times
+    w, h = render_size(scene)
+    names = [rec["name"]] + [v["name"] for v in rec.get("views", {}).values()]
+
+    def state():
+        cams = {}
+        for name in set(names):
+            ob = scene.objects[name].evaluated_get(depsgraph)
+            cams[name] = ob
+        recs = {"": camera_record(scene, cams[rec["name"]], w, h)}
+        for vname, eye, ob in render_views(scene):
+            recs[vname] = camera_record(scene, ob.evaluated_get(depsgraph), w, h, eye)
+        return recs
+
+    cam_ob = scene.objects[rec["name"]]
+    n_steps = object_motion_steps(cam_ob, cam_ob)
+    rels = [2.0 * j / (n_steps - 1) - 1.0 for j in range(n_steps)] if n_steps > 3 else []
+    if n_steps == 0:   # the camera's Motion Blur off: it stands still, objects still blur
+        pre = post = state()
+        sampled = {}
+    else:
+        set_frame(frame_set, t_open)
+        pre = state()
+        set_frame(frame_set, t_close)
+        post = state()
+        sampled = {}
+        for rel in rels:
+            if rel in (-1.0, 0.0, 1.0):
+                continue
+            set_frame(frame_set, centre + rel * 0.5 * (t_close - t_open))
+            sampled[rel] = state()
+    curve = r.motion_blur_shutter_curve
+    curve.initialize()
+    samples = [curve.evaluate(curve.curves[0], i / 255.0) for i in range(256)]
+    cs = scene.cycles
+
+    def add(target, key):
+        def mat(x):
+            return Matrix([x["matrix"][i * 4:i * 4 + 4] for i in range(4)]).normalized()
+        c = mat(target)
+        persp = "panorama" not in target and "ortho_height" not in target
+        th = math.tan(0.5 * target["yfov"])
+        mo = {}
+        if n_steps == 0:
+            pre_k, post_k = target, target
+        else:
+            pre_k, post_k = pre[key], post[key]
+        for side, other in (("pre", pre_k), ("post", post_k)):
+            k = math.tan(0.5 * other["yfov"]) / th if persp else 1.0
+            mo["q_" + side], mo["t_" + side] = _relative_motion(c, mat(other), k)
+        if rels:   # Steps past one: every step, open to close (Cycles' camera motion array)
+            steps = []
+            for rel in rels:
+                other = pre_k if rel == -1.0 else post_k if rel == 1.0 else target if rel == 0.0 else sampled[rel][key]
+                k = math.tan(0.5 * other["yfov"]) / th if persp else 1.0
+                q, t = _relative_motion(c, mat(other), k)
+                steps.append({"q": q, "t": t})
+            mo["steps"] = steps
+        mo["rolling"] = cs.rolling_shutter_type == "TOP"
+        mo["rolling_duration"] = cs.rolling_shutter_duration
+        if any(abs(v - 1.0) > 1e-6 for v in samples):
+            mo["shutter_curve"] = samples
+        target["motion"] = mo
+
+    add(rec, "")
+    for vname, v in rec.get("views", {}).items():
+        add(v, vname)
 
 
 class _Blob:
@@ -190,14 +572,16 @@ class MeshFiles:
 
 
 class _Exporter:
-    def __init__(self, depsgraph, blob, warn, files=None):
+    def __init__(self, depsgraph, blob, warn, files=None, dicing=None):
         self.dg = depsgraph
+        self.dicing = dicing  # dicing_record; None: made for the first adaptive object
         self.blob = blob
         self.warn = warn
         self.files = files
         self.materials, self.material_index = [], {}
         self.meshes, self.mesh_index = [], {}
         self.reads_attributes = {}
+        self.reads_generated = {}
 
     def material(self, mat):
         if mat is None:
@@ -206,7 +590,9 @@ class _Exporter:
         if i is None:
             i = self.material_index[mat.name] = len(self.materials)
             self.materials.append({"name": mat.name, "color": list(mat.diffuse_color),
-                                   "metallic": mat.metallic, "roughness": mat.roughness})
+                                   "metallic": mat.metallic, "roughness": mat.roughness,
+                                   # Material Index and Cryptomatte (Cycles' shader pass_id, cryptomatte_id)
+                                   "pass_index": mat.pass_index, "crypto": passes.crypto_id(mat.name)})
         return i
 
     def wants_attributes(self, mats):
@@ -220,6 +606,47 @@ class _Exporter:
                 return True
         return False
 
+    def wants_generated(self, mats):
+        for m in mats:
+            if m is None or not m.use_nodes:
+                continue
+            r = self.reads_generated.get(m.name)
+            if r is None:
+                r = self.reads_generated[m.name] = tree_reads_generated(m.node_tree)
+            if r:
+                return True
+        return False
+
+    def orco(self, ob, me, mats):
+        """Cycles' Generated coordinates come from Blender's ORCO layer: the vertex positions
+        before shape keys and modifiers, carried through the modifier stack (blender/mesh.cpp,
+        CD_ORCO; the Texture Mesh's when set). For a deformed mesh whose materials read
+        Generated: the evaluated mesh's rest_position attribute (Blender's copy of the same,
+        with the object's Add Rest Position on), else the original vertices when the vertex count
+        is unchanged; else None with a warning. None when nothing deforms the mesh."""
+        if ob is None or ob.type != "MESH" or not self.wants_generated(mats):
+            return None
+        orig = ob.original
+        render = self.dg.mode == "RENDER"
+        mods = [md for md in orig.modifiers if (md.show_render if render else md.show_viewport)]
+        keys = getattr(orig.data, "shape_keys", None)
+        if keys is None and all(md.type == "SUBSURF" for md in mods):
+            return None  # subdividing the undeformed cage: the positions are the ORCO
+        V = len(me.vertices)
+        rest = me.attributes.get("rest_position")
+        if rest is not None and rest.domain == "POINT" and rest.data_type == "FLOAT_VECTOR" and len(rest.data) == V:
+            return _get(rest.data, "vector", V, 3)
+        base = orig.data
+        tex = base.texco_mesh
+        if tex is not None and len(tex.vertices) == len(base.vertices):   # BKE_mesh_orco_verts_get
+            base = tex
+        if len(base.vertices) == V:
+            return _get(base.vertices, "co", V, 3)
+        self.warn(f"mesh {ob.name}: its modifiers change the vertex count, so Generated texture coordinates "
+                  "follow the deformed surface (Cycles uses the undeformed one); turn on the object's "
+                  "Add Rest Position to match")
+        return None
+
     def mesh(self, ob):
         """Index of the evaluated object's mesh, exported at first use; None if it has none."""
         data = ob.data
@@ -232,19 +659,23 @@ class _Exporter:
         i = self.mesh_index.get(key)
         if i is not None:
             return i
-        if ob.type == "CURVES":
-            rec = self.write_curves(data, data.name, mats)
+        if ob.type in {"CURVES", "POINTCLOUD"}:
+            rec = (self.write_curves if ob.type == "CURVES" else self.write_points)(data, data.name, mats)
             if rec is None:
                 self.mesh_index[key] = -1
                 return -1
             self.meshes.append(rec)
             i = self.mesh_index[key] = len(self.meshes) - 1
             return i
+        viewport = self.dg.mode == "VIEWPORT"
+        md = adaptive_subsurf(ob, viewport)
+        if md is not None:
+            return self._adaptive_mesh(ob, md, key, mats, viewport)
         fk = MeshFiles.key(ob, mats, self.wants_attributes(mats)) if self.files is not None else None
         if fk is not None:
             return self._mesh_file(ob, key, fk, mats)
         if ob.type == "MESH":
-            me, temp = data, False
+            me, temp = evaluated_mesh(ob, self.dg.mode == "VIEWPORT")
         else:
             try:
                 me = ob.to_mesh()
@@ -252,7 +683,8 @@ class _Exporter:
                 me = None
             temp = True
         try:
-            rec = self.write_mesh(me, data.name, mats) if me is not None and len(me.polygons) else None
+            rec = (self.write_mesh(me, data.name, mats, self.orco(ob, me, mats))
+                   if me is not None and len(me.polygons) else None)
         finally:
             if temp:
                 ob.to_mesh_clear()
@@ -263,23 +695,62 @@ class _Exporter:
         i = self.mesh_index[key] = len(self.meshes) - 1
         return i
 
+    def _adaptive_mesh(self, ob, md, key, mats, viewport):
+        """An object with Adaptive Subdivision (Cycles' create_subd_mesh): its cage with the
+        subdivision settings, diced by the renderer (subd/subd.cpp); without OpenSubdiv in the
+        renderer, Blender's own subdivision at one level from the dicing rate, warned."""
+        scene = self.dg.scene_eval
+        settings = subd_settings(scene, md, viewport)
+        if self.dicing is None:
+            self.dicing = dicing_record(self.dg) or {}
+        try:
+            cage = mesh_at_level(ob, self.dg, 0)
+        except RuntimeError:
+            cage = None
+        if cage is None or not len(cage.polygons):
+            ob.to_mesh_clear()
+            self.mesh_index[key] = -1
+            return -1
+        try:
+            if renderer_features().get("opensubdiv", True) or settings["type"] == "LINEAR":
+                subd = dict(settings, objecttoworld=_flat(ob.matrix_world))
+                rec = self.write_mesh(cage, ob.data.name, mats, self.orco(ob, cage, mats), subd=subd)
+            else:
+                level = uniform_level(ob, cage, settings, self.dicing or None)
+                ob.to_mesh_clear()
+                cage = None
+                self.warn(f"mesh {ob.name}: this Parhelion build has no OpenSubdiv, so Adaptive Subdivision is "
+                          f"approximated by uniform subdivision at level {level} (Cycles dices to the "
+                          "Dicing Rate per edge)")
+                me = mesh_at_level(ob, self.dg, level)
+                rec = self.write_mesh(me, ob.data.name, mats, self.orco(ob, me, mats))
+        finally:
+            ob.to_mesh_clear()
+        self.meshes.append(rec)
+        i = self.mesh_index[key] = len(self.meshes) - 1
+        return i
+
     def _mesh_file(self, ob, key, fk, mats):
         files = self.files
         entry = files.entries.get(fk)
         if entry is None:
-            me = ob.data
-            if not len(me.polygons):
-                self.mesh_index[key] = -1
-                return -1
-            files.serial += 1
-            name = f"meshes/m{files.serial}.bin"
-            (files.dir / "meshes").mkdir(parents=True, exist_ok=True)
-            blob, self.blob = self.blob, _Blob(files.dir / name)
+            me, temp = evaluated_mesh(ob, self.dg.mode == "VIEWPORT")
             try:
-                rec = self.write_mesh(me, me.name, mats)
+                if not len(me.polygons):
+                    self.mesh_index[key] = -1
+                    return -1
+                files.serial += 1
+                name = f"meshes/m{files.serial}.bin"
+                (files.dir / "meshes").mkdir(parents=True, exist_ok=True)
+                blob, self.blob = self.blob, _Blob(files.dir / name)
+                try:
+                    rec = self.write_mesh(me, ob.data.name, mats, self.orco(ob, me, mats))
+                finally:
+                    self.blob.close()
+                    self.blob = blob
             finally:
-                self.blob.close()
-                self.blob = blob
+                if temp:
+                    ob.to_mesh_clear()
             rec["file"] = name
             entry = files.entries[fk] = (name, {k: v for k, v in rec.items() if k != "materials"})
             files.written += 1
@@ -290,6 +761,34 @@ class _Exporter:
         self.meshes.append(rec)
         i = self.mesh_index[key] = len(self.meshes) - 1
         return i
+
+    def _subd_record(self, me, settings):
+        """The cage's subdivision data (scene/blend_data.cpp tessellate_mesh): face sizes and
+        smooth flags, creases (Use Creases), UV map names (smooth face-varying) and settings."""
+        b = self.blob
+        F, E, V = len(me.polygons), len(me.edges), len(me.vertices)
+        rec = {k: v for k, v in settings.items() if k != "use_creases"}
+        rec["face_sizes"] = b.add(_get(me.polygons, "loop_total", F, 1, np.int32))
+        smooth = _get(me.polygons, "use_smooth", F, 1, bool).astype(np.uint32)
+        rec["face_smooth"] = b.add(smooth)
+        rec["uv_maps"] = [u.name for u in me.uv_layers]
+        if settings.get("use_creases"):
+            ce = me.attributes.get("crease_edge")
+            if ce is not None and ce.domain == "EDGE" and E:
+                w = _get(ce.data, "value", E, 1).reshape(-1)
+                sel = np.nonzero(w)[0]
+                if len(sel):
+                    ev = _get(me.edges, "vertices", E, 2, np.int32).reshape(-1, 2)[sel]
+                    rec["edge_creases"] = {"count": int(len(sel)), "verts": b.add(ev.astype(np.uint32)),
+                                           "weights": b.add(w[sel].astype(np.float32))}
+            cv = me.attributes.get("crease_vert")
+            if cv is not None and cv.domain == "POINT" and V:
+                w = _get(cv.data, "value", V, 1).reshape(-1)
+                sel = np.nonzero(w)[0]
+                if len(sel):
+                    rec["vert_creases"] = {"count": int(len(sel)), "verts": b.add(sel.astype(np.uint32)),
+                                           "weights": b.add(w[sel].astype(np.float32))}
+        return rec
 
     def write_box(self, name, lo, hi, mat):
         """A box mesh with one material (a volume's boundary); returns its index."""
@@ -322,10 +821,7 @@ class _Exporter:
         if K == 0 or N == 0:
             return None
         attrs = cv.attributes
-        pos = _get(attrs["position"].data, "vector", K, 3)
-        ra = attrs.get("radius")
-        rad = (_get(ra.data, "value", K, 1) if ra is not None and ra.domain == "POINT" and ra.data_type == "FLOAT"
-               else np.full(K, 0.005, np.float32))
+        pos, rad = _curve_keys(cv)
         first = _get(cv.curves, "first_point_index", N, 1, np.int32).astype(np.uint32)
         mi = attrs.get("material_index")
         cmat = (_get(mi.data, "value", N, 1, np.int32) if mi is not None and mi.domain == "CURVE"
@@ -333,18 +829,270 @@ class _Exporter:
         cmat = np.clip(cmat, 0, max(len(mats) - 1, 0)).astype(np.uint32)
         ct = attrs.get("curve_type")
         types = _get(ct.data, "value", N, 1, np.int32) if ct is not None and ct.domain == "CURVE" else np.zeros(N, np.int32)
-        linear = bool(N) and bool(np.all(types == 1))  # POLY
+        # Cycles (blender/curves.cpp): the first curve's type decides; poly makes the whole
+        # object linear 3D curves, whatever the scene's curve shape.
+        linear = bool(N) and int(types[0]) == 1  # POLY
         if np.any((types == 2) | (types == 3)):
             self.warn(f"curves {name}: Bezier or NURBS curves rendered through their control points as Catmull-Rom")
         cs = self.dg.scene_eval.cycles_curves if hasattr(self.dg.scene_eval, "cycles_curves") else None
-        shape = cs.shape if cs is not None else "RIBBONS"
-        rnd = (_hash_uint(np.arange(N, dtype=np.uint32)).astype(np.float64) * (1.0 / 0xFFFFFFFF)).astype(np.float32)
-        return {"name": name, "kind": "curves", "keys": K, "curves": N,
-                "positions": b.add(pos), "radius": b.add(rad.astype(np.float32, copy=False)),
-                "curve_first": b.add(first), "curve_materials": b.add(cmat), "random": b.add(rnd),
-                "shape": shape, "linear": linear, "materials": [self.material(m) for m in mats]}
+        shape = "THICK" if linear else (cs.shape if cs is not None else "RIBBONS")
+        # Cycles' hash_uint2_to_float(curve, 0) (measured against Cycles 5.3 on 16 curves).
+        rnd = (_hash_uint(np.arange(N, dtype=np.uint32), 0).astype(np.float64) * (1.0 / 0xFFFFFFFF)).astype(np.float32)
+        rec = {"name": name, "kind": "curves", "keys": K, "curves": N,
+               "positions": b.add(pos), "radius": b.add(rad.astype(np.float32, copy=False)),
+               "curve_first": b.add(first), "curve_materials": b.add(cmat), "random": b.add(rnd),
+               "shape": shape, "linear": linear, "materials": [self.material(m) for m in mats]}
+        # Blender's curve normals, for the Huang hair model's elliptical cross-section (Cycles
+        # exports them only when a shader asks, blender/curves.cpp).
+        if any(m is not None and m.use_nodes and tree_needs_curve_normals(m.node_tree) for m in mats):
+            def curve_attr(nm, comps, default, dtype):
+                a = attrs.get(nm)
+                if a is None or a.domain != "CURVE":
+                    return np.full(N, default, dtype)
+                return _get(a.data, "value", N, comps, dtype)
+            cyc = curve_attr("cyclic", 1, False, np.bool_)
+            res = curve_attr("resolution", 1, 12, np.int32)
+            mode = curve_attr("normal_mode", 1, 0, np.int32)
+            ta = attrs.get("tilt")
+            tilt = _get(ta.data, "value", K, 1) if ta is not None and ta.domain == "POINT" else None
+            na = attrs.get("custom_normal")
+            custom = _get(na.data, "vector", K, 3) if na is not None and na.domain == "POINT" else None
+            rec["normals"] = b.add(curve_normals(pos, first, cyc, res, mode, types == 1, tilt, custom))
+        # Attributes (Cycles' attr_create_generic, blender/curves.cpp): point and curve domains;
+        # the first 2D vector on curves is the default UV map (Surface UV of hair on a mesh);
+        # velocity makes motion blur (_object_motion), not an attribute.
+        rec["attributes"], rec["uv_render"], rec["color_render"] = [], "", ""
+        if self.wants_attributes(mats) or _reads_surface_data(mats):
+            counts = {"POINT": K, "CURVE": N}
+            for a in attrs:
+                if (a.name.startswith(".") or a.name in _SKIP_ATTRIBUTES or a.name in ("radius", "velocity")
+                        or a.domain not in counts):
+                    continue
+                t = _ATTRIBUTE_TYPES.get(a.data_type)
+                n = counts[a.domain]
+                if t is None or len(a.data) != n:
+                    continue
+                vals = _get(a.data, t[2], n, t[1], _ATTRIBUTE_DTYPES.get(a.data_type, np.float32))
+                rec["attributes"].append({"name": a.name, "type": t[0], "domain": a.domain, "comps": t[1],
+                                          "data": b.add(vals.astype(np.float32, copy=False))})
+                if not rec["uv_render"] and a.data_type == "FLOAT2" and a.domain == "CURVE":
+                    rec["uv_render"] = a.name
+            ca = getattr(cv, "color_attributes", None)
+            if ca is not None and 0 <= getattr(ca, "render_color_index", -1) < len(ca):
+                rec["color_render"] = ca[ca.render_color_index].name
+        return rec
 
-    def write_mesh(self, me, name, mats):
+    def write_points(self, pc, name, mats):
+        """A point cloud as Cycles syncs it (blender/pointcloud.cpp export_pointcloud): spheres
+        at the positions with the radius attribute (0.01 without one), every point in the first
+        material slot, and the point attributes."""
+        b = self.blob
+        attrs = pc.attributes
+        pa = attrs.get("position")
+        N = len(pa.data) if pa is not None else 0
+        if N == 0:
+            return None
+        if str(getattr(pc, "type", "")).upper() in {"GSPLAT", "GAUSSIAN_SPLAT", "GSPLATS"}:
+            self.warn(f"point cloud {name}: Gaussian splats are rendered as spheres (Cycles renders splats)")
+        pos = _get(pa.data, "vector", N, 3)
+        ra = attrs.get("radius")
+        rad = (_get(ra.data, "value", N, 1) if ra is not None and ra.domain == "POINT" and ra.data_type == "FLOAT"
+               else np.full(N, 0.01, np.float32))
+        rec = {"name": name, "kind": "points", "points": N, "positions": b.add(pos), "radius": b.add(rad),
+               "materials": [self.material(m) for m in mats[:1]], "color_render": "", "attributes": []}
+        if len(mats) > 1 and attrs.get("material_index") is not None:
+            self.warn(f"point cloud {name}: every point uses the first material slot, as in Cycles")
+        if self.wants_attributes(mats):
+            for a in attrs:
+                if a.name.startswith(".") or a.name in _SKIP_ATTRIBUTES or a.name == "radius" or a.domain != "POINT":
+                    continue
+                t = _ATTRIBUTE_TYPES.get(a.data_type)
+                if t is None or len(a.data) != N:
+                    continue
+                vals = _get(a.data, t[2], N, t[1], _ATTRIBUTE_DTYPES.get(a.data_type, np.float32))
+                rec["attributes"].append({"name": a.name, "type": t[0], "domain": "POINT", "comps": t[1],
+                                          "data": b.add(vals.astype(np.float32, copy=False))})
+            ca = getattr(pc, "color_attributes", None)
+            if ca is not None and 0 <= getattr(ca, "render_color_index", -1) < len(ca):
+                rec["color_render"] = ca[ca.render_color_index].name
+        return rec
+
+    def particle_hair(self, ob):
+        """Index of the evaluated object's particle hair (its hair systems drawn as paths, as one
+        curves record), exported at first use; -1 when it has none."""
+        key = ("particle hair", ob.name)
+        i = self.mesh_index.get(key)
+        if i is None:
+            rec = self.write_particle_hair(ob)
+            if rec is not None:
+                self.meshes.append(rec)
+            i = self.mesh_index[key] = len(self.meshes) - 1 if rec is not None else -1
+        return i
+
+    def particle_hair_systems(self, ob):
+        """The hair systems Cycles renders as curves (blender/curves.cpp
+        object_has_particle_hair): Hair type, rendered as Path, their modifier enabled for render
+        (final) or the viewport; none in particle-edit or edit mode."""
+        if getattr(ob, "mode", "OBJECT") in {"PARTICLE_EDIT", "EDIT"}:
+            return []
+        render = self.dg.mode == "RENDER"
+        out = []
+        for md in getattr(ob, "modifiers", ()):
+            if md.type != "PARTICLE_SYSTEM" or not (md.show_render if render else md.show_viewport):
+                continue
+            st = md.particle_system.settings
+            if st.type == "HAIR" and st.render_type == "PATH":
+                out.append(md.particle_system)
+        return out
+
+    def write_particle_hair(self, ob):
+        """Cycles' particle hair sync (blender/curves.cpp ObtainCacheParticleData and
+        ExportCurveSegments, Blender 5.3.1): each system of particle_hair_systems, its strands
+        from Blender's path cache (co_hair: (2^steps) + 1 keys, the render or viewport steps,
+        more for spiral kink, every key kept), children instead of parents when there are
+        children (in the viewport, Display Amount of them), in object space; radius by the
+        strand's length so far (shape, root and tip times half the radius scale, 0 at a closed
+        tip); the system's material slot. All systems of the object make one curves record,
+        its curves numbered on for Curves Info Random, as Cycles' one Hair geometry. Not
+        exported (warned): the per-strand UV, vertex colour and Generated attributes Cycles
+        takes from the emitter."""
+        k = self.particle_hair_keys(ob)
+        if k is None:
+            return None
+        P, R, counts, cmat, mats = k
+        used = sorted({int(c) for c in np.unique(cmat)})
+        used_mats = [mats[i] for i in used if i < len(mats)]
+        K, N = len(P), len(counts)
+        first = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.uint32)
+        cs = self.dg.scene_eval.cycles_curves if hasattr(self.dg.scene_eval, "cycles_curves") else None
+        rnd = (_hash_uint(np.arange(N, dtype=np.uint32), 0).astype(np.float64) * (1.0 / 0xFFFFFFFF)).astype(np.float32)
+        b = self.blob
+        rec = {"name": ob.name + " particle hair", "kind": "curves", "keys": K, "curves": N,
+               "positions": b.add(P), "radius": b.add(R),
+               "curve_first": b.add(first), "curve_materials": b.add(cmat), "random": b.add(rnd),
+               "shape": cs.shape if cs is not None else "RIBBONS", "linear": False,
+               "materials": [self.material(m) for m in mats], "attributes": [], "uv_render": "",
+               "color_render": ""}
+        me = ob.data if ob.type == "MESH" else None
+        if me is None:
+            return rec
+        if self.wants_generated(used_mats):
+            # Generated: each strand's first key in the emitter's texture space.
+            rec["texspace_location"] = list(me.texspace_location)
+            rec["texspace_size"] = list(me.texspace_size)
+            rec["attributes"].append({"name": ".parhelion_orco", "type": "FLOAT_VECTOR", "domain": "CURVE",
+                                      "comps": 3, "data": b.add(np.ascontiguousarray(P[first], np.float32))})
+        if self.wants_attributes(used_mats) or _reads_surface_data(used_mats):
+            self._particle_hair_emitter_attributes(ob, me, N, rec)
+        return rec
+
+    def _particle_hair_emitter_attributes(self, ob, me, N, rec):
+        """Cycles' ObtainCacheParticleUV and ObtainCacheParticleVcol: per strand, every UV map
+        (the active render one is the default) and every byte colour on corners (sRGB decoded)
+        of the emitter where the strand grows, in particle_hair_keys' strand order."""
+        render = self.dg.mode == "RENDER"
+        uv_names = [u.name for u in me.uv_layers]
+        default_uv = next((u.name for u in me.uv_layers if u.active_render), "")
+        vcols = [a.name for a in me.color_attributes if a.data_type == "BYTE_COLOR" and a.domain == "CORNER"]
+        if not uv_names and not vcols:
+            return
+        mods = {md.particle_system.name: md for md in ob.modifiers if md.type == "PARTICLE_SYSTEM"}
+        uvs = [[] for _ in uv_names]
+        cols = [[] for _ in vcols]
+        for ps in self.particle_hair_systems(ob):
+            md = mods.get(ps.name)
+            st = ps.settings
+            parents, children = len(ps.particles), len(ps.child_particles)
+            if not render:
+                children = int(float(children) * st.display_percentage / 100.0)
+            start = parents if st.child_type != "NONE" and children else 0
+            if parents + children - start <= 0 or md is None:
+                continue
+            for pa_no in range(start, parents + children):
+                # Cycles passes the strand's particle, or the first for children.
+                pa = ps.particles[pa_no if pa_no < parents else 0] if parents else None
+                for j in range(len(uv_names)):
+                    uvs[j].append(tuple(ps.uv_on_emitter(md, pa, particle_no=pa_no, uv_no=j)) if pa else (0.0, 0.0))
+                for j in range(len(vcols)):
+                    c = tuple(ps.mcol_on_emitter(md, pa, particle_no=pa_no, vcol_no=j)) if pa else (0.0, 0.0, 0.0)
+                    cols[j].append(c)
+        b = self.blob
+        for name, vals in zip(uv_names, uvs):
+            if len(vals) != N:
+                continue
+            rec["attributes"].append({"name": name, "type": "FLOAT2", "domain": "CURVE", "comps": 2,
+                                      "data": b.add(np.array(vals, np.float32))})
+            if name == default_uv:
+                rec["uv_render"] = name
+        for name, vals in zip(vcols, cols):
+            if len(vals) != N:
+                continue
+            rgb = _srgb_to_linear(np.array(vals, np.float64)[:, :3])
+            rgba = np.concatenate([rgb, np.ones((N, 1))], axis=1).astype(np.float32)
+            rec["attributes"].append({"name": name, "type": "FLOAT_COLOR", "domain": "CURVE", "comps": 4,
+                                      "data": b.add(rgba)})
+        ca = me.color_attributes
+        if 0 <= ca.render_color_index < len(ca) and ca[ca.render_color_index].name in vcols:
+            rec["color_render"] = ca[ca.render_color_index].name
+
+    def particle_hair_keys(self, ob):
+        """The particle hair of write_particle_hair at the current frame: (keys (K, 3), radii,
+        keys per strand, material slot per strand, material slots), float32 keys and radii in
+        object space; None without strands."""
+        render = self.dg.mode == "RENDER"
+        mats = [s.material for s in ob.material_slots]
+        if not mats and hasattr(ob.data, "materials"):
+            mats = list(ob.data.materials)
+        im = np.array(ob.matrix_world.inverted(), np.float64)
+        pos, rad, counts, cmat = [], [], [], []
+        for ps in self.particle_hair_systems(ob):
+            st = ps.settings
+            parents, children = len(ps.particles), len(ps.child_particles)
+            if not render:
+                children = int(float(children) * st.display_percentage / 100.0)
+            start = parents if st.child_type != "NONE" and children else 0
+            n = parents + children - start
+            if n <= 0:
+                continue
+            steps = (1 << (st.render_step if render else st.display_step)) + 1
+            if st.kink == "SPIRAL":
+                steps += st.kink_extra_steps
+            co = np.empty((n, steps, 3), np.float64)
+            hair = ps.co_hair
+            for i in range(n):
+                row = co[i]
+                for k in range(steps):
+                    c = hair(ob, particle_no=start + i, step=k)
+                    # BKE_particle_co_hair writes nothing past the strand's cached segments;
+                    # Cycles passes the previous point in, so the strand stops there. Python
+                    # gets zeros instead.
+                    row[k] = row[k - 1] if k > 0 and c[0] == 0.0 and c[1] == 0.0 and c[2] == 0.0 else c
+            co = co @ im[:3, :3].T + im[:3, 3]
+            seg = np.linalg.norm(np.diff(co, axis=1), axis=2)            # (n, steps - 1)
+            t = np.concatenate([np.zeros((n, 1)), np.cumsum(seg, axis=1)], axis=1)
+            length = t[:, -1:]
+            # shaperadius(shape, root, tip, time), time = length so far / curve length
+            x = 1.0 - np.divide(t, length, out=np.zeros_like(t), where=length > 0)
+            sh = st.shape
+            if sh < 0.0:
+                x = x ** (1.0 + sh)
+            elif sh > 0.0:
+                x = x ** (1.0 / (1.0 - sh))
+            half = st.radius_scale * 0.5          # Cycles: Radius Scale is a diameter
+            root, tip = half * st.root_radius, half * st.tip_radius
+            r = x * (root - tip) + tip
+            if st.use_close_tip:
+                r[:, -1] = 0.0
+            pos.append(co.reshape(-1, 3))
+            rad.append(r.reshape(-1))
+            counts.append(np.full(n, steps, np.int64))
+            cmat.append(np.full(n, min(max(st.material - 1, 0), max(len(mats) - 1, 0)), np.uint32))
+        if not counts:
+            return None
+        return (np.concatenate(pos).astype(np.float32), np.concatenate(rad).astype(np.float32),
+                np.concatenate(counts), np.concatenate(cmat), mats)
+
+    def write_mesh(self, me, name, mats, orco=None, subd=None):
         b = self.blob
         V, C, F = len(me.vertices), len(me.loops), len(me.polygons)
         tris = me.loop_triangles
@@ -361,9 +1109,17 @@ class _Exporter:
                "uv": None, "tangents": None, "tangent_signs": None,
                "texspace_location": list(me.texspace_location), "texspace_size": list(me.texspace_size),
                "color_render": "", "attributes": []}
+        if subd is None and me.normals_domain == "CORNER" and \
+                any(m is not None and m.displacement_method != "BUMP" for m in mats):
+            # True displacement keeps sharp edges' corner normals and gives flat
+            # faces their new face normal (scene/displace.cpp; Cycles' smooth flags).
+            rec["face_smooth"] = b.add(_get(me.polygons, "use_smooth", F, 1, bool).astype(np.uint32))
         uv = next((u for u in me.uv_layers if u.active_render), None)
+        if subd is not None:
+            rec["subd"] = self._subd_record(me, subd)
         if uv is not None:
             rec["uv"] = {"name": uv.name, "data": b.add(_get(uv.uv, "vector", C, 2))}
+        if uv is not None and subd is None:  # diced meshes get their tangents in the renderer
             try:
                 me.calc_tangents(uvmap=uv.name)
             except RuntimeError as e:  # n-gons: the loader makes per-vertex tangents
@@ -372,11 +1128,31 @@ class _Exporter:
                 rec["tangents"] = b.add(_get(me.loops, "tangent", C, 3))
                 rec["tangent_signs"] = b.add(_get(me.loops, "bitangent_sign", C, 1))
                 me.free_tangents()
+        if subd is None:
+            # MikkTSpace tangents of the other UV maps the materials name (Cycles' mikk_compute_tangents
+            # per map; the renderer's per-vertex tangents only when Blender cannot make them).
+            names = set()
+            for m in mats:
+                if m is not None and m.use_nodes:
+                    names |= _tangent_uv_maps(m.node_tree)
+            for uvn in sorted(names):
+                if (uv is not None and uvn == uv.name) or uvn not in me.uv_layers:
+                    continue
+                try:
+                    me.calc_tangents(uvmap=uvn)
+                except RuntimeError:
+                    continue
+                tg = np.concatenate([_get(me.loops, "tangent", C, 3).reshape(C, 3),
+                                     _get(me.loops, "bitangent_sign", C, 1).reshape(C, 1)], axis=1)
+                me.free_tangents()
+                rec["attributes"].append({"name": _TANGENT_PREFIX + uvn, "type": "FLOAT4", "domain": "CORNER",
+                                          "comps": 4, "data": b.add(np.ascontiguousarray(tg, np.float32))})
         ca = me.color_attributes
         if 0 <= ca.render_color_index < len(ca):
             rec["color_render"] = ca[ca.render_color_index].name
         if self.wants_attributes(mats):
-            counts = {"POINT": V, "CORNER": C, "FACE": F}
+            E = len(me.edges)
+            counts = {"POINT": V, "CORNER": C, "FACE": F, "EDGE": E}
             for a in me.attributes:
                 if a.name.startswith(".") or a.name in _SKIP_ATTRIBUTES:
                     continue
@@ -387,7 +1163,10 @@ class _Exporter:
                 if len(a.data) != n:
                     continue
                 vals = _get(a.data, t[2], n, t[1], _ATTRIBUTE_DTYPES.get(a.data_type, np.float32))
-                rec["attributes"].append({"name": a.name, "type": t[0], "domain": a.domain, "comps": t[1],
+                domain = a.domain
+                if domain == "EDGE":
+                    vals, domain = _edge_to_point(me, V, E, vals, t[1], a.data_type == "BOOLEAN"), "POINT"
+                rec["attributes"].append({"name": a.name, "type": t[0], "domain": domain, "comps": t[1],
                                           "data": b.add(vals.astype(np.float32, copy=False))})
             extras = set()
             for m in mats:
@@ -403,16 +1182,24 @@ class _Exporter:
                     vals = _random_per_island(me, V, F, cv)
                     rec["attributes"].append({"name": GEOMETRY_EXTRAS["Random Per Island"], "type": "FLOAT",
                                               "domain": "FACE", "comps": 1, "data": b.add(vals)})
+        if orco is not None:
+            # Undeformed positions for Generated (scene/svm_compiler.h kOrcoAttribute).
+            rec["attributes"].append({"name": ".parhelion_orco", "type": "FLOAT_VECTOR", "domain": "POINT",
+                                      "comps": 3, "data": b.add(np.ascontiguousarray(orco, np.float32))})
         return rec
 
 
-def _hash_uint(k):
-    """Cycles' hash_uint (util/hash.h: lookup3's final mix), vectorised over uint32 arrays."""
+def _hash_uint(k, ky=None):
+    """Cycles' hash_uint (util/hash.h: lookup3's final mix), vectorised over uint32 arrays;
+    with ky, hash_uint2(k, ky)."""
     with np.errstate(over="ignore"):
         k = np.asarray(k, np.uint32)
-        a = np.full(k.shape, (0xdeadbeef + (1 << 2) + 13) & 0xFFFFFFFF, np.uint32)
+        n = 1 if ky is None else 2
+        a = np.full(k.shape, (0xdeadbeef + (n << 2) + 13) & 0xFFFFFFFF, np.uint32)
         b = a.copy()
         c = a.copy()
+        if ky is not None:
+            b = b + np.asarray(ky, np.uint32)
         a = a + k
 
         def rot(x, s):
@@ -498,71 +1285,835 @@ def _pointiness(me, V, pos):
     return blur[orig].astype(np.float32)
 
 
-def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None):
+class ObjectCulling:
+    """Cycles' camera and distance culling (blender/object_cull.cpp): with Simplify on, objects
+    flagged for it (object.cycles.use_camera_cull / use_distance_cull) whose bounding box is
+    outside the camera's view (plus Camera Cull margin) or farther than Distance Cull margin are
+    left out. Perspective and orthographic cameras only, not multi-view. The scene camera is used
+    (Cycles' viewport uses the view at its last object sync)."""
+
+    def __init__(self, scene, camera):
+        self.camera_cull = self.distance_cull = False
+        r, c = scene.render, scene.cycles
+        if not r.use_simplify or camera is None or camera.type != "CAMERA":
+            return
+        cd = camera.data
+        if cd.type not in ("PERSP", "ORTHO") or r.use_multiview:
+            return
+        self.camera_cull = bool(c.use_camera_cull)
+        self.distance_cull = bool(c.use_distance_cull) and c.distance_cull_margin != 0.0
+        self.cmargin, self.dmargin = c.camera_cull_margin, c.distance_cull_margin
+        m = camera.matrix_world.normalized()
+        self.cam_pos = m.translation.copy()
+        self.to_cam = m.inverted()
+        frame = cd.view_frame(scene=scene)          # (top right, bottom right, bottom left, top left)
+        self.ortho = cd.type == "ORTHO"
+        self.d = -frame[0].z                         # the frame's distance (perspective)
+        self.min_x, self.max_x = frame[2].x, frame[1].x
+        self.min_y, self.max_y = frame[1].y, frame[0].y
+        self.near, self.far = cd.clip_start, cd.clip_end
+
+    def active(self):
+        return self.camera_cull or self.distance_cull
+
+    def test(self, ob, matrix):
+        """True when the object instance (matrix: its world matrix) is culled."""
+        cc = self.camera_cull and ob.cycles.use_camera_cull
+        dc = self.distance_cull and ob.cycles.use_distance_cull
+        if not cc and not dc:
+            return False
+        from mathutils import Vector
+        bb = [matrix @ Vector(v) for v in ob.bound_box]
+        camera_culled = cc and self._test_camera(bb)
+        distance_culled = dc and self._test_distance(bb)
+        return (camera_culled and distance_culled) or (camera_culled and not dc) or (distance_culled and not cc)
+
+    def _test_camera(self, bb):
+        # Cycles' worldtondc: x, y in [0, 1] over the camera's view; c.z the depth mapped by the
+        # projection (perspective: far (z - near) / (far - near) over w = z; orthographic:
+        # (z - near) / (far - near), w = 1).
+        n, f, m = self.near, self.far, self.cmargin
+        lo, hi = [1e30, 1e30], [-1e30, -1e30]
+        all_behind = True
+        for p in bb:
+            q = self.to_cam @ p
+            z = -q.z
+            if self.ortho:
+                x, y = q.x, q.y
+                cz = (z - n) / (f - n)
+            else:
+                w = z if z != 0.0 else 1e-30
+                x, y = q.x * self.d / w, q.y * self.d / w
+                cz = f * (z - n) / (f - n)
+            px = (x - self.min_x) / (self.max_x - self.min_x)
+            py = (y - self.min_y) / (self.max_y - self.min_y)
+            if cz < 0.0:
+                px, py = 1.0 - px, 1.0 - py
+            if cz >= -m:
+                all_behind = False
+            lo = [min(lo[0], px), min(lo[1], py)]
+            hi = [max(hi[0], px), max(hi[1], py)]
+        if all_behind:
+            return True
+        return lo[0] >= 1.0 + m or lo[1] >= 1.0 + m or hi[0] <= -m or hi[1] <= -m
+
+    def _test_distance(self, bb):
+        c = self.cam_pos
+        lo = [min(p[i] for p in bb) for i in range(3)]
+        hi = [max(p[i] for p in bb) for i in range(3)]
+        d2 = sum((c[i] - max(min(hi[i], c[i]), lo[i])) ** 2 for i in range(3))
+        return d2 > self.dmargin * self.dmargin
+
+
+# Cycles' ray visibility bits as the renderer packs them (kernel/types.h):
+# K_VIS_CAMERA, K_VIS_SHADOW, and K_EXCL_* for the ray types turned off.
+_VIS_EXCL = (("diffuse", 256), ("glossy", 512), ("transmission", 1024), ("volume_scatter", 2048))
+
+
+def ray_visibility(ob):
+    """Cycles' object_ray_visibility (blender/object.cpp) in the renderer's bits, with the
+    Shadow Catcher flag (8192, ORed with an instancer's as Cycles' set_is_shadow_catcher) and
+    the shadow caustics caster and receiver flags (16384, 32768; Cycles' object.cpp)."""
+    v = (1 if ob.visible_camera else 0) | (2 if ob.visible_shadow else 0)
+    if getattr(ob, "is_shadow_catcher", False):
+        v |= 8192
+    cy = getattr(ob, "cycles", None)
+    if cy is not None:
+        v |= (16384 if getattr(cy, "is_caustics_caster", False) else 0) | \
+             (32768 if getattr(cy, "is_caustics_receiver", False) else 0)
+    for k, bit in _VIS_EXCL:
+        if not getattr(ob, "visible_" + k, True):
+            v |= bit
+    return v
+
+
+def _indirect_only_objects(view_layer):
+    """Names of the objects in view-layer collections set to Indirect Only (BASE_INDIRECT_ONLY)."""
+    names = set()
+
+    def walk(lc, on):
+        on = on or lc.indirect_only
+        if on:
+            names.update(o.name for o in lc.collection.all_objects)
+        for c in lc.children:
+            walk(c, on)
+    if view_layer is not None:
+        walk(view_layer.layer_collection, False)
+    return names
+
+
+# Cycles' object motion blur (blender/util.h object_motion_steps, object_use_deform_motion;
+# scene/object.cpp Object::update_motion). Object::MAX_MOTION_STEPS.
+_MAX_MOTION_STEPS = 129
+
+
+def _cycles_prop(ob, name, default):
+    c = getattr(ob, "cycles", None)
+    return getattr(c, name, default) if c is not None else default
+
+
+def object_motion_steps(parent, ob):
+    """Cycles' object_motion_steps: 0 without motion blur, else 2^steps + 1 transforms, the
+    instancer's Motion Blur and Steps counting too."""
+    if not _cycles_prop(ob, "use_motion_blur", True):
+        return 0
+    steps = max(1, _cycles_prop(ob, "motion_steps", 1))
+    if parent is not None and parent != ob:
+        if not _cycles_prop(parent, "use_motion_blur", True):
+            return 0
+        steps = max(steps, _cycles_prop(parent, "motion_steps", 1))
+    return min((2 << (steps - 1)) + 1, _MAX_MOTION_STEPS)
+
+
+def fluid_gas_domain(ob):
+    """The smoke (gas) domain settings of a mesh object's Fluid modifier, or None: Cycles renders
+    such a mesh as a volume of its grids, not as a surface (blender/volume.cpp,
+    object_fluid_gas_domain_find)."""
+    if ob is None or ob.type != "MESH":
+        return None
+    for md in ob.modifiers:
+        if md.type == "FLUID" and md.fluid_type == "DOMAIN" and md.domain_settings.domain_type == "GAS":
+            return md.domain_settings
+    return None
+
+
+def object_use_deform_motion(parent, ob):
+    use = _cycles_prop(ob, "use_deform_motion", True)
+    if use and parent is not None and parent != ob:
+        use = _cycles_prop(parent, "use_deform_motion", True)
+    return use
+
+
+def _motion_key(inst, ob):
+    """Cycles' ObjectKey without the particle-hair flag (an emitter and its hair move together):
+    instancer, persistent id, object."""
+    if inst.is_instance:
+        return (inst.parent.name if inst.parent else "", tuple(inst.persistent_id), ob.name)
+    return ("", (), ob.name)
+
+
+def _update_motion(keys, centre, hide_on_missing):
+    """Cycles' Object::update_motion: keys (None where the object was missing) with the centre
+    copied in; the last key dropped if missing after a real one; None for no motion; [] to hide
+    (a particle missing at some step)."""
+    keys = list(keys)
+    have = False
+    for i, k in enumerate(keys):
+        if k is None:
+            if hide_on_missing:
+                return []
+            if have and i == len(keys) - 1:
+                return keys[:-1]
+            keys[i] = centre
+        have = have or keys[i] != centre
+    return keys if have else None
+
+
+def _curve_keys(cv):
+    """A Curves datablock's control points and radii (0.005 without a radius attribute), as
+    Cycles reads them (blender/curves.cpp)."""
+    K = len(cv.points)
+    attrs = cv.attributes
+    pos = _get(attrs["position"].data, "vector", K, 3)
+    ra = attrs.get("radius")
+    rad = (_get(ra.data, "value", K, 1) if ra is not None and ra.domain == "POINT" and ra.data_type == "FLOAT"
+           else np.full(K, 0.005, np.float32))
+    return pos, rad.astype(np.float32, copy=False)
+
+
+def gpu_subdivided(ob, viewport):
+    """Whether Blender may have left a mesh object's last Subdivision Surface modifier to the GPU
+    (Preferences > Viewport > GPU Subdivision, viewport depsgraphs only): its evaluated data is
+    then the unsubdivided cage and to_mesh() applies the subdivision, as Cycles'
+    BKE_mesh_wrapper_ensure_subdivision (blender/util.h object_get_data)."""
+    if not viewport or ob is None or ob.type != "MESH":
+        return False
+    mods = [md for md in ob.original.modifiers if md.show_viewport]
+    if not mods or mods[-1].type != "SUBSURF":
+        return False
+    try:
+        return bool(bpy.context.preferences.system.use_gpu_subdivision)
+    except AttributeError:
+        return True
+
+
+_FEATURES = None
+
+
+def renderer_features():
+    """The renderer build's features ({"opensubdiv": bool}): $PARHELION_OPENSUBDIV (the
+    renderer sets it for the Blender it runs), else `parhelion --features`, asked once."""
+    global _FEATURES
+    v = os.environ.get("PARHELION_OPENSUBDIV")
+    if v in ("0", "1"):
+        return {"opensubdiv": v == "1"}
+    if _FEATURES is None:
+        try:
+            from .engine import binary_path
+            out = subprocess.run([binary_path(), "--features"], capture_output=True, text=True, timeout=20)
+            _FEATURES = json.loads(out.stdout)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            _FEATURES = {}
+    return _FEATURES
+
+
+# Baking (engine.bake): Cycles turns adaptive subdivision off for the whole scene while it bakes
+# (blender/sync.cpp: use_adaptive_subdivision = !b_bake_target), so meshes are Blender's own
+# subdivided meshes, the triangles Blender's bake texels refer to.
+BAKING = False
+
+
+def adaptive_subsurf(ob, viewport):
+    """Cycles' object_subdivision_modifier (blender/util.h): the object's last modifier when it is
+    a Subdivision Surface modifier with Adaptive Subdivision, enabled for this kind of render;
+    else None. Cycles then subdivides the cage itself (scene/mesh_subdivision.cpp)."""
+    if ob is None or ob.type != "MESH" or BAKING:
+        return None
+    mods = ob.original.modifiers
+    if not len(mods):
+        return None
+    md = mods[-1]
+    if md.type != "SUBSURF" or not (md.show_viewport if viewport else md.show_render):
+        return None
+    return md if md.use_adaptive_subdivision else None
+
+
+def mesh_at_level(ob, depsgraph, level):
+    """The evaluated object's mesh with its last (Subdivision Surface) modifier at `level`
+    (0: the cage Cycles dices). Blender subdivides that modifier lazily and every Python
+    accessor applies it, so the level is set on the render's own evaluated copy for one
+    re-evaluation (to_mesh with all data layers) and put back. Free with ob.to_mesh_clear()."""
+    md = ob.modifiers[-1]
+    levels = (md.levels, md.render_levels)
+    md.levels = md.render_levels = level
+    try:
+        return ob.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
+    finally:
+        md.levels, md.render_levels = levels
+
+
+_BOUNDARY = {"ALL": "EDGE_ONLY", "PRESERVE_CORNERS": "EDGE_AND_CORNER"}
+_FVAR = {"NONE": "LINEAR_ALL", "PRESERVE_CORNERS": "LINEAR_CORNERS_ONLY",
+         "PRESERVE_CORNERS_AND_JUNCTIONS": "LINEAR_CORNERS_PLUS1",
+         "PRESERVE_CORNERS_JUNCTIONS_AND_CONCAVE": "LINEAR_CORNERS_PLUS2",
+         "PRESERVE_BOUNDARIES": "LINEAR_BOUNDARIES", "SMOOTH_ALL": "LINEAR_NONE"}
+
+
+def subd_settings(scene, md, viewport):
+    """Cycles' create_subd_mesh settings (blender/mesh.cpp): dicing rate in pixels (at least
+    0.1) or scene units, Max Subdivisions, the scheme, boundary and UV smoothing."""
+    c = scene.cycles
+    rate = c.preview_dicing_rate if viewport else c.dicing_rate
+    pixel = md.adaptive_space != "OBJECT"
+    return {"type": "CATMULL_CLARK" if md.subdivision_type == "CATMULL_CLARK" else "LINEAR",
+            "boundary": _BOUNDARY.get(md.boundary_smooth, "EDGE_AND_CORNER"),
+            "fvar": _FVAR.get(md.uv_smooth, "LINEAR_CORNERS_ONLY"),
+            "space": "PIXEL" if pixel else "OBJECT",
+            "dicing_rate": max(0.1, md.adaptive_pixel_size * rate) if pixel else md.adaptive_object_edge_length * rate,
+            "max_level": c.max_subdivisions, "use_creases": md.use_creases}
+
+
+def dicing_record(depsgraph, size=None):
+    """Cycles' dicing camera (blender/camera.cpp): the scene's Dicing Camera, else its camera, at
+    the full render size (or `size`, the viewport's): its matrix (normalised), the image plane
+    at unit depth (perspective) or in scene units (orthographic) from Camera.view_frame, which
+    includes lens shift and sensor fit, and Offscreen Dicing Scale. None without a camera."""
+    scene = depsgraph.scene_eval
+    cam = getattr(scene.cycles, "dicing_camera", None) or scene.camera
+    if cam is None or cam.type != "CAMERA":
+        return None
+    cam = cam.evaluated_get(depsgraph)
+    cd, r = cam.data, scene.render
+    w = max(1, int(r.resolution_x * r.resolution_percentage / 100))
+    h = max(1, int(r.resolution_y * r.resolution_percentage / 100))
+    if size is not None:
+        w, h = max(1, int(size[0])), max(1, int(size[1]))
+    view = size is not None
+    corners = cd.view_frame(scene=scene)
+    if cd.type == "PERSP":
+        xs = [v.x / -v.z for v in corners]
+        ys = [v.y / -v.z for v in corners]
+    else:
+        xs = [v.x for v in corners]
+        ys = [v.y for v in corners]
+    rec = {"type": {"PERSP": "PERSP", "ORTHO": "ORTHO"}.get(cd.type, "PANO"),
+           "matrix": _flat(cam.matrix_world.normalized()), "frame": [min(xs), max(xs), min(ys), max(ys)],
+           "width": w, "height": h, "offscreen_scale": float(scene.cycles.offscreen_dicing_scale)}
+    if view:
+        rec["view"] = True  # the viewport's size: the renderer keeps it (blend_data.cpp)
+    if cd.type == "PANO":
+        pt = getattr(cd, "panorama_type", "")
+        rec["pano_fov"] = (cd.longitude_max - cd.longitude_min if pt == "EQUIRECTANGULAR"
+                           else getattr(cd, "fisheye_fov", math.pi))
+    return rec
+
+
+def view_dicing_record(depsgraph, region_data, size):
+    """The viewport's dicing camera (Cycles' BlenderSync::sync_view): the scene's Dicing Camera
+    at the viewport's size if it has one, else the 3D view itself as the viewport renders it,
+    at the region's full size (`size`), in dicing_record's form. The image plane comes from the
+    view's window matrix (zoom and offset of a camera view included): perspective
+    ndc = w00 x / -z - w02, orthographic ndc = w00 x + w03. A panoramic camera view dices
+    with the camera (dicing_record)."""
+    scene = depsgraph.scene_eval
+    if getattr(scene.cycles, "dicing_camera", None) is not None:
+        return dicing_record(depsgraph, size)
+    if region_data.view_perspective == "CAMERA" and scene.camera is not None \
+            and scene.camera.type == "CAMERA" and scene.camera.data.type == "PANO":
+        return dicing_record(depsgraph, size)
+    w = region_data.window_matrix
+    m = region_data.view_matrix.inverted().normalized()
+    if region_data.is_perspective:
+        frame = [(-1.0 + w[0][2]) / w[0][0], (1.0 + w[0][2]) / w[0][0],
+                 (-1.0 + w[1][2]) / w[1][1], (1.0 + w[1][2]) / w[1][1]]
+    else:
+        frame = [(-1.0 - w[0][3]) / w[0][0], (1.0 - w[0][3]) / w[0][0],
+                 (-1.0 - w[1][3]) / w[1][1], (1.0 - w[1][3]) / w[1][1]]
+    return {"type": "PERSP" if region_data.is_perspective else "ORTHO", "matrix": _flat(m),
+            "frame": [float(x) for x in frame], "width": max(1, int(size[0])),
+            "height": max(1, int(size[1])), "offscreen_scale": float(scene.cycles.offscreen_dicing_scale),
+            "view": True}
+
+
+def uniform_level(ob, me, settings, dicing):
+    """The fallback without OpenSubdiv: one subdivision level that brings every cage edge to the
+    dicing rate (pixels at its midpoint on the dicing camera, or scene units), at most Max
+    Subdivisions. Each level halves an edge."""
+    E = len(me.edges)
+    if E == 0:
+        return 0
+    V = len(me.vertices)
+    pos = _get(me.vertices, "co", V, 3).reshape(-1, 3).astype(np.float64)
+    ev = _get(me.edges, "vertices", E, 2, np.int32).reshape(-1, 2)
+    m = np.array(ob.matrix_world, np.float64)
+    wp = pos @ m[:3, :3].T + m[:3, 3]
+    a, b = wp[ev[:, 0]], wp[ev[:, 1]]
+    length = np.linalg.norm(b - a, axis=1)
+    if settings["space"] == "PIXEL" and dicing is not None:
+        cm = np.array(dicing["matrix"], np.float64).reshape(4, 4)
+        mid = (a + b) * 0.5 - cm[:3, 3]
+        l, rgt = dicing["frame"][0], dicing["frame"][1]
+        px = (rgt - l) / dicing["width"]
+        if dicing["type"] == "PERSP":
+            px = px * np.linalg.norm(mid, axis=1)
+        length = length / np.maximum(px, 1e-12)
+    n = float(np.max(length)) / max(settings["dicing_rate"], 1e-6)
+    return int(min(max(math.ceil(math.log2(n)) if n > 1.0 else 0, 0), settings["max_level"]))
+
+
+def evaluated_mesh(ob, viewport):
+    """(mesh, temporary) of an evaluated mesh object with every modifier applied; a temporary
+    mesh is freed with ob.to_mesh_clear()."""
+    if gpu_subdivided(ob, viewport):
+        try:
+            return ob.to_mesh(), True
+        except RuntimeError:
+            pass
+    return ob.data, False
+
+
+def _deform_state(ob, domain=None, viewport=False):
+    """A deforming mesh at the current frame: (positions, normals in domain, or the mesh's own
+    normals domain, domain, (vertices, corners, faces)); for a Curves object (positions, radii,
+    "CURVES", keys per curve); None without either."""
+    if ob is not None and ob.type == "CURVES":
+        cv = ob.data
+        pos, rad = _curve_keys(cv)
+        K, N = len(cv.points), len(cv.curves)
+        first = _get(cv.curves, "first_point_index", N, 1, np.int32).reshape(-1).astype(np.int64)
+        return pos.reshape(-1, 3), rad, "CURVES", np.diff(np.append(first, K))
+    if ob is None or ob.type != "MESH":
+        me, temp = (ob.data if ob is not None else None), False
+    else:
+        me, temp = evaluated_mesh(ob, viewport)
+    try:
+        if me is None or not hasattr(me, "vertices"):
+            return None
+        V, C, F = len(me.vertices), len(me.loops), len(me.polygons)
+        d = domain or me.normals_domain
+        n = (_get(me.vertex_normals, "vector", V, 3) if d == "POINT" else
+             _get(me.polygon_normals, "vector", F, 3) if d == "FACE" else
+             _get(me.corner_normals, "vector", C, 3))
+        return _get(me.vertices, "co", V, 3), n, d, (V, C, F)
+    finally:
+        if temp:
+            ob.to_mesh_clear()
+
+
+def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motion=None, motion_pass=False,
+                    dicing=None):
     """Writes the geometry of depsgraph's scene to bin_path; returns the JSON index.
-    boxes: (name, lo, hi, material) of box meshes to add, in Blender axes. files: a
-    MeshFiles for meshes in files of their own, kept between exports."""
+    boxes: (name, lo, hi, material[, object name, matrix]) of box meshes to add, in Blender
+    axes: with an object, in its space under the matrix, as an instance of that object. files: a
+    MeshFiles for meshes in files of their own, kept between exports. motion: (frame_set,
+    shutter_times) for Cycles' object motion blur, with the scene at the shutter's centre;
+    the scene is back there on return. motion_pass: the motion is the Vector pass's (Cycles'
+    MOTION_PASS: shutter_times one frame either side, three steps for every object, deformation
+    whatever the objects' Motion Blur settings). dicing: the dicing camera (dicing_record's
+    form; the viewport's view_dicing_record), else the scene's."""
     t0 = time.perf_counter()
     blob = _Blob(bin_path)
-    ex = _Exporter(depsgraph, blob, warn, files)
+    ex = _Exporter(depsgraph, blob, warn, files, dicing)
     if files is not None:
         files.begin()
-    names, meshes, matrices, colors, pass_index, random = [], [], [], [], [], []
-    skipped = {}
+    names, meshes, matrices, colors, pass_index, random, visibility = [], [], [], [], [], [], []
+    crypto, lightgroup, lightgroups = [], [], {}   # Cryptomatte ids, light group indices (passes.py)
+    # Attribute nodes of type Object and Instancer: one RGBA per instance and name.
+    attr_used = [(t, n) for t, n in object_attributes.used_attributes() if t != "VIEW_LAYER"]
+    attr_values, attr_gn = [], object_attributes.InstanceAttributes()
+    motion_info = []  # per instance: (key, Cycles' motion steps, particle, deform candidate)
+    indirect_only = _indirect_only_objects(depsgraph.view_layer)
+    scene = depsgraph.scene_eval
+    culling = ObjectCulling(scene, scene.camera.evaluated_get(depsgraph) if scene.camera else None)
+    culled = 0
     try:
-        for inst in depsgraph.object_instances:
-            if not inst.show_self:
-                continue
-            ob = inst.object
-            if ob.type not in {"MESH", "CURVE", "SURFACE", "FONT", "META", "CURVES"}:
-                if ob.type in {"POINTCLOUD", "GREASEPENCIL"}:
-                    skipped[ob.type] = skipped.get(ob.type, 0) + 1
-                continue
-            mi = ex.mesh(ob)
-            if mi is None or mi < 0:
-                continue
-            names.append(ob.name)
+        def add_instance(inst, ob, mi, hair=False):
+            # Particle hair is part of its object in Cycles: the object's flags and random.
+            names.append(ob.name + (" particle hair" if hair else ""))
             meshes.append(mi)
             m = inst.matrix_world
             matrices.extend((*m[0], *m[1], *m[2], *m[3]))
             colors.extend(ob.color)
             pass_index.append(ob.pass_index)
+            crypto.extend((passes.crypto_id(ob.name), passes.crypto_id(passes.asset_name(ob))))
+            # Cycles' object light group: the object's, else its instancer's (blender/object.cpp).
+            lg = getattr(ob, "lightgroup", "") or (getattr(inst.parent, "lightgroup", "")
+                                                   if inst.is_instance and inst.parent is not None else "")
+            lightgroup.append(lightgroups.setdefault(lg, len(lightgroups)) if lg else -1)
+            # Cycles' ray visibility (blender/object.cpp): the object's, and its
+            # instancer's for an instance; Indirect Only collections hide it
+            # from the camera unless it is a holdout.
+            v = ray_visibility(ob)
+            if inst.is_instance and inst.parent is not None:
+                p = ray_visibility(inst.parent)
+                v = (v & p & 3) | ((v | p) & ~3)
+            if ob.name in indirect_only and not ob.is_holdout:
+                v &= ~1
+            visibility.append(v)
             random.append((inst.random_id & 0xFFFFFFFF) / float(0xFFFFFFFF) if inst.is_instance
                           else object_random(ob.name))
-        for name, lo, hi, mat in boxes:
-            names.append(name)
-            meshes.append(ex.write_box(name, lo, hi, mat))
-            matrices.extend((1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
-            colors.extend((1.0, 1.0, 1.0, 1.0))
-            pass_index.append(0)
-            random.append(object_random(name))
-        for kind, n in skipped.items():
-            warn(f"{n} {kind.lower()} object(s) skipped: not supported yet (M6)")
+            for t, n in attr_used:
+                attr_values.extend(object_attributes.object_rgba(ob, n) if t == "OBJECT"
+                                   else object_attributes.dupli_rgba(inst, n) if t == "DUPLI"
+                                   else object_attributes.particle_rgba(inst, n, scene) if t == "PARTICLE"
+                                   else object_attributes.instancer_rgba(inst, ob, n, attr_gn))
+            parent = inst.parent if inst.is_instance else None
+            steps = (3 if motion_pass else object_motion_steps(parent, ob)) if motion is not None else 0
+            # Deformation candidates: particle hair (its strands are sampled per step, as
+            # Cycles' sync_particle_hair), meshes and Curves objects with modifiers, shape keys
+            # or a velocity attribute (_velocity_motion).
+            deform = (steps and (motion_pass or object_use_deform_motion(parent, ob))
+                      and (hair or (ob.type in {"MESH", "CURVES"}
+                                    and (bool(ob.original.modifiers)
+                                         or getattr(ob.original.data, "shape_keys", None) is not None
+                                         or _velocity_attribute(ob) is not None))))
+            if deform and adaptive_subsurf(ob, depsgraph.mode == "VIEWPORT") is not None:
+                deform = False
+                warn(f"mesh {ob.name}: deformation motion blur of adaptively subdivided meshes is not supported "
+                     "yet; the mesh is still (object motion is followed)")
+            if steps and ob.type == "POINTCLOUD" and (motion_pass or object_use_deform_motion(parent, ob)):
+                deform = "points"   # sampled to warn when the points move (_deform_motion)
+            motion_info.append((_motion_key(inst, ob), steps,
+                                inst.is_instance and inst.particle_system is not None,
+                                deform if deform == "points" else ("hair" if hair else "obj") if deform else False))
+
+        for inst in depsgraph.object_instances:
+            ob = inst.object
+            if culling.active() and ob.type not in {"LIGHT", "CAMERA", "EMPTY"} and culling.test(ob, inst.matrix_world):
+                culled += 1
+                continue
+            # Particle hair, drawn whether or not the emitter is (Show Emitter).
+            hair = ex.particle_hair(ob) if inst.show_particles and ex.particle_hair_systems(ob) else -1
+            if hair >= 0:
+                add_instance(inst, ob, hair, hair=True)
+            if not inst.show_self:
+                continue
+            if ob.type not in {"MESH", "CURVE", "SURFACE", "FONT", "META", "CURVES", "POINTCLOUD"}:
+                continue
+            if fluid_gas_domain(ob) is not None:   # a smoke domain: a volume (scene_export.volumes)
+                continue
+            mi = ex.mesh(ob)
+            if mi is None or mi < 0:
+                continue
+            add_instance(inst, ob, mi)
+        for box in boxes:
+            name, lo, hi, mat = box[:4]
+            ob = depsgraph.objects.get(box[4]) if len(box) > 4 else None
+            if ob is None:   # a box in world space with no object
+                names.append(name)
+                meshes.append(ex.write_box(name, lo, hi, mat))
+                matrices.extend((1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+                colors.extend((1.0, 1.0, 1.0, 1.0))
+                pass_index.append(0)
+                crypto.extend((0.0, 0.0))
+                lightgroup.append(-1)
+                visibility.append(3)
+                random.append(object_random(name))
+                attr_values.extend(object_attributes.NONE * len(attr_used))
+                motion_info.append((None, 0, False, False))
+                continue
+            # A volume object's boundary: the object's transform, flags and properties
+            # (Cycles' volume mesh is the object's geometry).
+            class _Inst:
+                is_instance, parent, particle_system, random_id = False, None, None, 0
+                matrix_world = box[5]
+                object = ob
+            n0 = len(names)
+            add_instance(_Inst, ob, ex.write_box(name, lo, hi, mat))
+            names[n0] = name
+            motion_info[-1] = (None, 0, False, False)
+        if culled:
+            print(f"PARHELION: {culled} object instance(s) culled (Simplify > Culling)")
         N = len(names)
+        motion_steps, motion_keys = _object_motion(depsgraph, motion, motion_info, matrices, warn,
+                                                   (blob, ex.meshes, meshes, ex))
         instances = {"count": N, "names": names,
                      "mesh": blob.add(np.array(meshes, np.uint32)),
                      "matrices": blob.add(np.array(matrices, np.float32)),
                      "colors": blob.add(np.array(colors, np.float32)),
                      "pass_index": blob.add(np.array(pass_index, np.float32)),
-                     "random": blob.add(np.array(random, np.float32))}
+                     "random": blob.add(np.array(random, np.float32)),
+                     "visibility": blob.add(np.array(visibility, np.uint32)),
+                     "crypto": blob.add(np.array(crypto, np.float32))}
+        if lightgroups:
+            instances["lightgroup"] = blob.add(np.array(lightgroup, np.int32))
+            instances["lightgroups"] = list(lightgroups)
+        if attr_used:
+            instances["attributes"] = {"names": object_attributes.instance_keys(attr_used),
+                                       "data": blob.add(np.array(attr_values, np.float32))}
+        if motion_keys:
+            instances["motion_steps"] = blob.add(np.array(motion_steps, np.uint32))
+            instances["motion"] = blob.add(np.array(motion_keys, np.float32))
     finally:
         blob.close()
     if files is not None:
         files.end()
 
-    scene = depsgraph.scene_eval
     camera = None
     if scene.camera is not None:
-        cam = scene.camera.evaluated_get(depsgraph)
-        r = scene.render
-        w, h = r.pixel_aspect_x * r.resolution_x, r.pixel_aspect_y * r.resolution_y
-        m = cam.matrix_world
-        camera = {"name": cam.name, "matrix": [m[i][j] for i in range(4) for j in range(4)],
-                  "yfov": yfov(cam.data.angle, w, h, cam.data.sensor_fit)}
+        camera = camera_records(scene, scene.camera.evaluated_get(depsgraph))
     return {"format": FORMAT, "file": bin_path.name if hasattr(bin_path, "name") else str(bin_path),
             "materials": ex.materials, "meshes": ex.meshes, "instances": instances, "camera": camera,
+            **({"dicing": ex.dicing} if ex.dicing else {}),
+            **({"motion_pass": True} if motion_pass and motion is not None else {}),
             "export_seconds": time.perf_counter() - t0,
             **({"meshes_written": files.written, "meshes_kept": files.reused} if files is not None else {})}
+
+
+def _object_motion(depsgraph, motion, info, matrices, warn, deform=None):
+    """Cycles' object motion blur (blender/object.cpp sync_objects_and_motion): each instance's
+    transform at its motion steps, at times centre + t * shutter / 2 for t = 2 i / (steps - 1) - 1.
+    Returns (steps per instance, 0 without motion; their matrices, 16 floats each, in instance
+    order). An instance missing at a step gets the centre transform; a particle missing at some
+    step is hidden (a zero matrix, as Cycles' hide_on_missing_motion).
+
+    deform: (blob, mesh records, mesh index per instance, exporter). Cycles' deformation motion blur
+    (blender/mesh.cpp sync_mesh_motion, blender/curves.cpp export_hair_curves_motion): a deforming
+    mesh's positions and normals, or a Curves object's keys and radii, at its object's motion
+    steps go to its record's "motion" (offsets in blob); none if nothing moved, or with a warning
+    if the topology changes."""
+    steps_out = [0] * len(info)
+    if motion is None or not any(st for _, st, _, _ in info):
+        return steps_out, []
+    frame_set, (centre, t_open, t_close) = motion
+    half = 0.5 * (t_close - t_open)
+    smax = max(st for _, st, _, _ in info)
+    # Point clouds from Geometry Nodes are instances of their object: sampled too.
+    candidates = {(k[2], d): i for i, (k, st, _, d) in enumerate(info) if d and (not k[0] or d == "points")}
+    ex = deform[3] if deform is not None else None
+    # A velocity attribute moves the geometry instead (Cycles: no frame sampling then).
+    velocity = _velocity_objects(depsgraph, info, deform) if deform is not None else {}
+    candidates = {key: i for key, i in candidates.items() if deform is None or deform[2][i] not in velocity}
+
+    def state(key, domain=None):
+        name, kind = key
+        if kind == "points":   # a point cloud (often a Geometry Nodes result): its instance
+            for inst in depsgraph.object_instances:
+                o = inst.object
+                if o.type == "POINTCLOUD" and o.name == name and inst.show_self:
+                    pa = o.data.attributes.get("position")
+                    n = len(pa.data) if pa is not None else 0
+                    return (_get(pa.data, "vector", n, 3), None, "POINTS", n) if n else None
+            return None
+        ob = depsgraph.objects.get(name)
+        if kind != "hair":
+            return _deform_state(ob, domain, depsgraph.mode == "VIEWPORT")
+        k = ex.particle_hair_keys(ob) if ex is not None and ob is not None else None
+        return None if k is None else (k[0], k[1], "HAIR", k[2])
+    rest = {}
+    for name in candidates:
+        st = state(name)
+        if st is not None:
+            rest[name] = st
+    at, dat = {}, {name: {} for name in rest}
+    try:
+        for j in range(smax):
+            rel = 2.0 * j / (smax - 1) - 1.0
+            if rel == 0.0:
+                continue
+            set_frame(frame_set, centre + rel * half)
+            d = {}
+            for inst in depsgraph.object_instances:
+                m = inst.matrix_world
+                d[_motion_key(inst, inst.object)] = (*m[0], *m[1], *m[2], *m[3])
+            at[rel] = d
+            for name, r in rest.items():
+                dat[name][rel] = state(name, r[2])
+    finally:
+        set_frame(frame_set, centre)
+    if deform is not None:
+        _deform_motion(info, candidates, rest, dat, deform, warn)
+        _velocity_motion(depsgraph, velocity, deform, half)
+    keys_out = []
+    for i, (key, st, particle, _) in enumerate(info):
+        if not st:
+            continue
+        c = tuple(matrices[i * 16:i * 16 + 16])
+        keys = [c if (rel := 2.0 * j / (st - 1) - 1.0) == 0.0 else at[rel].get(key) for j in range(st)]
+        r = _update_motion(keys, c, particle)
+        if r is None:
+            continue
+        if not r:
+            matrices[i * 16:i * 16 + 16] = [0.0] * 16
+            continue
+        steps_out[i] = len(r)
+        for k in r:
+            keys_out.extend(k)
+    return steps_out, keys_out
+
+
+def _velocity_objects(depsgraph, info, deform):
+    """Cycles' attr_create_generic's velocity: per mesh record, the evaluated object of an instance
+    with deformation motion (Motion Blur and Deformation on: geometry motion is used only then,
+    blender/object.cpp sync_object_motion_init) whose mesh or Curves carry a point "velocity"
+    vector."""
+    _blob, records, mesh_of = deform[:3]
+    out = {}
+    for i, (key, st, _particle, d) in enumerate(info):
+        if not st or d != "obj" or key is None or not (0 <= mesh_of[i] < len(records)) or mesh_of[i] in out:
+            continue
+        ob = depsgraph.objects.get(key[2])
+        if ob is not None and _velocity_attribute(ob) is not None:
+            out[mesh_of[i]] = ob
+    return out
+
+
+def _velocity_attribute(ob):
+    """A mesh's or Curves object's point "velocity" vector (Cycles' u_velocity), or None."""
+    if ob.type not in ("MESH", "CURVES"):
+        return None
+    a = ob.data.attributes.get("velocity")
+    return a if a is not None and a.domain == "POINT" and a.data_type == "FLOAT_VECTOR" else None
+
+
+def _velocity_motion(depsgraph, velocity, deform, half):
+    """Cycles' attr_create_motion_from_velocity: three steps, the positions moved by the
+    velocity (per second) over half the shutter before and after; normals and radii kept."""
+    blob, records = deform[:2]
+    r = depsgraph.scene.render
+    dt = half / (r.fps / r.fps_base)
+    for mi, ob in velocity.items():
+        rec = records[mi]
+        a = ob.data.attributes["velocity"]
+        if rec.get("kind") == "curves":
+            K = rec.get("keys", 0)
+            if len(a.data) != K or "random" not in rec:
+                continue
+            p0, rad = _curve_keys(ob.data)
+            v = _get(a.data, "vector", K, 3).reshape(K, 3)
+            p0 = p0.reshape(K, 3)
+            rec["motion"] = {"steps": 3,
+                             "positions": [blob.add(np.ascontiguousarray(p0 + s * dt * v, np.float32))
+                                           for s in (-1.0, 0.0, 1.0)],
+                             "radius": [blob.add(rad)] * 3}
+            continue
+        if rec.get("subd") is not None or rec.get("vertices") != len(a.data):
+            continue
+        st = _deform_state(ob, rec.get("normals_domain"), depsgraph.mode == "VIEWPORT")
+        V = rec["vertices"]
+        if st is None or st[0].size != V * 3:
+            continue
+        p0 = st[0].reshape(V, 3)
+        v = _get(a.data, "vector", V, 3).reshape(V, 3)
+        n0 = blob.add(np.ascontiguousarray(st[1], np.float32))
+        rec["motion"] = {"steps": 3,
+                         "positions": [blob.add(np.ascontiguousarray(p0 + s * dt * v, np.float32))
+                                       for s in (-1.0, 0.0, 1.0)],
+                         "normals": [n0] * 3}
+
+
+def _deform_motion(info, candidates, rest, dat, deform, warn):
+    """Cycles' sync_mesh_motion over the sampled steps: rest[name] is the centre's
+    _deform_state, dat[name][rel] each other step's."""
+    blob, records, mesh_of = deform[:3]
+    done = set()
+    for key, (p0, n0, _dom, topo) in rest.items():
+        name = key[0]
+        i = candidates[key]
+        st = info[i][1]
+        mi = mesh_of[i]
+        if mi in done or not (0 <= mi < len(records)):
+            continue
+        rels = [2.0 * j / (st - 1) - 1.0 for j in range(st)]
+        if _dom == "POINTS":
+            if any(s is None or s[3] != topo or not np.array_equal(s[0], p0)
+                   for rel, s in dat[key].items() if rel != 0.0):
+                warn(f"point cloud {name}: its points move over the shutter; deformation motion blur of "
+                     "point clouds is not supported yet (object motion is followed)")
+            continue
+        if _dom in ("CURVES", "HAIR"):
+            rec = records[mi]
+            if rec.get("kind") != "curves" or rec.get("keys") != len(p0):
+                continue
+            sampled = [dat[key].get(rel) for rel in rels if rel != 0.0]
+            out = _curve_motion_steps((p0, n0, topo), [None if v is None else (v[0], v[1], v[3]) for v in sampled],
+                                      1e-5 if _dom == "HAIR" else 0.0)
+            if out is None:
+                continue
+            out.insert(rels.index(0.0), (p0, n0))
+            rec["motion"] = {"steps": st,
+                             "positions": [blob.add(np.ascontiguousarray(p, np.float32)) for p, _ in out],
+                             "radius": [blob.add(np.ascontiguousarray(q, np.float32)) for _, q in out]}
+            done.add(mi)
+            continue
+        steps, changed, moved = [], False, False
+        for rel in rels:
+            s = (p0, n0, _dom, topo) if rel == 0.0 else dat[key].get(rel)
+            if s is None or s[3] != topo or s[0].shape != p0.shape or s[1].shape != n0.shape:
+                changed = True
+                break
+            moved = moved or not np.array_equal(s[0], p0)
+            steps.append(s)
+        if changed:
+            warn(f"motion blur: {name}: the mesh's topology changes over the shutter; its deformation "
+                 "does not blur (as Cycles)")
+            continue
+        if not moved:
+            continue
+        rec = records[mi]
+        if rec.get("kind") == "curves" or rec.get("vertices") != topo[0]:
+            continue
+        rec["motion"] = {"steps": st,
+                         "positions": [blob.add(s[0]) for s in steps],
+                         "normals": [blob.add(s[1]) for s in steps]}
+        done.add(mi)
+
+
+def _curve_motion_steps(centre, steps, eps):
+    """Cycles' curve motion keys over the non-centre steps in time order (blender/curves.cpp:
+    export_hair_curves_motion for Curves objects, eps 0; ExportCurveSegmentsMotion for particle
+    hair, eps 1e-5). centre and each step: (keys (K, 3), radii, keys per curve); a step may be
+    None (nothing sampled: the centre). A curve whose key count changed is resampled along its
+    keys to the centre's count; curves past the step's keep the centre. The motion starts at
+    the first step with all K keys and a change (earlier steps get the centre), as Cycles'
+    export_hair_motion_validate_attribute; None if no step qualifies. Returns (keys, radii) per
+    step."""
+    P0, R0, c0 = centre
+    K = len(P0)
+    first0 = np.concatenate([[0], np.cumsum(c0)[:-1]]).astype(np.int64)
+
+    def changed(P, R, Q, S):
+        if eps > 0.0:   # Cycles: len_squared(cv - key) > eps^2 on (position, radius)
+            return bool(np.any(np.sum((P - Q) ** 2, axis=1) + (R - S) ** 2 > eps * eps))
+        return not (np.array_equal(P, Q) and np.array_equal(R, S))
+    out, have = [], False
+    for sv in steps:
+        if sv is None:
+            mP, mR, n, moved = P0, R0, K, False
+        else:
+            P, R, cs = sv
+            if len(cs) == len(c0) and np.array_equal(cs, c0):
+                mP, mR, n, moved = P, R, K, changed(P, R, P0, R0)
+            else:
+                mP, mR, n, moved = P0.copy(), R0.copy(), 0, False
+                first = np.concatenate([[0], np.cumsum(cs)[:-1]]).astype(np.int64)
+                for c in range(min(len(cs), len(c0))):
+                    a0, nc, a, ns = int(first0[c]), int(c0[c]), int(first[c]), int(cs[c])
+                    if ns == nc:
+                        mP[a0:a0 + nc], mR[a0:a0 + nc] = P[a:a + ns], R[a:a + ns]
+                        moved = moved or changed(P[a:a + ns], R[a:a + ns], P0[a0:a0 + nc], R0[a0:a0 + nc])
+                    elif ns > 0:
+                        # Cycles' interpolate_curve_points at step i / (nc - 1).
+                        t = np.arange(nc, dtype=np.float64) * ((1.0 / (nc - 1)) if nc > 1 else 0.0) * (ns - 1)
+                        pa = np.clip(t.astype(np.int64), 0, ns - 1)
+                        pb = np.minimum(pa + 1, ns - 1)
+                        f = t - pa
+                        mP[a0:a0 + nc] = P[a + pa] * (1.0 - f)[:, None] + P[a + pb] * f[:, None]
+                        mR[a0:a0 + nc] = R[a + pa] * (1.0 - f) + R[a + pb] * f
+                        moved = True
+                    n += nc
+        if not have:
+            if n == K and moved:
+                have = True
+                out = [None] * len(out)
+                out.append((mP, mR))
+            else:
+                out.append(None)
+        else:
+            out.append((mP, mR))
+    if not have:
+        return None
+    return [(P0, R0) if o is None else o for o in out]
 
 
 class _ExportEngine(bpy.types.RenderEngine):
@@ -575,7 +2126,7 @@ class _ExportEngine(bpy.types.RenderEngine):
     def render(self, depsgraph):
         job = _ExportEngine.job
         try:
-            job["result"] = job["fn"](depsgraph)
+            job["result"] = job["fn"](depsgraph, self)
         except Exception as e:  # noqa: BLE001 - re-raised by run_in_render
             job["error"] = e
 
@@ -587,7 +2138,7 @@ def render_engine(scene):
 
 
 def run_in_render(scene, fn):
-    """fn(depsgraph) with the scene evaluated for final render, from a script (no render
+    """fn(depsgraph, engine) with the scene evaluated for final render, from a script (no render
     engine of ours is running): renders the scene once with an engine that only calls fn.
     Restores the scene's engine and settings afterwards; returns fn's result."""
     bpy.utils.register_class(_ExportEngine)

@@ -27,6 +27,9 @@ add_compile_options(-Wall -Wextra)
 set(KERNEL_DIR ${CMAKE_SOURCE_DIR}/kernel)
 file(GLOB KERNEL_FILES CONFIGURE_DEPENDS ${KERNEL_DIR}/*.h ${KERNEL_DIR}/svm/*.h ${KERNEL_DIR}/*.metal)
 set(KERNEL_INC ${CMAKE_BINARY_DIR}/generated/kernel_msl.inc)
+# The same kernel for scenes with moving instances (kernel/intersect_metal.h
+# K_MOTION: motion instance structures; Cycles' __METALRT_MOTION__).
+set(KERNEL_MOTION_INC ${CMAKE_BINARY_DIR}/generated/kernel_msl_motion.inc)
 
 add_custom_command(
   OUTPUT ${KERNEL_INC}
@@ -37,6 +40,17 @@ add_custom_command(
           -P ${CMAKE_SOURCE_DIR}/cmake/embed_kernel.cmake
   DEPENDS ${KERNEL_FILES} ${CMAKE_SOURCE_DIR}/cmake/embed_kernel.cmake
   COMMENT "Flattening kernel to MSL"
+  VERBATIM)
+add_custom_command(
+  OUTPUT ${KERNEL_MOTION_INC}
+  COMMAND ${CMAKE_COMMAND}
+          -DCLANG=${CMAKE_CXX_COMPILER}
+          -DKERNEL_DIR=${KERNEL_DIR}
+          -DOUT=${KERNEL_MOTION_INC}
+          -DDEFINES=-DK_MOTION=1
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed_kernel.cmake
+  DEPENDS ${KERNEL_FILES} ${CMAKE_SOURCE_DIR}/cmake/embed_kernel.cmake
+  COMMENT "Flattening kernel to MSL (motion blur)"
   VERBATIM)
 
 # ---- Core library ---------------------------------------------------------
@@ -56,6 +70,8 @@ add_library(parhelion_core STATIC
   scene/svm_compiler.cpp
   scene/svm_msl.cpp
   scene/world_bake.cpp
+  subd/subd.cpp
+  scene/displace.cpp
   film/image_io.cpp
   film/exr.cpp
   film/view.cpp
@@ -63,7 +79,8 @@ add_library(parhelion_core STATIC
   film/denoise_metalfx.mm
   app/cli.cpp
   app/blend.cpp
-  ${KERNEL_INC})
+  ${KERNEL_INC}
+  ${KERNEL_MOTION_INC})
 target_compile_definitions(parhelion_core PRIVATE PARHELION_TOOLS_DIR="${CMAKE_SOURCE_DIR}/tools")
 target_include_directories(parhelion_core
   PUBLIC  ${CMAKE_SOURCE_DIR}
@@ -78,6 +95,53 @@ target_link_libraries(parhelion_core PUBLIC
   "-framework CoreGraphics"
   "-framework ImageIO"
   "-framework AppKit")
+
+# CPU ray queries (owner's request, 12-Dec-26): -DPARHELION_CPU_BVH=
+#   auto     Embree 4 if found (Homebrew: brew install embree), else built-in
+#   embree   Embree 4, an error if it is not found
+#   builtin  PARHELION's own BVH (device/cpu/bvh.cpp); Embree is not linked
+# A build with Embree can still run the built-in BVH: PARHELION_CPU_BVH=builtin
+# in the environment (for comparisons).
+set(PARHELION_CPU_BVH "auto" CACHE STRING "CPU ray queries: auto, embree or builtin")
+set_property(CACHE PARHELION_CPU_BVH PROPERTY STRINGS auto embree builtin)
+if(NOT PARHELION_CPU_BVH MATCHES "^(auto|embree|builtin)$")
+  message(FATAL_ERROR "PARHELION_CPU_BVH must be auto, embree or builtin (got '${PARHELION_CPU_BVH}')")
+endif()
+set(PARHELION_HAS_EMBREE OFF)
+if(NOT PARHELION_CPU_BVH STREQUAL "builtin")
+  if(PARHELION_CPU_BVH STREQUAL "embree")
+    find_package(embree 4 CONFIG REQUIRED)
+  else()
+    find_package(embree 4 CONFIG QUIET)
+  endif()
+  if(embree_FOUND)
+    target_sources(parhelion_core PRIVATE device/cpu/embree_bvh.cpp)
+    target_link_libraries(parhelion_core PUBLIC embree)
+    target_compile_definitions(parhelion_core PUBLIC PARHELION_EMBREE=1)
+    set(PARHELION_HAS_EMBREE ON)
+  endif()
+endif()
+if(PARHELION_HAS_EMBREE)
+  message(STATUS "CPU ray queries: Embree ${embree_VERSION} (PARHELION_CPU_BVH=${PARHELION_CPU_BVH})")
+else()
+  message(STATUS "CPU ray queries: built-in BVH (PARHELION_CPU_BVH=${PARHELION_CPU_BVH})")
+endif()
+
+# Adaptive subdivision (Cycles' Catmull-Clark patches): OpenSubdiv when found
+# (Homebrew: brew install opensubdiv). Without it the add-on subdivides
+# adaptive objects itself at a uniform level (blender/parhelion/export.py),
+# with a warning. -DPARHELION_OPENSUBDIV=OFF builds without it.
+option(PARHELION_OPENSUBDIV "Adaptive subdivision with OpenSubdiv" ON)
+if(PARHELION_OPENSUBDIV)
+  find_package(OpenSubdiv CONFIG QUIET)
+endif()
+if(PARHELION_OPENSUBDIV AND OpenSubdiv_FOUND)
+  target_link_libraries(parhelion_core PUBLIC OpenSubdiv::osdCPU_static)
+  target_compile_definitions(parhelion_core PUBLIC PARHELION_OPENSUBDIV=1)
+  message(STATUS "Adaptive subdivision: OpenSubdiv ${OpenSubdiv_VERSION}")
+else()
+  message(STATUS "Adaptive subdivision: no OpenSubdiv (the add-on subdivides uniformly)")
+endif()
 
 # ---- Command-line renderer ------------------------------------------------
 add_executable(parhelion app/render_main.cpp app/render_output.cpp app/serve.cpp)
@@ -240,16 +304,154 @@ add_test(NAME blend_dof_blades
                  -DSCENES=${SCENES} -DSCENE=dof_blades -DMAX_BLOCK=0.005
                  -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
 
+# Scenes that exist only as .blend files (tools/make_blend_tests.py): each
+# panoramic projection (kernel/camera.h), a panorama's depth of field with an
+# anamorphic polygon aperture, orthographic cameras (sensor fits, depth of
+# field, Window coordinates), the clip planes of each kind of camera, area
+# lights with Multiple Importance off, lens shift and non-square pixels, depth
+# of field focused on a bone, camera motion blur (rolling shutter, shutter
+# curve), the shadow terminator geometry offset, Film Exposure with a world
+# hidden from the camera, Simplify (culling, texture limit), and Film >
+# Transparent (Transparent Glass, Holdout shader, object holdout; alpha too),
+# object motion blur (rotation, a curved path with more motion steps,
+# scale, a moving emitter, a moving collection instance, an object with motion
+# blur off: scene/pack.cpp, the motion instance structure in device/metal),
+# and deformation motion blur (Wave, shape keys, an animated Simple Deform on a
+# moving object, a deforming emitter, Deformation off: motion triangles).
+foreach(scene pano_equirect pano_equidistant pano_equisolid pano_polynomial pano_mirrorball pano_cubeface
+              pano_cylindrical pano_dof pano_clip ortho ortho_fit ortho_dof clip_persp light_nomis
+              cam_shift cam_shift_ortho cam_pixel_aspect dof_bone motion motion_rolling
+              particle_hair ca1_lights terminator film_world simplify film_alpha ray_visibility
+              motion_object motion_deform motion_curves motion_particle_hair generated_orco points motion_points subdivision_adaptive displacement vector_displacement hair_huang hair_huang_ribbons eevee_nodes image_sources node_inlining material_settings attribute_types
+              volume_objects shadow_catcher shadow_catcher_alpha
+              dispersion instancer_info texture_mapping image_tiles image_colorspaces emission_sampling world_volume world_volume_graph
+              light_linking shadow_linking fast_gi fast_gi_add world_override environment_off
+              camera_motion_steps camera_motion_off velocity_blur curve_attributes
+              particle_hair_attributes mesh_attribute_domains tangent_uvmaps smoke_domain)
+  set(alpha_arg)
+  set(max_block 0.005)
+  set(max_mean 0.002)
+  if(scene STREQUAL "film_alpha" OR scene STREQUAL "shadow_catcher_alpha")
+    set(alpha_arg -DALPHA=1) # the alpha channel against Cycles' too
+  endif()
+  if(scene STREQUAL "shadow_catcher_alpha")
+    # Its colour is shadow_catcher's (checked there at 0.5%) over a transparent (black)
+    # background, which shrinks the relative metric's normaliser; the alpha is the point.
+    set(max_block 0.025)
+    set(max_mean 0.005)
+  endif()
+  if(scene STREQUAL "world_volume" OR scene STREQUAL "world_volume_graph")
+    # Noise-limited: two Parhelion seeds differ by 0.56%/0.72% block (15-Dec-26); the graph
+    # medium's mean is 0.2-0.3% off Cycles.
+    set(max_block 0.012)
+    set(max_mean 0.004)
+  endif()
+  add_test(NAME blend_${scene}
+           COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                   -DSCENES=${SCENES} -DSCENE=${scene} -DMAX_BLOCK=${max_block} -DMAX_MEAN=${max_mean} ${alpha_arg}
+                   -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+endforeach()
+# Render passes (CA3, tools/make_blend_tests.py passes): each pass against Cycles' multilayer EXR,
+# "layer|max_mean|max_block" ("abs:X": mean absolute difference, for data passes and the
+# noisiest light passes; Cryptomatte: the fraction of pixels whose first id differs). Measured
+# 16-Dec-26 (Parhelion vs Cycles; seed-to-seed in brackets): Glossy Direct 3.0% mean [7.2%],
+# Diffuse Indirect 0.38% [0.07%] and Transmission Indirect 8.2% [0.4%] follow Combined's own
+# small differences (diffuse bounce light 0.5% apart by region, the glass ball 4.5% darker),
+# which the passes split as Cycles does; Object/Material Index differ at edges (sample 0's
+# position).
+set(passes_list
+    "Mist|abs:0.001|1"
+    "UV|abs:0.002|1"
+    "Object Index|abs:0.01|1"
+    "Material Index|abs:0.03|1"
+    "Diffuse Direct|0.002|0.006"
+    "Diffuse Indirect|abs:0.03|1"
+    "Diffuse Color|0.001|0.002"
+    "Glossy Direct|abs:0.008|1"
+    "Glossy Indirect|abs:0.006|1"
+    "Glossy Color|0.004|0.006"
+    "Transmission Indirect|abs:0.002|1"
+    "Transmission Color|0.001|0.002"
+    "Volume Direct|0.006|0.03"
+    "Emission|0.001|0.003"
+    "Environment|0.001|0.003"
+    "Ambient Occlusion|0.001|0.002"
+    "CryptoObject00|abs:0.002|1"
+    "CryptoMaterial00|abs:0.002|1"
+    "CryptoAsset00|abs:0.002|1"
+    "tint|0.001|0.002"
+    "height|0.001|0.002"
+    "Combined_key|0.003|0.01"
+    "Combined_lamps|0.003|0.006"
+    "Combined_sky|0.003|0.006")
+string(REPLACE ";" "," passes_arg "${passes_list}")
+add_test(NAME blend_passes
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=passes -DMAX_BLOCK=0.005 "-DPASSES=${passes_arg}"
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# Vector (motion blur off: Cycles' MOTION_PASS, the frame before and after; object, deformation
+# and camera motion), Shadow Catcher and Render Time (zero, as Cycles on GPU). Vector is 0.0003 px
+# (mean abs) from Cycles, Shadow Catcher 0.008% (16-Dec-26).
+add_test(NAME blend_passes_motion
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=passes_motion -DMAX_BLOCK=0.005
+                 "-DPASSES=Vector|abs:0.002|1,Shadow Catcher|0.001|0.003"
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# Shadow caustics (MNEE, kernel/mnee.h; CA5): a smooth and a rough glass sphere casting onto
+# a receiver floor from a caustic point and area light. Without MNEE the image is 9.7% (mean)
+# and 65% (blocks) from Cycles; with it 0.63% / 2.95%, inside Cycles' own seed spread
+# (0.29% / 3.7%; Parhelion's seed 7: 0.46% / 3.1%) (16-Dec-26).
+add_test(NAME blend_mnee
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=mnee -DMAX_MEAN=0.01 -DMAX_BLOCK=0.045
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# Shadow rays evaluate graphs without the tracing nodes (Cycles'
+# KERNEL_FEATURE_NODE_MASK_SURFACE_SHADOW, kernel/svm/types.h): spheres made
+# transparent by AO and Raycast outputs cast no shadow. 0.003% (mean) and 0.03%
+# (blocks) from Cycles, both integrators (17-Dec-26); tracing those nodes for
+# shadow rays casts the Raycast sphere's shadow solid.
+add_test(NAME blend_shadow_nodes
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=shadow_nodes -DMAX_BLOCK=0.005
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# Particle hair as 3D curves: round-curve intersection differs between
+# implementations. On this scene Cycles' own CPU and Metal devices differ by
+# 0.54% (mean) and 0.63% (blocks); Parhelion is 0.20% / 0.50% from Cycles on
+# Metal (12-Dec-26). The limits sit inside Cycles' own spread.
+add_test(NAME blend_particle_hair_thick
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=particle_hair_thick -DMAX_MEAN=0.004 -DMAX_BLOCK=0.006
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+
+# Stereo 3D and multi-view scenes, one test per view (--camera-view).
+foreach(test stereo_offaxis:left stereo_offaxis:right stereo_toe:left stereo_toe:right
+             stereo_spherical:left stereo_spherical:right stereo_pano:left stereo_pano:right
+             multiview:left multiview:right)
+  string(REPLACE ":" ";" parts ${test})
+  list(GET parts 0 scene)
+  list(GET parts 1 view)
+  add_test(NAME blend_${scene}_${view}
+           COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                   -DSCENES=${SCENES} -DSCENE=${scene} -DVIEW=${view} -DMAX_BLOCK=0.005
+                   -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+endforeach()
+# Adaptive Subdivision without OpenSubdiv: the exporter's uniform-level approximation.
+add_test(NAME blend_subdivision_adaptive_no_opensubdiv
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=subdivision_adaptive -DNO_OPENSUBDIV=ON -DMAX_BLOCK=0.005
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+
 # The Blender add-on (docs/PLAN.md 3.14 step 3, cmake/addon_test.cmake): the blend_
 # scenes rendered by `blender -b -E PARHELION` must be the CLI's images and passes;
-# addon_animation: -a over two frames of a moving camera, and a cancelled render.
+# addon_animation: -a over two frames of a moving camera, and a cancelled render;
+# addon_region: a render region, cropped and pasted, is the whole frame's pixels.
 if(EXISTS /Applications/Blender.app/Contents/MacOS/Blender)
   set(BLENDER /Applications/Blender.app/Contents/MacOS/Blender)
-  foreach(scene hdri_spheres caustics_clamp nodes_sky nodes_sky_ms nodes_world dof_blades animation)
+  foreach(scene hdri_spheres caustics_clamp nodes_sky nodes_sky_ms nodes_world dof_blades passes passes_motion animation region)
     set(mode frame)
     set(file ${scene})
-    if(scene STREQUAL "animation")
-      set(mode animation)
+    if(scene STREQUAL "animation" OR scene STREQUAL "region")
+      set(mode ${scene})
       set(file nodes_textures)
     endif()
     add_test(NAME addon_${scene}
@@ -267,6 +469,14 @@ if(EXISTS /Applications/Blender.app/Contents/MacOS/Blender)
                    --parhelion $<TARGET_FILE:parhelion> --out ${CMAKE_CURRENT_BINARY_DIR}/viewport_nodes_textures)
   set_tests_properties(viewport_nodes_textures PROPERTIES FAIL_REGULAR_EXPRESSION "@@CHECK FAIL;Traceback"
                        ENVIRONMENT PARHELION_CACHE=${CMAKE_CURRENT_BINARY_DIR}/blend_cache)
+  # Baking (Render > Bake through the add-on, tools/bake_test.py): every bake type and the
+  # Contributions, a bumped normal, View From Active Camera, alpha and vertex colours, against
+  # Cycles' bakes of the same scene.
+  add_test(NAME addon_bake
+           COMMAND ${BLENDER} -b --factory-startup --python-exit-code 1
+                   --python ${CMAKE_SOURCE_DIR}/tools/bake_test.py -- --parhelion $<TARGET_FILE:parhelion>)
+  set_tests_properties(addon_bake PROPERTIES FAIL_REGULAR_EXPRESSION "@@CHECK FAIL;Traceback"
+                       PASS_REGULAR_EXPRESSION "@@BAKE OK")
 endif()
 
 # spaceship: noise from caustics off its glass and polished metal.
@@ -453,3 +663,15 @@ add_test(NAME production
     -DMAX_MEAN=0.01 -DMAX_BLOCK=0.03 -DMAX_DENOISED_BLOCK=0.06
     -P ${CMAKE_SOURCE_DIR}/cmake/production_test.cmake)
 set_tests_properties(production PROPERTIES SKIP_RETURN_CODE 77)
+
+# Tests labelled "slow" check machinery a batch seldom touches and take about 10 of
+# the suite's 23 minutes: the pipeline archive's cold compile, the production still
+# at 1024 spp, the add-on runs through Blender (addon_hdri_spheres stays as their
+# smoke test) and the coffee maker demo. The per-batch run is `ctest -j1 -LE slow`;
+# run them (`ctest -j1 -L slow`) when their area changes and at milestones.
+set(PARHELION_SLOW_TESTS pipeline_archive production cycles_demo_coffee_maker)
+if(BLENDER)
+  list(APPEND PARHELION_SLOW_TESTS addon_caustics_clamp addon_nodes_sky addon_nodes_sky_ms addon_nodes_world
+       addon_dof_blades addon_animation addon_region)
+endif()
+set_tests_properties(${PARHELION_SLOW_TESTS} PROPERTIES LABELS slow)

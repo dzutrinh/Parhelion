@@ -155,6 +155,7 @@ struct SssWalk {
     uint have_opposite_interface;
     uint instance;     // the object walked in
     uint disk;         // Christensen-Burley disk probe instead of a walk: 1, or 2 if the entry was backfacing
+    float time;        // the path's shutter time (set by path_subsurface from RaySelf::time)
 };
 
 #define K_SSS_RUNNING 0u // bounce budget used up, walk not finished
@@ -296,7 +297,7 @@ K_INLINE uint subsurface_walk_steps(KG_PARAMS, K_OUT(Rng) rng, K_OUT(SssWalk) w,
         // The first ray also looks for a nearby opposite side, to guide
         // later bounces towards it.
         float tmax = bounce == 0u ? max(t, 10.0f / min(st.x, min(st.y, st.z))) : t;
-        bool hit = intersect_local(KG_ARGS, pos, D, tmax, w.instance, h);
+        bool hit = intersect_local(KG_ARGS, pos, D, tmax, w.instance, w.time, h);
         if (hit)
             tmax = h.t;
         if (bounce == 0u) {
@@ -406,7 +407,7 @@ K_INLINE uint subsurface_disk(KG_PARAMS, K_OUT(Rng) rng, SssWalk w, K_OUT(float3
     float eps = 1e-5f * (max3(abs3(o)) + tmax);
     for (uint i = 0u; i < 16u && t0 < tmax; i++) {
         Hit h;
-        if (!intersect_local(KG_ARGS, o + rd * t0, rd, tmax - t0, w.instance, h))
+        if (!intersect_local(KG_ARGS, o + rd * t0, rd, tmax - t0, w.instance, w.time, h))
             break;
         h.t += t0;
         uint slot = num_hits < K_BSSRDF_MAX_HITS ? num_hits : uint(rng_next(rng) * float(num_hits + 1u));

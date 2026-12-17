@@ -152,7 +152,10 @@ class Server:
         while True:
             m = self.read()
             if "event" in m:
-                if on_event is not None:
+                # A progress event with a newer line already read is stale: only the
+                # latest is passed on, so a slow on_event never falls behind the server.
+                stale = m.get("event") == "progress" and b"\n" in self.buf
+                if on_event is not None and not stale:
                     on_event(m)
                 continue
             if not m.get("ok"):
@@ -169,9 +172,13 @@ class Server:
         self._unmap()
         return r
 
-    def update(self, camera_matrix=None, yfov=None, width=None, height=None, seed=None):
+    def update(self, camera_matrix=None, yfov=None, width=None, height=None, seed=None, camera=None):
+        """camera: a whole camera record (scene/blend_data.h parse_camera_record, with dof_*
+        keys); or camera_matrix and yfov alone."""
         msg = {"cmd": "update"}
-        if camera_matrix is not None:
+        if camera is not None:
+            msg["camera"] = camera
+        elif camera_matrix is not None:
             msg["camera"] = {"matrix": [float(x) for x in camera_matrix]}
             if yfov is not None:
                 msg["camera"]["yfov"] = float(yfov)
@@ -182,12 +189,19 @@ class Server:
         self._unmap()
         return r
 
-    def render(self, samples=None, progress_ms=250, on_progress=None, chunk=None, target_ms=None):
+    def render(self, samples=None, progress_ms=250, on_progress=None, chunk=None, target_ms=None,
+               batch_updates=False, time_limit=0.0):
+        """batch_updates (with target_ms): samples per dispatch as Cycles' final render, 1
+        first, then about one display update's worth (1 s, after 32 samples 2 s)."""
         msg = {"cmd": "render", "progress_ms": progress_ms}
         if target_ms:
             msg["target_ms"] = float(target_ms)
+            if batch_updates:
+                msg["batch_updates"] = True
         if chunk is not None:
             msg["chunk"] = int(chunk)
+        if time_limit:   # seconds (Cycles' Time Limit)
+            msg["time_limit"] = float(time_limit)
         if samples is not None:
             msg["samples"] = int(samples)
         return self.request(msg, on_progress)

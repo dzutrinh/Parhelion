@@ -27,12 +27,18 @@ K_NAMESPACE_BEGIN
 #define K_PASS_POSITION 2u
 #define K_PASS_NORMAL 4u
 #define K_PASS_DENOISE 8u // Denoising Albedo and Denoising Normal
+#define K_PASS_ALPHA 16u  // Cycles' combined alpha: transparency (1 - alpha) in K_PASS_SLOT_ALBEDO's w
+#define K_PASS_CATCHER 32u // shadow catcher sums (K_PASS_SLOT_MATTE, _CATCHER, _BACKGROUND); megakernel only
 
-#define K_PASS_SLOTS 4u
-#define K_PASS_SLOT_ALBEDO 0u   // rgb: Denoising Albedo
+#define K_PASS_SLOTS 7u
+#define K_PASS_SLOT_ALBEDO 0u   // rgb: Denoising Albedo; w: transparency (K_PASS_ALPHA)
 #define K_PASS_SLOT_DNORMAL 1u  // xyz: Denoising Normal
 #define K_PASS_SLOT_NORMAL 2u   // xyz: Normal
 #define K_PASS_SLOT_POSDEPTH 3u // xyz: Position, w: Depth (sample 0)
+// Cycles' shadow catcher passes (kernel/film/light_passes.h), as sums:
+#define K_PASS_SLOT_MATTE 4u      // rgb: Shadow Catcher Matte (paths before a catcher split); w: its transparency
+#define K_PASS_SLOT_CATCHER 5u    // rgb: Shadow Catcher (the split paths that see only catchers); w: sample count
+#define K_PASS_SLOT_BACKGROUND 6u // rgb: Background along the camera rays that split (behind the catcher)
 
 #define K_PASS_ALPHA_THRESHOLD 0.5f // Cycles' pass_alpha_threshold default
 
@@ -43,6 +49,12 @@ struct PassSample {
     float3 normal;
     float4 pos_depth;
     uint has_pos_depth; // pos_depth replaces the stored value at sample 0
+    float transparent;  // Cycles' film_write_transparent: 1 - alpha this sample adds
+    // Shadow catcher (render_sample only): matte rgb and transparency, catcher rgb and
+    // split count, background behind the catcher.
+    float4 matte;
+    float4 catcher;
+    float3 background;
 };
 
 K_INLINE void pass_clear(K_OUT(PassSample) po)
@@ -52,6 +64,10 @@ K_INLINE void pass_clear(K_OUT(PassSample) po)
     po.normal = zero3();
     po.pos_depth = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
     po.has_pos_depth = 0u;
+    po.transparent = 0.0f;
+    po.matte = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    po.catcher = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    po.background = zero3();
 }
 
 K_INLINE float k_smoothstep(float e0, float e1, float x)

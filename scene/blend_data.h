@@ -27,9 +27,18 @@ struct BlendMeshCache {
     size_t hits = 0, misses = 0; // last load
 };
 
+// A camera record (blender/parhelion/export.py camera_record; also the
+// server's "update" camera): matrix, field of view, projection, clipping,
+// window, stereo and motion. With `view` (--camera-view), the record's "views" entry of that
+// name (a stereo or multi-view eye) replaces it. Throws on a bad record.
+SceneCamera parse_camera_record(const json::Value& cam, const std::string& view = "");
+
 // Returns false and fills `error` on failure; `warnings` collects notes.
+// `render_width`/`render_height`, when set, are the size rendered (a
+// --resolution-percentage override): adaptive subdivision dices for it.
 bool load_blend_data(const json::Value& index, const std::string& dir, Scene& scene,
                      std::string* error = nullptr, std::vector<std::string>* warnings = nullptr,
-                     BlendMeshCache* cache = nullptr);
+                     BlendMeshCache* cache = nullptr, const std::string& view = "", uint32_t render_width = 0,
+                     uint32_t render_height = 0);
 
 } // namespace parhelion

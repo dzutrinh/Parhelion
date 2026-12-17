@@ -20,12 +20,15 @@ struct SceneArrays {
 
 // The scene in the exact layout the kernel reads (kernel/scene_data.h).
 // Both devices upload these arrays as they are.
-struct PackedScene : kernel::SceneArrays {
+// Everything but the kernel arrays: what a device keeps after uploading
+// them (a second host copy of the arrays doubled San Miguel's memory).
+struct PackedSceneInfo {
     uint32_t env_width = 0;
     uint32_t env_height = 0;
     uint32_t num_light_nodes = 0; // 0: no light tree (light_cdf only)
     bool light_tree_nee = false;  // surfaces pick lights with the tree too (else only media segments)
     float env_select_prob = 0.0f;
+    uint32_t world_lamp = 0xFFFFu << 16; // KernelParams::world_lamp (K_LF_* of the world)
     bool has_alpha = false;
     bool has_volumes = false; // some instance has a material with a volume
     // K_FEAT_* the kernel needs for this scene (kernel/features.h).
@@ -44,6 +47,11 @@ struct PackedScene : kernel::SceneArrays {
     // The world's node graph (Scene::world_material), else K_NO_WORLD; then
     // env_pixels is its importance map, baked by bake_world.
     uint32_t world_material = 0xFFFFFFFFu;
+    uint32_t world_lightgroup = 0xFFFFFFFFu; // KernelParams::world_lgroup
+    uint32_t world_volume = 0xFFFFu; // the world's medium (Scene::world_volume), else K_VOL_EMPTY
+    bool use_caustics = false;       // MNEE: caustic casters, receivers and lights (kernel/mnee.h)
+    uint32_t bake_instance = 0xFFFFFFFFu; // baking: Scene::bake_target's instance (KernelParams::bake_instance)
+    uint32_t linking = 0;            // K_LINK_*: inst_link is filled (light/shadow linking, object AO Distance)
     // Instances with geometry come first; the rest are light frames
     // (M5 step 8: object coordinates of a light's node graph), which are
     // not in the acceleration structure.
@@ -60,7 +68,9 @@ struct PackedScene : kernel::SceneArrays {
         std::vector<uint32_t> ops;
     };
     std::vector<SvmProgram> svm_programs;
+};
 
+struct PackedScene : kernel::SceneArrays, PackedSceneInfo {
     // Fills the scene fields of kernel params (not camera or sampling).
     void fill_params(kernel::KernelParams& kp) const;
 };
@@ -68,7 +78,18 @@ struct PackedScene : kernel::SceneArrays {
 // light_tree: NEE picks lights with the light tree (scene/light_tree.cpp)
 // rather than by power. Better per sample with many lights, but each
 // choice costs far more, so it is off by default.
-PackedScene pack_scene(const Scene& scene, bool light_tree = false);
+// cycles_pick (without the tree): pick as Cycles' light distribution does
+// with its tree off: emissive triangles by area in one half, the other
+// lights and the world uniformly in the other. The expected image is the
+// same as picking by power only while every way a light is reached sees
+// the same geometry; it is not when a light sits behind an object hidden
+// from shadow rays only (Cycles' visibility; the classroom's lamp globes),
+// or when samples are clamped, so .blend scenes follow Cycles' choice.
+// shading_only: stop once the instances are packed (no lights, light tree,
+// world map or majorants): enough to run surface programs on the host
+// (scene/displace.cpp).
+PackedScene pack_scene(const Scene& scene, bool light_tree = false, bool cycles_pick = false,
+                       bool shading_only = false);
 
 // Evaluates the world's node graph (material `world`) at the centre of each
 // texel of a w x h equirectangular map (kernel/env.h layout, row 0 = top),
@@ -85,6 +106,9 @@ std::vector<float3> bake_world(const PackedScene& ps, uint32_t world, const kern
 // values at every voxel of the grids it reads (`graph_grids`, indices into
 // ps.grids). Returns the global majorant of sigma_t
 // (KMaterial::vol_emission.w).
+// The world medium's majorant (a node graph without bounds): its value at the origin, exact when it
+// is constant (a varying one is warned about in app/cli.cpp).
+float world_volume_majorant(PackedScene& ps, uint32_t mat);
 float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint32_t>& instances,
                            const std::vector<int32_t>& graph_grids = {});
 

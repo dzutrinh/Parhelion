@@ -1,9 +1,14 @@
 #include "device/cpu/bvh.h"
 
 #include "device/cpu/curve_intersect.h"
+#ifdef PARHELION_EMBREE
+#include "device/cpu/embree_bvh.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 namespace parhelion {
 
@@ -30,18 +35,42 @@ float area(float3 lo, float3 hi)
 
 } // namespace
 
+#ifdef PARHELION_EMBREE
+CpuBvh::CpuBvh() = default;
+CpuBvh::~CpuBvh() = default;
+#else
+class EmbreeBvh {};
+CpuBvh::CpuBvh() = default;
+CpuBvh::~CpuBvh() = default;
+#endif
+
+std::string CpuBvh::backend()
+{
+#ifdef PARHELION_EMBREE
+    const char* pick = std::getenv("PARHELION_CPU_BVH");
+    if (!(pick && std::strcmp(pick, "builtin") == 0))
+        return "Embree " + EmbreeBvh::version();
+#endif
+    return "built-in BVH";
+}
+
 void CpuBvh::build(const PackedScene& ps)
 {
     tris_.clear();
     segs_.clear();
     nodes_.clear();
+    embree_.reset();
+#ifdef PARHELION_EMBREE
+    const char* pick = std::getenv("PARHELION_CPU_BVH");
+    bool use_embree = !(pick && std::strcmp(pick, "builtin") == 0);
+#else
+    constexpr bool use_embree = false;
+#endif
     ribbon_steps_ = int(std::max(ps.curve_subdivisions, 1u));
     for (uint32_t i = 0; i < ps.num_geometry_instances; i++) { // light frames follow (not geometry)
         const kernel::KInstance& in = ps.instances[i];
         const kernel::KMesh& m = ps.meshes[in.mesh];
-        uint32_t mask = (m.flags & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : K_MASK_OPAQUE;
-        if (m.flags & K_MESH_HAS_VOLUME_BOUND) // shadow rays find these with the closest-hit loop
-            mask = K_MASK_VOLUME | ((m.flags & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : 0u);
+        uint32_t mask = kernel::instance_mask(m.flags, in.pad2);
         if (m.flags & K_MESH_CURVES) {
             // World space; the radius scales by the cube root of the
             // transform's determinant (Cycles' Hair::apply_transform).
@@ -57,6 +86,7 @@ void CpuBvh::build(const PackedScene& ps)
                     sg.c[k] = kernel::float4{w.x, w.y, w.z, p.w * scale};
                 }
                 sg.flags = m.flags & (K_MESH_CURVE_RIBBON | K_MESH_CURVE_LINEAR);
+                sg.curve = ps.indices[(m.first_triangle + t) * 3 + 1];
                 // Bounds: Catmull-Rom stays in the hull of its four points
                 // only loosely, so the hull is padded by a third of its size.
                 float3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
@@ -74,6 +104,29 @@ void CpuBvh::build(const PackedScene& ps)
             }
             continue;
         }
+        if (m.flags & K_MESH_POINTS) {
+            // World-space spheres, the radius scaled as the curves' above
+            // (Cycles' PointCloud::apply_transform); the self "curve" is the
+            // point (kernel/geometry.h ray_self_curve).
+            float3 c0{in.xform[0].x, in.xform[1].x, in.xform[2].x}, c1{in.xform[0].y, in.xform[1].y, in.xform[2].y},
+                c2{in.xform[0].z, in.xform[1].z, in.xform[2].z};
+            float scale = std::cbrt(std::fabs(simd::dot(simd::cross(c0, c1), c2)));
+            for (uint32_t t = 0; t < m.num_triangles; t++) {
+                uint32_t pi = ps.indices[(m.first_triangle + t) * 3];
+                kernel::float4 p = ps.positions[m.first_vertex + pi];
+                float3 w = xform_point(in, p.xyz);
+                Seg sg;
+                sg.c[0] = sg.c[1] = sg.c[2] = sg.c[3] = kernel::float4{w.x, w.y, w.z, p.w * scale};
+                sg.flags = K_MESH_POINTS;
+                sg.curve = pi;
+                float r = p.w * scale;
+                tris_.push_back(Tri{w - r, float3{2 * r, 2 * r, 2 * r}, float3{0, 0, 0}, i, t, mask, uint32_t(segs_.size())});
+                segs_.push_back(sg);
+            }
+            continue;
+        }
+        if (use_embree)
+            continue; // Embree instances the mesh instead
         for (uint32_t t = 0; t < m.num_triangles; t++) {
             uint32_t tri = m.first_triangle + t;
             float3 p[3];
@@ -82,6 +135,23 @@ void CpuBvh::build(const PackedScene& ps)
             tris_.push_back(Tri{p[0], p[1] - p[0], p[2] - p[0], i, t, mask, UINT32_MAX});
         }
     }
+#ifdef PARHELION_EMBREE
+    if (use_embree) {
+        // tris_ holds only the curve segments' boxes here.
+        std::vector<EmbreeCurveSeg> curves;
+        curves.reserve(tris_.size());
+        for (const Tri& t : tris_) {
+            const Seg& sg = segs_[t.curve];
+            curves.push_back(EmbreeCurveSeg{{sg.c[0], sg.c[1], sg.c[2], sg.c[3]}, t.p0, t.p0 + t.e1, sg.flags,
+                                            t.instance, t.prim, t.mask, sg.curve});
+        }
+        tris_.clear();
+        segs_.clear();
+        embree_ = std::make_unique<EmbreeBvh>();
+        embree_->build(ps, std::move(curves), ribbon_steps_);
+        return;
+    }
+#endif
     if (tris_.empty())
         return;
 
@@ -191,7 +261,8 @@ void CpuBvh::subdivide(uint32_t ni, std::vector<float3>& centroids, int depth)
 }
 
 template <bool AnyHit>
-bool CpuBvh::traverse(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::Hit* hit, uint32_t instance) const
+bool CpuBvh::traverse(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::Hit* hit, uint32_t instance,
+                      uint32_t self_inst, uint32_t self_curve) const
 {
     if (nodes_.empty())
         return false;
@@ -222,12 +293,11 @@ bool CpuBvh::traverse(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::H
                     if (instance != UINT32_MAX)
                         continue; // local queries (subsurface) see triangles only
                     const Seg& sg = segs_[t.curve];
+                    if (sg.curve == self_curve && t.instance == self_inst)
+                        continue; // the curve the ray leaves (Cycles' self primitive)
                     kernel::float4 c[4] = {sg.c[0], sg.c[1], sg.c[2], sg.c[3]};
                     curve::CurveHit ch;
-                    bool ok = (sg.flags & K_MESH_CURVE_RIBBON)
-                                  ? curve::ribbon_intersect(ro, rd, 0.0f, tmax, ribbon_steps_, c, &ch)
-                              : (sg.flags & K_MESH_CURVE_LINEAR) ? curve::linear_curve_intersect(ro, rd, 0.0f, tmax, c, &ch)
-                                                                 : curve::curve_intersect_recursive(ro, rd, 0.0f, tmax, c, &ch);
+                    bool ok = curve::segment_intersect(sg.flags, ro, rd, 0.0f, tmax, ribbon_steps_, c, &ch);
                     if (!ok || !(ch.t > 0.0f && ch.t < tmax))
                         continue;
                     if constexpr (AnyHit)
@@ -284,19 +354,32 @@ bool CpuBvh::traverse(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::H
     return found;
 }
 
-bool CpuBvh::intersect(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::Hit& hit) const
+bool CpuBvh::intersect(float3 ro, float3 rd, float tmax, uint32_t mask, kernel::Hit& hit, uint32_t self_inst,
+                       uint32_t self_curve) const
 {
-    return traverse<false>(ro, rd, tmax, mask, &hit);
+#ifdef PARHELION_EMBREE
+    if (embree_)
+        return embree_->intersect(ro, rd, tmax, mask, hit, self_inst, self_curve);
+#endif
+    return traverse<false>(ro, rd, tmax, mask, &hit, UINT32_MAX, self_inst, self_curve);
 }
 
 bool CpuBvh::intersect_instance(float3 ro, float3 rd, float tmax, uint32_t instance, kernel::Hit& hit) const
 {
+#ifdef PARHELION_EMBREE
+    if (embree_)
+        return embree_->intersect_instance(ro, rd, tmax, instance, hit);
+#endif
     return traverse<false>(ro, rd, tmax, K_MASK_ALL, &hit, instance);
 }
 
-bool CpuBvh::occluded(float3 ro, float3 rd, float tmax, uint32_t mask) const
+bool CpuBvh::occluded(float3 ro, float3 rd, float tmax, uint32_t mask, uint32_t self_inst, uint32_t self_curve) const
 {
-    return traverse<true>(ro, rd, tmax, mask, nullptr);
+#ifdef PARHELION_EMBREE
+    if (embree_)
+        return embree_->occluded(ro, rd, tmax, mask, self_inst, self_curve);
+#endif
+    return traverse<true>(ro, rd, tmax, mask, nullptr, UINT32_MAX, self_inst, self_curve);
 }
 
 } // namespace parhelion

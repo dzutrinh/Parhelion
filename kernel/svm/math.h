@@ -524,6 +524,101 @@ K_INLINE float3 svm_mapping(uint type, float3 v, float3 location, float3 rotatio
 // Rec.709 luminance (Cycles' linear_rgb_to_gray for a Rec.709 scene).
 K_INLINE float svm_gray(float3 c) { return 0.2126729f * c.x + 0.7151522f * c.y + 0.0721750f * c.z; }
 
+// ---- Integer and Boolean Math (Cycles' kernel/svm/integer_math.h, boolean_math.h).
+// Sums and products wrap, as Cycles' int arithmetic does in practice.
+
+K_INLINE int svm_iabs(int a) { return a < 0 ? int(0u - uint(a)) : a; }
+K_INLINE int svm_iadd(int a, int b) { return int(uint(a) + uint(b)); }
+K_INLINE int svm_imul(int a, int b) { return int(uint(a) * uint(b)); }
+
+K_INLINE int svm_integer_math_divide_floor(int a, int b)
+{
+    int d = a / b;
+    int r = a % b;
+    return (r != 0) ? (d - int((a < 0) != (b < 0))) : d;
+}
+
+K_INLINE int svm_integer_math_gcd(int a, int b)
+{
+    a = svm_iabs(a);
+    b = svm_iabs(b);
+    while (b != 0) {
+        int t = b;
+        b = a % b;
+        a = t;
+    }
+    return a;
+}
+
+K_INLINE int svm_integer_math_power(int base, int exponent)
+{
+    if (exponent < 0) {
+        if (base == 1 || base == -1)
+            return (base < 0 && (exponent & 1) != 0) ? -1 : 1;
+        return 0;
+    }
+    int result = 1;
+    while (exponent != 0) {
+        if ((exponent & 1) != 0)
+            result = svm_imul(result, base);
+        exponent >>= 1;
+        base = svm_imul(base, base);
+    }
+    return result;
+}
+
+K_INLINE int svm_integer_math(uint type, int a, int b, int c)
+{
+    switch (type) {
+    case K_IMATH_ADD: return svm_iadd(a, b);
+    case K_IMATH_SUBTRACT: return int(uint(a) - uint(b));
+    case K_IMATH_MULTIPLY: return svm_imul(a, b);
+    case K_IMATH_DIVIDE: return (b != 0) ? (a / b) : 0;
+    case K_IMATH_MULTIPLY_ADD: return svm_iadd(svm_imul(a, b), c);
+    case K_IMATH_POWER: return svm_integer_math_power(a, b);
+    case K_IMATH_FLOORED_MODULO: return (b != 0) ? (((a % b) + b) % b) : 0;
+    case K_IMATH_ABSOLUTE: return svm_iabs(a);
+    case K_IMATH_MINIMUM: return a < b ? a : b;
+    case K_IMATH_MAXIMUM: return a > b ? a : b;
+    case K_IMATH_GCD: return svm_integer_math_gcd(a, b);
+    case K_IMATH_LCM: {
+        int gcd = svm_integer_math_gcd(a, b);
+        return (gcd != 0) ? svm_iabs(svm_imul(a / gcd, b)) : 0;
+    }
+    case K_IMATH_NEGATE: return int(0u - uint(a));
+    case K_IMATH_SIGN: return int(0 < a) - int(a < 0);
+    case K_IMATH_DIVIDE_FLOOR: return (b != 0) ? svm_integer_math_divide_floor(a, b) : 0;
+    case K_IMATH_DIVIDE_CEIL: return (b != 0) ? -svm_integer_math_divide_floor(a, -b) : 0;
+    case K_IMATH_DIVIDE_ROUND: {
+        int abs_b = svm_iabs(b);
+        int sign_b = int(0 < b) - int(b < 0);
+        if (a >= 0)
+            return ((abs_b != 0) ? ((2 * a + abs_b) / (2 * abs_b)) : 0) * sign_b;
+        return -((abs_b != 0) ? ((2 * -a + abs_b) / (2 * abs_b)) : 0) * sign_b;
+    }
+    case K_IMATH_MODULO: return (b != 0) ? (a % b) : 0;
+    default: return 0;
+    }
+}
+
+K_INLINE int svm_boolean_math(uint type, int a_int, int b_int)
+{
+    bool a = a_int > 0, b = b_int > 0, r = false;
+    switch (type) {
+    case K_BMATH_AND: r = a && b; break;
+    case K_BMATH_OR: r = a || b; break;
+    case K_BMATH_NOT: r = !a; break;
+    case K_BMATH_NAND: r = !(a && b); break;
+    case K_BMATH_NOR: r = !(a || b); break;
+    case K_BMATH_XNOR: r = a == b; break;
+    case K_BMATH_XOR: r = a != b; break;
+    case K_BMATH_IMPLY: r = !a || b; break;
+    case K_BMATH_NIMPLY: r = a && !b; break;
+    default: break;
+    }
+    return r ? 1 : 0;
+}
+
 K_NAMESPACE_END
 
 #endif

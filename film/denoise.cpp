@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 
 extern char** environ;
 
@@ -51,6 +52,7 @@ struct OidnApi {
     void (*setFilterImage)(void*, const char*, void*, int, size_t, size_t, size_t, size_t, size_t) = nullptr;
     void (*unsetFilterImage)(void*, const char*) = nullptr;
     void (*setFilterBool)(void*, const char*, bool) = nullptr;
+    void (*setFilterInt)(void*, const char*, int) = nullptr;
     void (*commitFilter)(void*) = nullptr;
     void (*executeFilter)(void*) = nullptr;
     void (*releaseFilter)(void*) = nullptr;
@@ -82,6 +84,7 @@ struct OidnApi {
         sym(setFilterImage, "oidnSetFilterImage");
         sym(unsetFilterImage, "oidnUnsetFilterImage");
         sym(setFilterBool, "oidnSetFilterBool");
+        sym(setFilterInt, "oidnSetFilterInt");
         sym(commitFilter, "oidnCommitFilter");
         sym(executeFilter, "oidnExecuteFilter");
         sym(releaseFilter, "oidnReleaseFilter");
@@ -108,8 +111,20 @@ public:
     void* device = nullptr;
     std::string path;
 
+    // Filters and buffers are kept between calls, as Cycles' OIDN denoiser
+    // (denoiser_oidn.cpp: one filter, committed again only for a new size):
+    // a new filter compiles its network, ~100 ms per call in the viewport.
+    std::map<std::string, void*> filters;
+    void* bufs[4] = {}; // color, albedo, normal, result
+    size_t buf_bytes = 0;
+
     ~OidnDenoiser() override
     {
+        for (auto& f : filters)
+            api.releaseFilter(f.second);
+        for (void* b : bufs)
+            if (b)
+                api.releaseBuffer(b);
         if (device)
             api.releaseDevice(device);
         // The library stays loaded: OIDN keeps threads and statics alive.
@@ -129,23 +144,33 @@ public:
     // Runs the RT filter. `inputs`: (image name, buffer) pairs; clean_aux:
     // the albedo / normal inputs are already denoised.
     bool run(std::initializer_list<std::pair<const char*, void*>> inputs, void* output, unsigned w, unsigned h,
-             bool hdr, bool clean_aux, std::string* error)
+             bool hdr, bool clean_aux, DenoiseSettings::Quality quality, std::string* error)
     {
-        void* filter = api.newFilter(device, "RT");
-        if (!filter)
-            return check(error);
+        std::string key = std::to_string(int(hdr)) + std::to_string(int(clean_aux)) + std::to_string(int(quality));
+        for (auto [name, buf] : inputs)
+            key += std::string(":") + name + (buf == output ? "=out" : "");
+        void*& filter = filters[key];
+        if (!filter) {
+            filter = api.newFilter(device, "RT");
+            if (!filter) {
+                filters.erase(key);
+                return check(error);
+            }
+            api.setFilterBool(filter, "hdr", hdr);
+            api.setFilterBool(filter, "cleanAux", clean_aux);
+            // Cycles' denoiser_oidn_base.cpp: OIDN_QUALITY_FAST 4, BALANCED 5, HIGH 6.
+            api.setFilterInt(filter, "quality",
+                             quality == DenoiseSettings::Fast ? 4 : quality == DenoiseSettings::Balanced ? 5 : 6);
+        }
         for (auto [name, buf] : inputs)
             api.setFilterImage(filter, name, buf, kOidnFormatFloat3, w, h, 0, sizeof(float3), 0);
         api.setFilterImage(filter, "output", output, kOidnFormatFloat3, w, h, 0, sizeof(float3), 0);
-        api.setFilterBool(filter, "hdr", hdr);
-        api.setFilterBool(filter, "cleanAux", clean_aux);
-        api.commitFilter(filter);
+        api.commitFilter(filter); // cheap unless the size changed
         bool ok = check(error);
         if (ok) {
             api.executeFilter(filter);
             ok = check(error);
         }
-        api.releaseFilter(filter);
         return ok;
     }
 
@@ -158,11 +183,21 @@ public:
             set_error(error, "oidn: a normal guide needs an albedo guide too");
             return false;
         }
-        void* color = api.newBuffer(device, bytes);
-        void* albedo = has_albedo ? api.newBuffer(device, bytes) : nullptr;
-        void* normal = has_normal ? api.newBuffer(device, bytes) : nullptr;
-        void* result = api.newBuffer(device, bytes);
-        bool ok = check(error) && color && result && (!has_albedo || albedo) && (!has_normal || normal);
+        if (bytes > buf_bytes || !bufs[0]) {
+            for (void*& b : bufs) {
+                if (b)
+                    api.releaseBuffer(b);
+                b = api.newBuffer(device, bytes);
+            }
+            buf_bytes = bytes;
+        }
+        void* color = bufs[0];
+        void* albedo = has_albedo ? bufs[1] : nullptr;
+        void* normal = has_normal ? bufs[2] : nullptr;
+        void* result = bufs[3];
+        bool ok = check(error) && color && result && bufs[1] && bufs[2];
+        if (!ok)
+            buf_bytes = 0;
         if (ok) {
             api.writeBuffer(color, 0, bytes, in.color.data());
             if (has_albedo)
@@ -171,27 +206,29 @@ public:
                 api.writeBuffer(normal, 0, bytes, in.normal.data());
             ok = check(error);
         }
-        // Prefilter the guides in place (Cycles' "Accurate" prefilter).
-        if (ok && has_albedo)
-            ok = run({{"albedo", albedo}}, albedo, w, h, false, false, error);
-        if (ok && has_normal)
-            ok = run({{"normal", normal}}, normal, w, h, false, false, error);
+        // Cycles' prefilters (denoiser_oidn.cpp): Accurate denoises the
+        // guides first; Fast gives them noisy (cleanAux off); None takes
+        // them as clean.
+        const auto q = in.settings.quality;
+        const bool accurate = in.settings.prefilter == DenoiseSettings::Accurate;
+        const bool clean = in.settings.prefilter != DenoiseSettings::FastPrefilter;
+        if (ok && has_albedo && accurate)
+            ok = run({{"albedo", albedo}}, albedo, w, h, false, false, q, error);
+        if (ok && has_normal && accurate)
+            ok = run({{"normal", normal}}, normal, w, h, false, false, q, error);
         if (ok) {
             if (has_normal)
-                ok = run({{"color", color}, {"albedo", albedo}, {"normal", normal}}, result, w, h, true, true, error);
+                ok = run({{"color", color}, {"albedo", albedo}, {"normal", normal}}, result, w, h, true, clean, q, error);
             else if (has_albedo)
-                ok = run({{"color", color}, {"albedo", albedo}}, result, w, h, true, true, error);
+                ok = run({{"color", color}, {"albedo", albedo}}, result, w, h, true, clean, q, error);
             else
-                ok = run({{"color", color}}, result, w, h, true, false, error);
+                ok = run({{"color", color}}, result, w, h, true, false, q, error);
         }
         if (ok) {
             out.resize(size_t(w) * h);
             api.readBuffer(result, 0, bytes, out.data());
             ok = check(error);
         }
-        for (void* b : {color, albedo, normal, result})
-            if (b)
-                api.releaseBuffer(b);
         return ok;
     }
 };

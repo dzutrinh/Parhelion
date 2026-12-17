@@ -21,11 +21,15 @@ class MetalDevice;
 //                                          e.g. ["--manifest", "m.json", "--spp", "64"]
 //                                          -> {"ok", "width", "height", "spp", "film",
 //                                              "triangles", "instances", "load_ms", "read_ms", "upload_ms",
-//                                              "meshes_cached", "meshes_read"[, "structures_reused",
-//                                              "structures_built"]}
+//                                              "meshes_cached", "meshes_read", "warnings" (materials
+//                                              rendered with their viewport colours)[,
+//                                              "structures_reused", "structures_built"]}
 //   {"cmd": "update", "camera": {"matrix": [16], "yfov": r}, "width": w, "height": h, "seed": s}
 //                                          any of them; the matrix is Blender's camera
-//                                          matrix_world, row-major. Clears the samples.
+//                                          matrix_world, row-major. The camera may add
+//                                          the rest of a camera record (scene/blend_data.h
+//                                          parse_camera_record: projection, clipping, window)
+//                                          and the dof_* keys of a manifest. Clears the samples.
 //                                          -> {"ok", "width", "height", "film"}
 //   {"cmd": "edit", "args": [...]}          the scene again after an edit (the same options
 //                                          as load), keeping the camera, film size and

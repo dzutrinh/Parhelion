@@ -69,6 +69,23 @@ K_INLINE void vstack_set(K_OUT(uint) s0, K_OUT(uint) s1, uint i, uint id)
 
 K_INLINE bool vstack_empty(uint s0, uint s1) { return s0 == K_VOL_STACK_EMPTY && s1 == K_VOL_STACK_EMPTY; }
 
+// How direct light is sampled in the stack's media (Cycles'
+// volume_stack_sample_method): 1 distance, 2 equiangular, 3 both with MIS
+// (Volume Sampling; Multiple Importance is the default). Media that differ
+// give MIS.
+K_INLINE uint vstack_sample_method(KernelScene sc, uint s0, uint s1)
+{
+    uint method = 0u;
+    for (uint i = 0u; i < K_VOL_STACK; i++) {
+        uint id = vstack_get(s0, s1, i);
+        if (id == K_VOL_EMPTY)
+            continue;
+        uint f = sc.materials[id].flags;
+        method |= (f & K_MATF_VOL_EQUIANGULAR) != 0u ? 2u : (f & K_MATF_VOL_DISTANCE) != 0u ? 1u : 3u;
+    }
+    return method == 0u ? 3u : method;
+}
+
 // Enters (adds) or leaves (removes) the medium of material `id`.
 K_INLINE void vstack_update(K_OUT(uint) s0, K_OUT(uint) s1, uint id, bool enter)
 {
@@ -92,7 +109,7 @@ K_INLINE float vol_density(KernelScene sc, KMaterial m, float3 p)
 {
     float d = m.vol_scatter.w;
     if (m.vol_grid >= 0)
-        d *= grid_sample(sc, uint(m.vol_grid), p);
+        d *= grid_sample(sc, uint(m.vol_grid), p, (m.flags & K_MATF_VOL_CUBIC) != 0u);
     return d;
 }
 

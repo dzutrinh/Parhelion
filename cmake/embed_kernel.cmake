@@ -3,9 +3,10 @@
 #
 # The C preprocessor resolves #include and the K_* macros with K_MSL defined.
 # <metal_stdlib> is prepended afterwards so the host preprocessor never sees it.
+# DEFINES: extra -D flags (the motion blur variant: -DK_MOTION=1).
 
 execute_process(
-  COMMAND ${CLANG} -E -P -x c -std=c11 -nostdinc -undef -DK_MSL=1
+  COMMAND ${CLANG} -E -P -x c -std=c11 -nostdinc -undef -DK_MSL=1 ${DEFINES}
           -I ${KERNEL_DIR} ${KERNEL_DIR}/kernel.metal
   OUTPUT_VARIABLE SRC
   ERROR_VARIABLE ERR

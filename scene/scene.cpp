@@ -1,6 +1,7 @@
 #include "scene/scene.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace parhelion {
@@ -59,8 +60,11 @@ OrbitCamera OrbitCamera::look(float3 origin, float3 forward, float pivot_distanc
 OrbitCamera OrbitCamera::for_scene(const Scene& scene)
 {
     Bounds b = scene.world_bounds();
-    if (scene.camera)
-        return from_xform(scene.camera->xform, scene.camera->yfov, b);
+    if (scene.camera) {
+        OrbitCamera c = from_xform(scene.camera->xform, scene.camera->yfov, b);
+        c.pano = scene.camera->pano;
+        return c;
+    }
     OrbitCamera c;
     if (b.valid()) {
         c.target = b.center();
@@ -115,13 +119,41 @@ kernel::Camera OrbitCamera::to_kernel(uint32_t width, uint32_t height) const
     float3 cam_up = simd::cross(right, forward);
 
     float th = std::tan(0.5f * fov_y);
-    float aspect = float(width) / float(std::max(height, 1u));
+    float aspect = float(width) / float(std::max(height, 1u)) * pano.pixel_aspect;
 
     kernel::Camera c{};
     c.origin = float4{o.x, o.y, o.z, 0.0f};
     c.forward = float4{forward.x, forward.y, forward.z, 0.0f};
     c.right = float4{right.x, right.y, right.z, 0.0f} * (th * aspect);
     c.up = float4{cam_up.x, cam_up.y, cam_up.z, 0.0f} * th;
+    if (pano.type == K_CAM_ORTHO) {
+        // Half the view's extent in scene units (kernel/camera.h).
+        float hh = 0.5f * pano.ortho_height;
+        c.right = float4{right.x, right.y, right.z, 0.0f} * (hh * aspect);
+        c.up = float4{cam_up.x, cam_up.y, cam_up.z, 0.0f} * hh;
+        c.pano = float4{std::bit_cast<float>(uint32_t(K_CAM_ORTHO)), 0.0f, 0.0f, 0.0f};
+    } else if (pano.type != K_PANO_NONE) {
+        // A panorama takes the camera's axes only (kernel/camera.h).
+        c.right = float4{right.x, right.y, right.z, 0.0f};
+        c.up = float4{cam_up.x, cam_up.y, cam_up.z, 0.0f};
+        c.pano = float4{std::bit_cast<float>(pano.type), pano.fov, pano.lens, pano.k0};
+        c.pano_range = pano.range;
+        c.pano_sensor = float4{pano.sensor_w, pano.sensor_h, 0.0f, 0.0f};
+    }
+    c.pano_sensor.z = pano.clip_start;
+    c.pano_sensor.w = pano.clip_end;
+    bool unset = pano.window.x == 0.0f && pano.window.y == 0.0f && pano.window.z == 0.0f && pano.window.w == 0.0f;
+    c.window = !unset ? pano.window
+               : pano.type != K_PANO_NONE && pano.type != K_CAM_ORTHO ? float4{0.0f, 1.0f, 0.0f, 1.0f}
+                                                                       : float4{-1.0f, 1.0f, -1.0f, 1.0f};
+    c.stereo = pano.stereo;
+    const CameraMotion& m = pano.motion;
+    c.motion_q_pre = m.q_pre;
+    c.motion_q_post = m.q_post;
+    c.motion_t_pre = m.t_pre;
+    c.motion_t_post = m.t_post;
+    c.shutter = float4{m.on ? 1.0f : 0.0f, m.rolling ? 1.0f : 0.0f, m.rolling_duration,
+                       m.steps.size() > 6 ? float(m.steps.size() / 2) : 0.0f};
     return c;
 }
 

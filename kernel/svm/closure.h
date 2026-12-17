@@ -226,8 +226,12 @@ K_INLINE uint svm_closure(SvmProg pr, uint pc, K_THREAD float* stack, Surface s,
         r.c.pw += mix_w;
         return len;
     }
-    if (mix_w == 0.0f || kind == K_CLN_HOLDOUT)
+    if (mix_w == 0.0f)
         return len;
+    if (kind == K_CLN_HOLDOUT) { // Cycles: closure_weight * mix_weight
+        r.c.holdout += one3() * mix_w;
+        return len;
+    }
     float3 a = svm_load3(pr, stack, svm_lo(w2)); // colour (or base) operand
     float3 N = s.ns;
     if (svm_hi(w1) != K_SVM_NONE)
@@ -264,7 +268,7 @@ K_INLINE uint svm_closure(SvmProg pr, uint pc, K_THREAD float* stack, Surface s,
         r.c.sss_ior = svm_load(pr, stack, svm_hi(w3));
         r.c.sss_alpha = saturatef(svm_load(pr, stack, svm_lo(w4)));
         r.c.sss_aniso = svm_load(pr, stack, svm_hi(w4));
-        r.c.sss_N = maybe_valid_specular_N(s.ng, wi, N);
+        r.c.sss_N = maybe_valid_specular_N(s.mflags, s.ng, wi, N);
         r.c.sss_method = opt;
         return len;
     }
@@ -282,13 +286,13 @@ K_INLINE uint svm_closure(SvmProg pr, uint pc, K_THREAD float* stack, Surface s,
         break;
     case K_CLN_TRANSLUCENT:
         if (K_HAS(K_FEAT_CL_EXTRA))
-            bsdf_push(L, svm_closure_lambert(a * mix_w, maybe_valid_specular_N(s.ng, wi, N), K_CL_TRANSLUCENT));
+            bsdf_push(L, svm_closure_lambert(a * mix_w, maybe_valid_specular_N(s.mflags, s.ng, wi, N), K_CL_TRANSLUCENT));
         break;
     case K_CLN_GLOSSY: {
         if (!refl)
             break;
         uint w3 = pr.p[pc + 3u], w4 = pr.p[pc + 4u];
-        Closure c = svm_closure_begin(a * mix_w, K_CL_GGX, K_FR_NONE, maybe_valid_specular_N(s.ng, wi, N));
+        Closure c = svm_closure_begin(a * mix_w, K_CL_GGX, K_FR_NONE, maybe_valid_specular_N(s.mflags, s.ng, wi, N));
         if (!(c.sample_weight > 0.0f))
             break;
         float rough = sqr(saturatef(svm_load(pr, stack, svm_hi(w2))));
@@ -319,7 +323,7 @@ K_INLINE uint svm_closure(SvmProg pr, uint pc, K_THREAD float* stack, Surface s,
         if (!refr || !K_HAS(K_FEAT_CL_EXTRA))
             break;
         uint w3 = pr.p[pc + 3u];
-        Closure c = svm_closure_begin(a * mix_w, K_CL_GGX_REFRACTION, K_FR_NONE, maybe_valid_specular_N(s.ng, wi, N));
+        Closure c = svm_closure_begin(a * mix_w, K_CL_GGX_REFRACTION, K_FR_NONE, maybe_valid_specular_N(s.mflags, s.ng, wi, N));
         float eta = max(svm_load(pr, stack, svm_lo(w3)), 1e-5f);
         c.ior = s.backfacing ? 1.0f / eta : eta;
         float rough = sqr(svm_load(pr, stack, svm_hi(w2)));
@@ -337,7 +341,7 @@ K_INLINE uint svm_closure(SvmProg pr, uint pc, K_THREAD float* stack, Surface s,
         // colour goes into the weight instead (the same product).
         float3 color = make_float3(max(a.x, 0.0f), max(a.y, 0.0f), max(a.z, 0.0f));
         Closure c = svm_closure_begin(color * mix_w, K_CL_GGX_GLASS, K_FR_SCHLICK_IOR,
-                                      maybe_valid_specular_N(s.ng, wi, N));
+                                      maybe_valid_specular_N(s.mflags, s.ng, wi, N));
         if (!(c.sample_weight > 0.0f))
             break;
         float ior = max(svm_load(pr, stack, svm_lo(w3)), 1e-5f);
@@ -374,7 +378,7 @@ K_INLINE uint svm_closure(SvmProg pr, uint pc, K_THREAD float* stack, Surface s,
         if (physical ? !K_HAS(K_FEAT_CL_EXTRA) : !K_HAS(K_FEAT_METAL))
             break;
         Closure c = svm_closure_begin(make_float3(mix_w, mix_w, mix_w), K_CL_GGX, physical ? K_FR_CONDUCTOR : K_FR_F82,
-                                      maybe_valid_specular_N(s.ng, wi, N));
+                                      maybe_valid_specular_N(s.mflags, s.ng, wi, N));
         if (!(c.sample_weight > 0.0f))
             break;
         float aniso = saturatef(svm_load(pr, stack, svm_hi(w3)));

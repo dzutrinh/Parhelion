@@ -15,6 +15,7 @@
 //   mean abs     mean |test - ref| per pixel and channel (for signed data
 //                such as normals and positions)
 //
+// --layer A compares the alpha channel A.
 // --layer NAME compares a pass layer instead of R, G, B: channels NAME.R/G/B,
 // NAME.X/Y/Z or a single NAME.Z / NAME.V (shown as grey). --ref-layer names
 // the reference's layer when it differs (Blender: "ViewLayer.Depth"). For
@@ -38,6 +39,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 using namespace parhelion;
@@ -50,7 +52,9 @@ static bool load_layer(const std::string& path, const std::string& layer, ImageR
     ExrImage im;
     if (!read_exr_channels(path, im, &err))
         return false;
-    const char* sets[][3] = {{"R", "G", "B"}, {"X", "Y", "Z"}};
+    // RGB, XYZ, a UV pass's U and V (A: 1 where a UV map was found), Cryptomatte's r, g, b
+    // (the first id and its weight, the second id).
+    const char* sets[][3] = {{"R", "G", "B"}, {"X", "Y", "Z"}, {"U", "V", "A"}, {"r", "g", "b"}};
     const ExrChannel* c[3] = {nullptr, nullptr, nullptr};
     for (auto& set : sets) {
         for (int k = 0; k < 3; k++)
@@ -59,10 +63,20 @@ static bool load_layer(const std::string& path, const std::string& layer, ImageR
             break;
         c[0] = c[1] = c[2] = nullptr;
     }
+    if (!c[0] && layer == "A") { // the combined alpha (Film > Transparent, holdouts)
+        const ExrChannel* g = im.find("A");
+        if (!g) {
+            err = path + ": no alpha channel";
+            return false;
+        }
+        c[0] = c[1] = c[2] = g;
+    }
     if (!c[0]) {
         const ExrChannel* g = im.find(layer + ".Z");
         if (!g)
             g = im.find(layer + ".V");
+        if (!g)
+            g = im.find(layer + ".X"); // value passes (Object Index, value AOVs)
         if (!g) {
             err = path + ": no layer " + layer;
             return false;
@@ -141,6 +155,28 @@ int main(int argc, char** argv)
     if (a.width != b.width || a.height != b.height) {
         std::fprintf(stderr, "size differs: %ux%u vs %ux%u\n", a.width, a.height, b.width, b.height);
         return early("size differs");
+    }
+    // Cryptomatte layers (CryptoObject00, ...): r and b are hashed ids, compared bit for bit
+    // (the fraction of pixels whose first id differs; --max-abs bounds it), g the first weight.
+    if (layer.rfind("Crypto", 0) == 0) {
+        const size_t np = size_t(a.width) * a.height;
+        size_t differ = 0;
+        double wdiff = 0.0;
+        for (size_t i = 0; i < np; i++) {
+            uint32_t ia, ib;
+            float fa = a.pixels[i].x, fb = b.pixels[i].x;
+            std::memcpy(&ia, &fa, 4);
+            std::memcpy(&ib, &fb, 4);
+            differ += ia != ib ? 1u : 0u;
+            wdiff += std::fabs(double(a.pixels[i].y) - double(b.pixels[i].y));
+        }
+        const double frac = double(differ) / double(std::max<size_t>(np, 1));
+        std::printf("crypto first id differs: %.4f%% of pixels\nmean abs weight: %.5f\n", frac * 100.0,
+                    wdiff / double(std::max<size_t>(np, 1)));
+        const bool pass = max_abs < 0 || frac <= max_abs;
+        if (max_abs >= 0)
+            std::printf("%s\n", pass ? "PASS" : "FAIL");
+        return pass ? 0 : 1;
     }
     size_t n = size_t(a.width) * a.height;
     size_t used = n; // pixels in "mean abs"

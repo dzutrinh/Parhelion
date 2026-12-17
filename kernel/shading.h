@@ -15,6 +15,7 @@
 #define PARHELION_KERNEL_SHADING_H
 
 #include "bsdf.h"
+#include "spectral.h"
 #include "geometry.h"
 #include "bssrdf.h"
 #include "texture.h"
@@ -62,7 +63,7 @@ K_INLINE float3 normal_map(KernelScene sc, KMaterial m, Surface s)
     float l = length(N);
     if (!(l > 0.0f))
         return s.ns;
-    N = xform_normal(sc.instances[s.instance], N / l);
+    N = xform_normal(instance_at(sc, s.instance, s.time), N / l);
     l = length(N);
     if (!(l > 0.0f) || !isfinite(l))
         return s.ns;
@@ -99,7 +100,7 @@ K_INLINE float3 surface_tangent(KernelScene sc, Surface s)
 {
     if (!(dot(s.t_obj, s.t_obj) > 0.0f))
         return zero3();
-    float3 t = xform_normal(sc.instances[s.instance], s.t_obj);
+    float3 t = xform_normal(instance_at(sc, s.instance, s.time), s.t_obj);
     float3 c = cross(t, s.ns);
     float l = length(c);
     return l > 0.0f ? cross(s.ns, c / l) : zero3();
@@ -146,6 +147,7 @@ K_INLINE float3 object_position(KInstance in, float3 p)
 // there (n gets the normals the graph links). wi points to the viewer.
 // For a closure tree (K_MATF_SVM_CLOSURE) its BSDF closures are appended
 // to L when `build`, and co gets the rest (kernel/svm/closure.h).
+template <uint NM = K_NODE_MASK_ALL>
 K_INLINE KMaterial material_eval(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(SvmNormals) n,
                                  K_OUT(SvmClosureOut) co, K_OUT(ClosureList) L, bool build, uint caustics_off)
 {
@@ -155,7 +157,7 @@ K_INLINE KMaterial material_eval(KG_PARAMS, Camera cam, Surface s, float3 wi, Sv
     if (K_HAS(K_FEAT_SVM) && (m.flags & K_MATF_SVM) != 0u) {
         SvmResult r;
         r.m = m;
-        svm_eval(KG_ARGS, cam, s, wi, sp, r, L, build, caustics_off);
+        svm_eval<NM>(KG_ARGS, cam, s, wi, sp, r, L, build, caustics_off);
         n = r.n;
         co = r.c;
         return r.m;
@@ -168,29 +170,40 @@ K_INLINE KMaterial material_eval(KG_PARAMS, Camera cam, Surface s, float3 wi, Sv
 // the interpreter for all of them. Inlined at each of those sites, the
 // generic Metal k_render took 433 s to compile (M5 step 8; 56 s with this
 // and the surface hit and light samples inlined).
+template <uint NM = K_NODE_MASK_ALL>
 K_NOINLINE KMaterial material_eval_call(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(SvmNormals) n,
                                         K_OUT(SvmClosureOut) co, K_OUT(ClosureList) L)
 {
-    return material_eval(KG_ARGS, cam, s, wi, sp, n, co, L, false, 0u);
+    return material_eval<NM>(KG_ARGS, cam, s, wi, sp, n, co, L, false, 0u);
 }
 
 // The world's node graph (K_FEAT2_WORLD, M5 step 7) for a ray leaving
 // in direction d: Cycles' shader_setup_from_background, the shading point
 // is the direction with no object, N = Ng = I = -d; the result is its
 // Background (and Emission) closures. sp: the path, for Light Path.
-K_INLINE float3 world_eval(KG_PARAMS, Camera cam, float3 d, SvmPath sp, uint world)
+// ro: the ray's origin when it is a camera ray (camera_ray), which an
+// orthographic camera's Window coordinates take (kept in t_obj, marked by
+// t_sign 0: the world has no tangent).
+K_INLINE float3 world_eval(KG_PARAMS, Camera cam, float3 d, SvmPath sp, uint world, float3 ro, bool camera_ray)
 {
     Surface s;
+    s.curve = false;
+    s.time = 0.5f;
     s.p = d;
     s.ng = -d;
     s.ns = -d;
     s.n_obj = -d;
     s.t_obj = make_float3(0.0f, 0.0f, 0.0f);
     s.t_sign = 1.0f;
+    if (camera_ray && camera_is_ortho(cam)) {
+        s.t_obj = ro;
+        s.t_sign = 0.0f;
+    }
     s.instance = 0u;
     s.uv = make_float2(0.0f, 0.0f);
     s.backfacing = false;
     s.material = world;
+    s.mflags = 0u;
     s.prim = 0u;
     s.bu = 0.0f;
     s.bv = 0.0f;
@@ -209,6 +222,8 @@ K_INLINE float3 world_eval(KG_PARAMS, Camera cam, float3 d, SvmPath sp, uint wor
 K_INLINE Surface lamp_surface(uint mat, uint inst, float3 p, float3 ng)
 {
     Surface s;
+    s.curve = false;
+    s.time = 0.5f;
     s.p = p;
     s.ng = ng;
     s.ns = ng;
@@ -219,6 +234,7 @@ K_INLINE Surface lamp_surface(uint mat, uint inst, float3 p, float3 ng)
     s.uv = make_float2(0.0f, 0.0f);
     s.backfacing = false;
     s.material = mat;
+    s.mflags = 0u;
     s.prim = 0u;
     s.bu = 0.0f;
     s.bv = 0.0f;
@@ -264,7 +280,11 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     b.diffuse_weight = zero3();
     b.diffuse_sample_weight = 0.0f;
     b.N_smooth = s.ns;
+    b.term_freq = s.curve || !K_HAS2(K_FEAT2_TERMINATOR) ? 1.0f : terminator_frequency(sc.instances[s.instance].pad2);
     b.Ng = s.ng;
+    b.curve = K_HAS2(K_FEAT2_HAIR) && s.curve;
+    b.bump_corr = (s.mflags & K_MATF_NO_BUMP_CORR) == 0u;
+    b.dispersion = false;
     b.sss_weight = zero3();
     b.sss_sample_weight = 0.0f;
     b.sss_albedo = zero3();
@@ -301,7 +321,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     if (flakes) {
         // The cell lattice and the random offsets use Z-up axes (Blender's,
         // glTF y = Blender z), so a Blender node setup gives the same flakes.
-        float3 po = object_position(sc.instances[s.instance], s.p);
+        float3 po = object_position(instance_at(sc, s.instance, s.time), s.p);
         float3 c = voronoi_f1_color(make_float3(po.x, -po.z, po.y) * m.flake_scale);
         if (c.x < m.flake_color.w) {
             in_flake = true;
@@ -327,7 +347,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
         N = ov.N;
     if (in_flake)
         N = flake_n;
-    float3 Nv = maybe_valid_specular_N(s.ng, wi, N);
+    float3 Nv = maybe_valid_specular_N(s.mflags, s.ng, wi, N);
     b.N = N;
     b.Nv = Nv;
     // Coat normal: Cycles links an unlinked Coat Normal socket to the
@@ -337,7 +357,7 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     float3 coat_N = s.ns;
     if (K_HAS(K_FEAT_SVM) && (ov.flags & K_SVMR_COAT_N) != 0u)
         coat_N = ov.coat_N;
-    b.Nc = maybe_valid_specular_N(s.ng, wi, coat_N);
+    b.Nc = maybe_valid_specular_N(s.mflags, s.ng, wi, coat_N);
     float coat_weight = max(m.coat_tint.w, 0.0f);
     b.N_sheen = normalize(N + (coat_N - N) * saturatef(coat_weight));
 
@@ -444,8 +464,12 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
     } else if (K_HAS(K_FEAT_GLASS) && transmission > 1e-5f) {
         Closure c = lobe_begin(w * transmission, K_CL_GGX_GLASS, K_FR_SCHLICK_IOR, Nv, alpha, alpha,
                                s.backfacing ? 1.0f / ior : ior);
+        if ((s.mflags & K_MATF_DISPERSION) != 0u && m.inv_abbe != 0.0f) { // Cycles' bsdf_glass_ior
+            c.ior = glass_ior_dispersed(c.ior, m.inv_abbe, s.backfacing, s.rand_wavelength);
+            b.dispersion = true;
+        }
         c.film_thickness = film;
-        c.film_ior = s.backfacing ? film_ior / ior : film_ior;
+        c.film_ior = s.backfacing ? film_ior * c.ior : film_ior; // adjust_thin_film_ior_at_backface
         if (c.sample_weight > 0.0f && (refl || refr)) {
             c.f0 = saturate3(spec_tint * F0_from_ior(ior));
             c.trans_tint = refr ? make_float3(sqrt(clamped_base.x), sqrt(clamped_base.y), sqrt(clamped_base.z))
@@ -558,9 +582,16 @@ K_INLINE float3 principled_setup(KernelScene sc, KMaterial m, Surface s, float3 
 // (Cycles 5.3 makes them Transparent off camera rays). Runs the graph only
 // when K_MATF_SVM_ALPHA or K_MATF_THIN_GLASS.
 // sp: the shadow ray (K_LP_SHADOW) and its segment length.
+// NM: the node mask (K_NODE_MASK_SHADOW in k_wf_shadow_shade; the
+// megakernel shares the full interpreter, whose shadow rays skip the same nodes).
+template <uint NM = K_NODE_MASK_ALL>
 K_INLINE float3 material_transmittance_at(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp)
 {
     KMaterial m = sc.materials[s.material];
+    // Transparent Shadows off: opaque to shadow rays (Cycles leaves
+    // SD_HAS_TRANSPARENT_SHADOW unset, unless the material has a volume).
+    if ((m.flags & (K_MATF_OPAQUE_SHADOW | K_MATF_VOLUME)) == K_MATF_OPAQUE_SHADOW)
+        return zero3();
     bool thin = K_HAS(K_FEAT_CL_EXTRA) && K_HAS(K_FEAT_GLASS) && (m.flags & K_MATF_THIN_GLASS) != 0u;
     SvmNormals n = svm_normals_none();
     ClosureList L;
@@ -569,7 +600,7 @@ K_INLINE float3 material_transmittance_at(KG_PARAMS, Camera cam, Surface s, floa
     float w0 = 1.0f;
     if (K_HAS(K_FEAT_SVM) && (m.flags & K_MATF_SVM) != 0u && ((m.flags & K_MATF_SVM_ALPHA) != 0u || thin)) {
         SvmClosureOut co;
-        m = material_eval_call(KG_ARGS, cam, s, wi, sp, n, co, L);
+        m = material_eval_call<NM>(KG_ARGS, cam, s, wi, sp, n, co, L);
         if (material_is_closure_tree(m)) {
             if (!is_zero3(co.portal))
                 return zero3();
@@ -653,7 +684,11 @@ K_INLINE void subsurface_exit_setup(KernelScene sc, KMaterial m, Surface s, floa
     b.film_thickness = 0.0f;
     b.lut = sc.lut;
     b.N_smooth = s.ns;
+    b.term_freq = s.curve || !K_HAS2(K_FEAT2_TERMINATOR) ? 1.0f : terminator_frequency(sc.instances[s.instance].pad2);
     b.Ng = s.ng;
+    b.curve = K_HAS2(K_FEAT2_HAIR) && s.curve;
+    b.bump_corr = (s.mflags & K_MATF_NO_BUMP_CORR) == 0u;
+    b.dispersion = false;
     b.sss_weight = zero3();
     b.sss_sample_weight = 0.0f;
     b.sss_albedo = zero3();
@@ -665,9 +700,9 @@ K_INLINE void subsurface_exit_setup(KernelScene sc, KMaterial m, Surface s, floa
     L.n = 0u;
     float3 N = s.ns;
     if (K_HAS(K_FEAT_TEX_NORMAL) && m.tex_normal != K_NO_TEXTURE)
-        N = maybe_valid_specular_N(s.ng, wi, normal_map(sc, m, s));
+        N = maybe_valid_specular_N(s.mflags, s.ng, wi, normal_map(sc, m, s));
     if (K_HAS(K_FEAT_SVM) && (ov.flags & K_SVMR_N) != 0u)
-        N = maybe_valid_specular_N(s.ng, wi, ov.N);
+        N = maybe_valid_specular_N(s.mflags, s.ng, wi, ov.N);
     b.N = N;
     b.Nv = N;
     b.Nc = N;

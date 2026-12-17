@@ -296,9 +296,16 @@ LightTree build_light_tree(std::vector<kernel::KLight>& lights)
             e.centroid = (p0 + p1 + p2) / 3.0f;
             e.radius = std::sqrt(std::max({simd::length_squared(p0 - e.centroid), simd::length_squared(p1 - e.centroid),
                                            simd::length_squared(p2 - e.centroid)}));
-            // Two-sided: an axis in the plane covers both normals at 90 degrees.
-            e.cone.axis = simd::normalize(p0 - p1);
-            e.cone.theta_o = 0.5f * kPi;
+            uint32_t bits = std::bit_cast<uint32_t>(l.e2.w);
+            if ((bits & K_TRI_LIGHT_ONE_SIDED) != 0u) {
+                // One-sided (Cycles' emission_sampling FRONT or BACK): the emitting normal.
+                e.cone.axis = simd::normalize(simd::cross(e1, e2)) * ((bits & K_TRI_LIGHT_FLIP) != 0u ? -1.0f : 1.0f);
+                e.cone.theta_o = 0.0f;
+            } else {
+                // Two-sided: an axis in the plane covers both normals at 90 degrees.
+                e.cone.axis = simd::normalize(p0 - p1);
+                e.cone.theta_o = 0.5f * kPi;
+            }
             e.cone.theta_e = 0.5f * kPi;
             e.energy = kernel::luminance(emission) * l.emission.w;
             local.push_back(e);

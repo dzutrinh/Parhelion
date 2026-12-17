@@ -8,6 +8,7 @@
 //   --hdri file.exr          equirectangular environment
 //   --hdri-strength x        environment multiplier (default 1)
 //   --world r,g,b            constant world colour (replaces the environment)
+//   --camera-view NAME       a stereo or multi-view render's view (a .blend's "left", "right", ...)
 //   --width N --height N --spp N --bounces N --seed N --sampler sobol|pcg
 //   --resolution-percentage P  scale the resolution as Blender does (W * P / 100);
 //                            the tests render the references at 50 (tools/make_reference_scenes.py)
@@ -35,6 +36,10 @@
 //   --denoiser NAME          denoise the final frame: oidn[:path], metalfx,
 //                            plugin:lib.dylib or cmd:"command" (film/denoise.h);
 //                            adds the passes it needs
+//   --denoise-quality Q      high (default), balanced or fast (Cycles' Quality)
+//   --denoise-prefilter P    accurate (default), fast or none (Cycles' Prefilter)
+//   --denoise-guides G       albedo_normal (default), albedo or color
+//                            (Cycles' Passes: the guiding passes used)
 //
 //   scene.blend              export the .blend through headless Blender and
 //                            render it (app/blend.h); also --manifest x.blend
@@ -43,6 +48,7 @@
 // Later options override the manifest.
 
 #include "device/device.h"
+#include "film/denoise.h"
 #include "film/view.h"
 #include "scene/graph.h"
 #include "scene/scene.h"
@@ -57,7 +63,13 @@ namespace parhelion {
 struct BlendMeshCache; // scene/blend_data.h
 
 struct CliOptions {
+    std::string world_lightgroup; // --world-lightgroup: the world's light group (passes)
     std::string scene_path;
+    std::string camera_view; // --camera-view: the camera record's view of that name (stereo eyes)
+    // Notes for the user that load_cli_scene adds (materials it could not
+    // compile and rendered with their viewport colours), when set: the
+    // server's load reply carries them to the add-on.
+    std::vector<std::string>* load_notes = nullptr;
     std::string manifest_path;
     // Geometry from the Blender exporter (scene/blend_data.h), when the
     // manifest has "blend_data" instead of "gltf"; its directory.
@@ -72,7 +84,15 @@ struct CliOptions {
     uint32_t spp = 256;
     uint32_t resolution_percentage = 100;
     bool light_tree = false;
+    // Cycles' Simplify > Texture Limit (pixels; 0 = none) and Texture
+    // Resolution: images are scaled down when the scene loads.
+    uint32_t texture_limit = 0;
+    float texture_resolution = 1.0f;
+    // The scene's Cycles has its light tree off (manifest "use_light_tree"):
+    // NEE picks lights as Cycles' light distribution does (pack_scene).
+    bool cycles_distribution = false;
     std::string denoiser; // empty: none
+    DenoiseSettings denoise;
     View view = View::agx;
     float exposure = 1.0f;
     std::string agx_lut;
@@ -100,6 +120,7 @@ struct CliOptions {
         std::optional<float> subsurface_weight, subsurface_scale, subsurface_anisotropy, subsurface_ior;
         std::optional<float3> subsurface_radius;
         std::optional<bool> subsurface_skin; // record "subsurface_method"
+        std::optional<std::string> emission_sampling; // record "cycles_emission_sampling" (Cycles' enum name)
         // "parhelion_volume": Principled Volume inside the mesh (scene.h).
         struct Volume {
             bool only = false; // no surface shader
@@ -131,6 +152,14 @@ struct CliOptions {
     bool closure_list = false;
     std::optional<bool> multiscatter;
 
+    // Baking (Cycles' BlenderSession::bake; the add-on's engine bake): the texels' file
+    // (Blender's BakePixel per film pixel, 8 float32: u, v, triangle bits, seed bits, du/dx,
+    // du/dy, dv/dx, dv/dy; --bake-size wide and high), the target object, Blender's bake type
+    // and pass filter (kBakeFilter*), View From Active Camera, vertex colours (seeds).
+    std::string bake_file, bake_object, bake_type;
+    uint32_t bake_filter = 0xFFFFFFFFu;
+    bool bake_camera = false, bake_seed = false;
+
     // Unrecognised arguments, in order, for the caller to handle.
     std::vector<std::string> rest;
 };
@@ -140,6 +169,10 @@ bool parse_cli(int argc, char** argv, CliOptions& opts);
 
 // Builds the scene the options describe. Prints warnings to stderr.
 bool load_cli_scene(const CliOptions& opts, Scene& scene);
+// K_PASS_ALPHA if the loaded scene needs the film's alpha (Cycles' combined
+// alpha): Film > Transparent, or a holdout (object or Holdout closure),
+// whose transparency Cycles writes either way. Else 0.
+uint32_t alpha_passes(const CliOptions& opts, const Scene& scene);
 
 // The view transform the options ask for. If the AgX LUT cannot be found,
 // warns and falls back to Standard.

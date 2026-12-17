@@ -11,12 +11,12 @@
 
 namespace parhelion {
 
-std::vector<kernel::float3> resolve(const std::vector<kernel::float4>& accum)
+std::vector<kernel::float3> resolve(const std::vector<kernel::float4>& accum, float exposure)
 {
     std::vector<kernel::float3> out(accum.size());
     for (size_t i = 0; i < accum.size(); i++) {
         float n = std::max(accum[i].w, 1.0f);
-        out[i] = accum[i].xyz / n;
+        out[i] = accum[i].xyz * (exposure / n);
     }
     return out;
 }

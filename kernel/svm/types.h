@@ -20,6 +20,19 @@
 #define K_SVM_STACK_SIZE 255u
 // Not an opcode (those are 8 bits): svm_step dispatches on the op word.
 #define K_SVM_DISPATCH 0x100u
+
+// Node groups a graph evaluation compiles in (template argument NM of
+// svm_run, svm_step, material_eval...): Cycles' KERNEL_FEATURE_NODE_MASK_*
+// for the groups whose code Parhelion's kernels carry. Shadow rays take
+// KERNEL_FEATURE_NODE_MASK_SURFACE_SHADOW: no RAYTRACE (AO gives 1, Bevel the
+// normal, Raycast no hit) and no AOV writes. Evaluations for shadow rays
+// (K_LP_SHADOW) behave so under any mask, so the megakernel (one interpreter
+// copy for all its off-path evaluations) and generated code agree with the
+// wavefront's k_wf_shadow_shade, built with K_NODE_MASK_SHADOW alone.
+#define K_NODE_RAYTRACE 1u
+#define K_NODE_AOV 2u
+#define K_NODE_MASK_ALL 0xFFFFFFFFu
+#define K_NODE_MASK_SHADOW (K_NODE_MASK_ALL & ~(K_NODE_RAYTRACE | K_NODE_AOV))
 #define K_SVM_CONST 0x8000u
 #define K_SVM_NONE 0xFFFFu
 #define K_NO_SVM 0xFFFFFFFFu
@@ -103,6 +116,23 @@
 #define K_SVM_IES 58u           // | vector|strength, fac_out|-, h_num|v_num<<16, h angles, v angles, values (M5 step 8)
 #define K_SVM_LIGHT_FALLOFF 59u // op: kind<<8 (K_FALLOFF_*) | strength|smooth, out|-
 #define K_SVM_SKY 60u           // op: kind<<8 (K_SKY_*) | dir|out, then the sky's table (kernel/svm/sky.h)
+#define K_SVM_DISPLACEMENT 61u  // op: object<<8 | height|midlevel, scale|normal, out|-
+#define K_SVM_SET_NORMAL 62u    // | normal|-: the shading normal from here on (Cycles' bump from displacement)
+#define K_SVM_ENTER_BUMP_EVAL 63u // | state|P attr, N attr|-: the undisplaced point and normal (Cycles' NODE_ENTER_BUMP_EVAL)
+#define K_SVM_LEAVE_BUMP_EVAL 64u // | state|-: the displaced point back (Cycles' NODE_LEAVE_BUMP_EVAL)
+#define K_SVM_VECTOR_DISPLACEMENT 65u // op: space<<8 (K_NMAP_TANGENT/OBJECT/WORLD) | vector|midlevel, scale|out, tangent attribute id
+// Function nodes Cycles compiles natively (kernel/svm/integer_math.h, boolean_math.h,
+// sepcomb_vector.h). Integer operands are ints stored in the float slots (Cycles' stack_load_int).
+#define K_SVM_INTEGER_MATH 66u  // op: type<<8 (K_IMATH_*) | a|b, c|out
+#define K_SVM_BOOLEAN_MATH 67u  // op: type<<8 (K_BMATH_*) | a|b, out|-
+#define K_SVM_GET_VECTOR_COMPONENT 68u // | vector|index, out|-
+// Attribute node of type Object or Instancer (Cycles' object attributes, ATTR_ELEMENT_OBJECT):
+// column of the instance's row of float4s in attr_data (KObjectInfo::attr_row).
+#define K_SVM_OBJECT_ATTR 69u // op: kind<<8 (K_ATTR_OUT_*) | column, out|-
+// AOV Output (Cycles' NODE_AOV_COLOR / NODE_AOV_VALUE): adds to the view layer's AOV pass
+// `index` when the path writes AOVs (SvmPath::aov).
+#define K_SVM_AOV 70u // op: (index | K_SVM_AOV_COLOR)<<8 | input|-
+#define K_SVM_AOV_COLOR 0x8000u
 
 #define K_IES_MISSING 0xFFFFu // h_num of an IES Texture without a file: Cycles outputs 100
 #define K_FALLOFF_QUADRATIC 0u
@@ -142,7 +172,8 @@
 #define K_PRIN_FILM_IOR 28u
 #define K_PRIN_DIFFUSE_ROUGHNESS 29u
 #define K_PRIN_THIN_WALL 30u
-#define K_PRIN_COUNT 31u
+#define K_PRIN_DISPERSION 31u // saturate(Transmission Dispersion Scale) / max(Abbe Number, 0)
+#define K_PRIN_COUNT 32u
 
 // Closure nodes (K_SVM_CLOSURE kinds). Operand words after weight|N, as
 // pairs; options in the op word bits 16+.
@@ -179,7 +210,7 @@
 #define K_CLN_SSS 10u        // opt: K_SSS_METHOD_*; color|scale, radius|ior, roughness|anisotropy
 #define K_CLN_EMISSION 11u   // color|strength (N unused; Emission and Background)
 #define K_CLN_PORTAL 12u     // color|position, direction|- (N unused)
-#define K_CLN_HOLDOUT 13u    // no operands besides weight (PARHELION has no film alpha: absorbs)
+#define K_CLN_HOLDOUT 13u    // no operands besides weight: film transparency (Cycles' holdout)
 #define K_CLN_HAIR 14u       // Principled Hair (Chiang), K_FEAT2_HAIR. opt: K_HAIR_PARAM_* | K_HAIR_RANDOM_LINKED;
                              // color (or absorption)|roughness, radial roughness|coat, ior|offset,
                              // random roughness|random, melanin|melanin redness, tint|random color
@@ -189,6 +220,7 @@
 #define K_HAIR_PARAM_MELANIN 1u
 #define K_HAIR_PARAM_COLOR 2u
 #define K_HAIR_RANDOM_LINKED 4u
+#define K_HAIR_HUANG 8u // Huang model: two more words, aspect ratio|R lobe, TT lobe|TRT lobe
 
 // Microfacet distribution option of closure nodes.
 #define K_CLD_GGX 0u
@@ -304,6 +336,43 @@
 #define K_CONVERT_COLOR_TO_FLOAT 0u  // luminance (Rec.709)
 #define K_CONVERT_VECTOR_TO_FLOAT 1u // average
 #define K_CONVERT_FLOAT_TO_VECTOR 2u // splat
+// Cycles' NODE_CONVERT_FI/IF/IV/CI/VI (kernel/svm/convert.h): ints are stored as their bits.
+#define K_CONVERT_FLOAT_TO_INT 3u    // truncate
+#define K_CONVERT_INT_TO_FLOAT 4u
+#define K_CONVERT_INT_TO_VECTOR 5u   // splat
+#define K_CONVERT_COLOR_TO_INT 6u    // luminance, truncated
+#define K_CONVERT_VECTOR_TO_INT 7u   // average, truncated
+
+// Integer Math operations (Blender's NodeIntegerMathOperation order).
+#define K_IMATH_ADD 0u
+#define K_IMATH_SUBTRACT 1u
+#define K_IMATH_MULTIPLY 2u
+#define K_IMATH_DIVIDE 3u
+#define K_IMATH_MULTIPLY_ADD 4u
+#define K_IMATH_POWER 5u
+#define K_IMATH_FLOORED_MODULO 6u
+#define K_IMATH_ABSOLUTE 7u
+#define K_IMATH_MINIMUM 8u
+#define K_IMATH_MAXIMUM 9u
+#define K_IMATH_GCD 10u
+#define K_IMATH_LCM 11u
+#define K_IMATH_NEGATE 12u
+#define K_IMATH_SIGN 13u
+#define K_IMATH_DIVIDE_FLOOR 14u
+#define K_IMATH_DIVIDE_CEIL 15u
+#define K_IMATH_DIVIDE_ROUND 16u
+#define K_IMATH_MODULO 17u
+
+// Boolean Math operations (Blender's NodeBooleanMathOperation order).
+#define K_BMATH_AND 0u
+#define K_BMATH_OR 1u
+#define K_BMATH_NOT 2u
+#define K_BMATH_NAND 3u
+#define K_BMATH_NOR 4u
+#define K_BMATH_XNOR 5u
+#define K_BMATH_XOR 6u
+#define K_BMATH_IMPLY 7u
+#define K_BMATH_NIMPLY 8u
 
 #define K_TEXCO_GENERATED 0u
 #define K_TEXCO_NORMAL 1u
@@ -328,6 +397,9 @@
 #define K_GEOM_CURVE_THICKNESS 10u
 #define K_GEOM_CURVE_TANGENT_NORMAL 11u
 #define K_GEOM_CURVE_RANDOM 12u
+#define K_GEOM_POINT_POSITION 13u // Point Info (Cycles' svm_node_point_info): 0 off point clouds
+#define K_GEOM_POINT_RADIUS 14u
+#define K_GEOM_POINT_RANDOM 15u
 
 // Attribute outputs (Cycles' NodeAttributeOutputType).
 #define K_ATTR_OUT_FLOAT3 0u
@@ -338,6 +410,7 @@
 // others are per-scene name ids (KAttrDesc::id).
 #define K_ATTR_UV 0u
 #define K_ATTR_NONE 0xFFFFFFFFu
+#define K_ATTR_ORCO 0xFFFFFFFEu // undeformed positions (scene/svm_compiler.h kOrcoAttribute)
 
 // KAttrDesc::type (Cycles' NodeAttributeType).
 #define K_ATTR_FLOAT 0u
@@ -377,6 +450,7 @@
 #define K_IMGF_ASSOCIATE 4u   // byte images: premultiply before filtering, as Cycles stores them
 #define K_IMGF_INTERP_SHIFT 3u // 2 bits: K_INTERP_*
 #define K_IMGF_EXT_SHIFT 5u    // 2 bits: K_EXT_*
+#define K_IMGF_UDIM 128u       // UDIM tiles: after the op, a count and (tile, texture) pairs (Cycles' kernel_image_udim_map)
 #define K_INTERP_LINEAR 0u
 #define K_INTERP_CLOSEST 1u
 #define K_INTERP_CUBIC 2u

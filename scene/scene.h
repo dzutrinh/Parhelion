@@ -25,7 +25,7 @@ using kernel::float2;
 struct MeshAttribute {
     std::string name;
     uint32_t type = 0;
-    std::vector<float4> data; // one per position
+    std::vector<float4> data; // one per position (curves: per curve key)
 };
 
 struct Mesh {
@@ -43,9 +43,15 @@ struct Mesh {
     std::vector<uint32_t> curve_first;
     std::vector<uint32_t> curve_material; // per curve, index into Scene::materials
     std::vector<float> curve_random;      // per curve (Curves Info Random); empty: 0
+    std::vector<float3> curve_normals;    // per key, Blender's curve normals (Huang hair's ellipse); empty: none
     bool curve_ribbon = false;            // Cycles' Rounded Ribbons (else 3D curves)
     bool curve_linear = false;            // poly curves: linear segments
     bool is_curves() const { return !curve_first.empty(); }
+    // Point clouds (Cycles' PointCloud, spheres): positions are the points,
+    // with one radius each; indices are (i, i, i) per point and
+    // tri_material its material.
+    std::vector<float> point_radius;
+    bool is_points() const { return !point_radius.empty(); }
     // Node-graph data (tools/export_scene.py "meshes"; else Blender's
     // automatic texture space from the bounds, Blender axes).
     std::vector<MeshAttribute> attributes;
@@ -54,6 +60,24 @@ struct Mesh {
     bool has_texspace = false;
     float3 texspace_location{0, 0, 0};
     float3 texspace_size{1, 1, 1};
+    // Deformation motion blur (Cycles' motion steps of ATTR_STD_POSITION and
+    // the normals): motion_steps x positions.size() each, step-major, at
+    // Cycles' motion times (the centre step is the mesh itself). 0: none.
+    uint32_t motion_steps = 0;
+    std::vector<float3> motion_positions;
+    std::vector<float3> motion_normals;
+    // True displacement (scene/displace.h, Cycles' GeometryManager::displace)
+    // works on Cycles' vertices, which the weld splits by normal, UV and
+    // corner attributes: the vertex each position came from (empty: its
+    // own), each triangle's smooth flag (empty: smooth), and whether the
+    // normals were per corner (Cycles' ATTR_STD_CORNER_NORMAL; else per
+    // vertex, with flat triangles taking the face normal).
+    std::vector<uint32_t> source_vertex;
+    std::vector<uint8_t> tri_smooth;
+    bool corner_normals = false;
+    // Curves: motion_steps x curve_keys.size(), step-major (Cycles' motion
+    // curve keys, radius in w).
+    std::vector<float4> motion_curve_keys;
 };
 
 // RGBA image, row 0 = top, values as stored (no colour conversion): 8-bit
@@ -85,6 +109,32 @@ struct Instance {
     float4 color{1, 1, 1, 1};
     float pass_index = 0.0f;
     float random = 0.0f;
+    // Passes (K_FEAT2_PASSES): Cryptomatte ids (Cycles' hash of the object's and its top
+    // parent's names) and the object's light group (a name; Scene::light_groups gives its index).
+    float crypto_object = 0.0f;
+    float crypto_asset = 0.0f;
+    std::string lightgroup;
+    uint32_t visibility = K_VIS_ALL; // Cycles' ray visibility (kernel/types.h K_VIS_*)
+    // Cycles' Shadow Terminator Geometry Offset (Blender's Object property):
+    // set from the export (apply_object_settings, Blender's default 0.1);
+    // glTF scenes have none (their Cycles references use 0).
+    float terminator_geometry = 0.0f;
+    float terminator_shading = 0.0f; // Cycles' Shadow Terminator Shading Offset (0 to 1)
+    bool holdout = false;            // Cycles' object holdout (Object or collection Holdout)
+    // Cycles' object motion blur: object -> world at the motion steps, evenly
+    // over the shutter (2^steps + 1 keys, the centre one is xform); empty
+    // without motion.
+    std::vector<simd_float4x4> motion{};
+    // Object and Instancer attribute values (Scene::instance_attribute_names).
+    std::vector<float4> attributes{};
+    // Light and shadow linking (Cycles' Object receiver_light_set, blocker_shadow_set,
+    // light_set_membership, shadow_set_membership; kernel KLink): sets 0 to 63, and as an
+    // emitter the sets it lights and whose objects block its light (all ones: not linked).
+    uint8_t receiver_set = 0;
+    uint8_t blocker_set = 0;
+    uint64_t light_membership = ~0ull;
+    uint64_t shadow_membership = ~0ull;
+    float ao_distance = 0.0f; // Cycles' object AO Distance (Fast GI; 0: the world's)
 };
 
 constexpr uint32_t kNoTexture = K_NO_TEXTURE;
@@ -93,6 +143,8 @@ constexpr uint32_t kNoTexture = K_NO_TEXTURE;
 // defaults differ (noted).
 struct Material {
     std::string name;
+    float pass_index = 0.0f; // Material Index pass (Blender's material pass_index)
+    float crypto_id = 0.0f;  // Cryptomatte: Cycles' hash of the material name
     float3 base_color{0.8f, 0.8f, 0.8f};
     float alpha = 1.0f;
     float metallic = 0.0f;
@@ -144,6 +196,18 @@ struct Material {
     uint32_t svm_volume_stack = 0;        // stack slots svm_volume uses
     uint32_t svm_volume_features = 0; // K_FEAT_SVM_* of svm_volume
     bool svm_volume_varying = true;   // some closure input is not constant (else the medium is homogeneous)
+    // Cycles' displacement method (Material.displacement_method): bump
+    // only, true displacement of the mesh (scene/displace.h), or both. With
+    // true displacement, the Displacement output as a program of its own
+    // (Cycles' SHADER_TYPE_DISPLACEMENT): it leaves the offset (Blender
+    // world space) at stack slot svm_disp_slot; a constant offset has no
+    // program and is disp_value.
+    enum class Displacement : uint8_t { bump, displace, both };
+    Displacement displacement = Displacement::bump;
+    std::vector<uint32_t> svm_disp;
+    uint32_t svm_disp_slot = 0;
+    float3 disp_value{0.0f, 0.0f, 0.0f};
+    bool has_true_displacement() const { return displacement != Displacement::bump && (!svm_disp.empty() || simd::any(disp_value != 0.0f)); }
     std::map<std::string, int32_t> volume_grids;
     float3 emission{0.0f, 0.0f, 0.0f}; // radiance: colour * strength
     AlphaMode alpha_mode = AlphaMode::opaque;
@@ -169,8 +233,28 @@ struct Material {
     uint32_t svm_stack = 0;
     uint32_t svm_features = 0; // K_FEAT_SVM_* node groups the bytecode uses
     uint32_t svm_features2 = 0; // K_FEAT2_* the bytecode needs
+    // Cycles' material settings (K_MATF_OPAQUE_SHADOW, K_MATF_NO_BUMP_CORR,
+    // K_MATF_VOL_CUBIC; volume_sampling 0: MIS, 1: distance, 2: equiangular).
+    bool transparent_shadow = true;
+    bool bump_map_correction = true;
+    bool volume_cubic = false;
+    // Cycles' material Emission Sampling (Material.cycles.emission_sampling); glTF scenes,
+    // which carry none, sample every emitter from both sides.
+    enum : uint8_t { kEmissionAuto, kEmissionNone, kEmissionFront, kEmissionBack, kEmissionFrontBack };
+    uint8_t emission_sampling = kEmissionFrontBack;
+    // Principled dispersion (Cycles' Shader::has_dispersion; K_MATF_DISPERSION): some Principled has a
+    // Dispersion Scale and a Transmission Weight that may be non-zero. inv_abbe: the first's
+    // saturate(scale) / max(Abbe number, 0) when constant.
+    bool dispersion = false;
+    float inv_abbe = 0.0f;
+    // Cycles' SD_HAS_BUMP (BsdfBaseNode::has_bump, has_bump_from_displacement): a BSDF's Normal
+    // linked from anything but Geometry, or a Displacement output not set to Displacement Only.
+    // A Normal bake takes the shaded normal only then (init_from_bake).
+    bool has_bump = false;
+    uint8_t volume_sampling = 0;
     bool svm_light = false;    // emission or alpha vary: light samples run the bytecode
     bool svm_alpha = false;    // alpha varies: shadow rays run the bytecode
+    bool svm_holdout = false;  // has a Holdout closure (film alpha)
     bool svm_closure = false;  // the bytecode is a closure tree (K_MATF_SVM_CLOSURE)
     // Principled extras (M5 step 4; graphs only).
     float diffuse_roughness = 0.0f; // Oren-Nayar diffuse when >= 1e-5
@@ -184,12 +268,19 @@ struct Material {
 // Punctual light in kernel units (see KLight in kernel/types.h).
 struct Light {
     enum class Type : uint8_t { point, spot, sun, area };
+    std::string lightgroup; // its light group's name (Scene::light_groups)
     Type type = Type::point;
     float3 position{0, 0, 0};
     float3 direction{0, -1, 0}; // spot: beam axis; sun: direction the light travels; area: emitting side
     float3 intensity{0, 0, 0};  // point/spot: W/sr; sun: W/m^2; area: radiance
     float spot_cos_outer = 0.0f;
     float spot_smooth = 0.0f; // smoothstep width, cosine units
+    // A scaled light object (Cycles scene/light.cpp SpotLight::copy_to_kernel):
+    // the cone is evaluated in its scaled local frame. spot_k = (|Z| / |X|)^2
+    // (1: unscaled); spot_cos_spread = cos of the cone's half angle in world
+    // space, which bounds sampling (> 1: spot_cos_outer).
+    float spot_k = 1.0f;
+    float spot_cos_spread = 2.0f;
 
     // Lights from the manifest (graphs.light_objects, M5 step 8); glTF
     // lights leave these at their defaults (no frame).
@@ -205,8 +296,14 @@ struct Light {
     float spread = float(M_PI); // area: full spread angle
     bool camera = true;         // seen by camera rays
     bool mis = true;            // hit by other rays (Cycles: Multiple Importance)
+    bool shadow = true;         // Cast Shadow
+    bool caustics = false;      // Shadow Caustics (Cycles' use_caustics: MNEE, kernel/mnee.h)
+    uint32_t excl = 0;          // K_EXCL_*: ray visibility Diffuse, Glossy, Transmission, Volume Scatter off
+    uint32_t max_bounces = 1024; // Cycles' light Max Bounces (light sampling only, as Cycles 5.3)
     simd_float4x4 xform = matrix_identity_float4x4; // light object -> world (Object/Normal coordinates)
     int32_t material = -1;      // node graph (Scene::materials), -1: none
+    uint64_t light_membership = ~0ull;  // light linking: the light sets it lights (Instance)
+    uint64_t shadow_membership = ~0ull; // shadow linking: the sets whose objects block it
 };
 
 // Equirectangular radiance, already scaled by strength. Row 0 is the top.
@@ -219,9 +316,44 @@ struct Environment {
     static Environment constant(float3 color);
 };
 
+// A camera's projection beyond a perspective field of view, and its
+// clipping, as Cycles' kernel takes them (kernel/camera.h); the add-on's
+// exporter computes these from Blender's settings as Cycles' camera sync
+// does (blender/parhelion/export.py camera_record).
+// Camera motion blur (kernel/types.h Camera::motion_*, shutter): the camera at
+// shutter open and close relative to the frame's, in its own axes.
+struct CameraMotion {
+    bool on = false;                 // motion blur: a shutter time per path
+    float4 q_pre{0, 0, 0, 1}, q_post{0, 0, 0, 1}; // rotations (quaternions x, y, z, w)
+    float4 t_pre{0, 0, 0, 1}, t_post{0, 0, 0, 1}; // translations; w: the field of view's scale
+    bool rolling = false;            // rolling shutter, rows from the top
+    float rolling_duration = 0.0f;
+    std::vector<float> shutter_curve; // Cycles' shutter curve over the shutter; empty: flat
+    // The camera's Steps past one (Cycles' 2^steps + 1 camera transforms): each step's rotation
+    // and translation | scale (q, t as q_pre, t_pre) from shutter open to close; else empty.
+    std::vector<float4> steps;
+};
+
+struct Projection {
+    uint32_t type = 0;            // K_PANO_* or K_CAM_ORTHO; 0: perspective
+    float fov = 0.0f;             // fisheye field of view (radians)
+    float lens = 0.0f;            // fisheye lens (mm)
+    float k0 = 0.0f;              // lens polynomial k0
+    float4 range{0, 0, 0, 0};     // equirectangular or central cylindrical range, or polynomial k1..k4
+    float sensor_w = 36.0f, sensor_h = 24.0f; // mm, after the sensor fit
+    float ortho_height = 0.0f;    // K_CAM_ORTHO: the view's height in scene units (the width follows the aspect)
+    float clip_start = 0.0f;      // distance to the near clip plane (negative: behind, an orthographic view)
+    float clip_end = 0.0f;        // to the far one; 0: none
+    float pixel_aspect = 1.0f;    // a pixel's width over its height (Cycles' viewplane)
+    float4 window{0, 0, 0, 0};    // the image window (kernel Camera::window); all 0: the type's own
+    float4 stereo{0, 0, 0, 0};    // spherical stereo (kernel Camera::stereo)
+    CameraMotion motion;
+};
+
 struct SceneCamera {
     simd_float4x4 xform; // camera -> world; looks down -Z, +Y up
     float yfov = 0.7f;   // radians
+    Projection pano;
 };
 
 struct Bounds {
@@ -245,6 +377,17 @@ struct Scene {
     // materials; never on a mesh), or -1. Then `environment` only sets the
     // size of the importance map bake_world fills (scene/pack.h).
     int32_t world_material = -1;
+    std::string world_lightgroup;          // the world's light group name
+    std::vector<std::string> light_groups; // the view layer's light groups (the render's; passes)
+    int32_t world_volume = -1; // the world's medium: a volume-only material (Cycles' background volume_shader)
+    // The world as Cycles' background light (blender/light.cpp:137-142):
+    // light samples at deeper bounces get nothing; Cast Shadow off means
+    // its shadow rays test nothing.
+    uint32_t world_max_bounces = 1024;
+    bool world_cast_shadow = true;
+    bool world_caustics = false; // World > Shadow Caustics (Cycles' background light use_caustics)
+    bool world_visible_camera = true; // world.cycles_visibility.camera (Cycles' SHADER_EXCLUDE_CAMERA)
+    uint32_t world_excl = 0;          // K_EXCL_*: its other ray types off (SHADER_EXCLUDE_*)
     std::vector<Grid> grids;
     std::vector<Mesh> meshes;
     std::vector<Instance> instances;
@@ -254,7 +397,20 @@ struct Scene {
     // Attribute names node graphs read; attribute id = index + 1 (0 is the
     // default UV map, K_ATTR_UV).
     std::vector<std::string> attribute_names;
+    // Object and Instancer attributes the graphs read ("object:NAME", "instancer:NAME"),
+    // in column order (svm_object_attribute_column), and the ones the export gave
+    // values for (Instance::attributes, same order as instance_attribute_names).
+    std::vector<std::string> object_attribute_names;
+    std::vector<std::string> instance_attribute_names;
     std::vector<Light> lights;
+    // Vector pass (Cycles' MOTION_PASS: the pass on, motion blur off): instance motion keys,
+    // mesh motion steps and the camera's pre/post are the frame before and after (3 steps), kept
+    // for the pass, not blurred.
+    bool motion_pass = false;
+    // Baking (Cycles' bake; app/bake.h): the target instance (its first, as Cycles bakes one
+    // object) and its texels, 2 float4 per film pixel (kernel KernelScene::bake_px). -1: a render.
+    int32_t bake_target = -1;
+    std::vector<float4> bake_px;
     Environment environment;
     std::optional<SceneCamera> camera;
 
@@ -272,6 +428,7 @@ struct OrbitCamera {
     // The view's up hint: +Y, or a rolled scene camera's own up (for_scene),
     // which the image keeps until the view is orbited.
     float3 up{0.0f, 1.0f, 0.0f};
+    Projection pano; // the scene camera's projection when panoramic
 
     // Places the camera at `origin` looking along `forward` (no roll), with
     // the orbit pivot `pivot_distance` ahead.

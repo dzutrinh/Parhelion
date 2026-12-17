@@ -459,4 +459,36 @@ inline bool linear_curve_intersect(float3 ray_P, float3 ray_D, float ray_tmin, f
     return true;
 }
 
+// Cycles' point_intersect_test (geom/point_intersect.h): the sphere's front
+// side only; c.xyz the centre, c.w the radius.
+inline bool point_intersect(float3 ray_P, float3 ray_D, float ray_tmin, float ray_tmax, float4 c, CurveHit* hit)
+{
+    const float rd2 = 1.0f / simd::dot(ray_D, ray_D);
+    const float3 c0 = xyz(c) - ray_P;
+    const float projC0 = simd::dot(c0, ray_D) * rd2;
+    const float3 perp = c0 - projC0 * ray_D;
+    const float l2 = simd::dot(perp, perp);
+    const float r2 = c.w * c.w;
+    if (!(l2 <= r2))
+        return false;
+    const float td = std::sqrt((r2 - l2) * rd2);
+    const float t_front = projC0 - td;
+    if (!(ray_tmin <= t_front && t_front <= ray_tmax))
+        return false;
+    hit->t = t_front;
+    hit->u = hit->v = 0.0f;
+    return true;
+}
+
+// A curve segment or point (flags: K_MESH_CURVE_RIBBON, K_MESH_CURVE_LINEAR,
+// K_MESH_POINTS) against a world-space ray.
+inline bool segment_intersect(uint32_t flags, float3 ro, float3 rd, float tmin, float tmax, int ribbon_steps, float4 c[4],
+                              CurveHit* ch)
+{
+    return (flags & K_MESH_POINTS)         ? point_intersect(ro, rd, tmin, tmax, c[0], ch)
+           : (flags & K_MESH_CURVE_RIBBON) ? ribbon_intersect(ro, rd, tmin, tmax, ribbon_steps, c, ch)
+           : (flags & K_MESH_CURVE_LINEAR) ? linear_curve_intersect(ro, rd, tmin, tmax, c, ch)
+                                           : curve_intersect_recursive(ro, rd, tmin, tmax, c, ch);
+}
+
 } // namespace parhelion::curve

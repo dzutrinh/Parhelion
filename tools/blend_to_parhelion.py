@@ -38,6 +38,7 @@ import export_scene  # noqa: E402
 import make_reference_scenes as mrs  # noqa: E402
 from parhelion import export as direct_export  # noqa: E402
 from parhelion import scene_export  # noqa: E402
+from parhelion import passes  # noqa: E402
 
 
 def _args():
@@ -214,7 +215,7 @@ def main():
         # final render as the add-on's engine gets it.
         if sc.camera is None:
             raise SystemExit("blend_to_parhelion.py: the scene has no active camera")
-        path = direct_export.run_in_render(sc, lambda dg: scene_export.export_scene(dg, out, warn, _progress))
+        path = direct_export.run_in_render(sc, lambda dg, eng: scene_export.export_scene(dg, out, warn, _progress, engine=eng))
         _view_lut(sc, Path(path))
         print("@@PARHELION_MANIFEST", path, flush=True)
         return
@@ -276,16 +277,17 @@ def main():
         "source_blend": bpy.data.filepath,
         **geometry,
         "resolution": res,
-        "samples": c.samples,
+        "samples": scene_export.render_samples(sc, bpy.context.view_layer),
         "max_bounces": c.max_bounces,
         "volume_bounces": c.volume_bounces,
         "diffuse_bounces": c.diffuse_bounces,
         "glossy_bounces": c.glossy_bounces,
         "transmission_bounces": c.transmission_bounces,
         "transparent_max_bounces": c.transparent_max_bounces,
-        "seed": c.seed,
+        "seed": scene_export.render_seed(sc),
         "blur_glossy": c.blur_glossy,
         "sample_clamp_direct": c.sample_clamp_direct,
+        "use_light_tree": c.use_light_tree,
         "sample_clamp_indirect": c.sample_clamp_indirect,
         "caustics_reflective": c.caustics_reflective,
         "caustics_refractive": c.caustics_refractive,
@@ -296,10 +298,16 @@ def main():
         **mrs.camera_dof(sc),
         **_world(sc, out, warn),
         "blender_version": bpy.app.version_string,
+        "sampling_pattern": sc.cycles.sampling_pattern,
+        "film_exposure": sc.cycles.film_exposure,
     }
     if c.use_adaptive_sampling:
-        manifest["adaptive_threshold"] = c.adaptive_threshold
+        # 0 is Cycles' automatic threshold, max(0.001, 1 / samples) (scene/integrator.cpp:494)
+        manifest["adaptive_threshold"] = c.adaptive_threshold or max(0.001, 1.0 / max(c.samples, 1))
         manifest["adaptive_min_samples"] = c.adaptive_min_samples
+    pp = passes.manifest_passes(sc, bpy.context.view_layer, warn)   # passes beyond Combined (CA3)
+    if pp is not None:
+        manifest["passes"] = pp
     _progress(80, "exporting node graphs")
     if use_gltf:
         manifest.update(mrs.post_export_records("blend", gltf, glb))  # "blend": not a reference scene name

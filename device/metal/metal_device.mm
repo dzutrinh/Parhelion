@@ -1,4 +1,6 @@
 #include "device/metal/metal_device.h"
+
+#include <objc/runtime.h>
 #include "kernel/passes.h"
 #include "scene/svm_msl.h"
 
@@ -32,25 +34,35 @@ namespace {
 const char* const kKernelSource =
 #include "kernel_msl.inc"
     ;
+// The same, preprocessed with K_MOTION (cmake/embed_kernel.cmake runs the C
+// preprocessor at build time, so the variant cannot be a run-time #define).
+const char* const kKernelSourceMotion =
+#include "kernel_msl_motion.inc"
+    ;
 
 constexpr NSUInteger kWfThreads = 256; // K_WF_TG in kernel/wavefront.h
+constexpr uint32_t kWfMinSplitRange = 1u << 18; // set_dispatch_splits: pixels per range, at least
 constexpr size_t kWfPoolTarget = size_t(1) << 21; // paths in flight per pass (about 350 MB of state)
 
 // Mirrors WavefrontParams in kernel/wavefront.h.
 struct WavefrontParams {
-    uint32_t num_pixels, pool, samples, in_queue, num_keys, sort, pixel_offset, first, adaptive, pad0;
+    uint32_t num_pixels, pool, samples, in_queue, num_keys, sort, pixel_offset, first, adaptive, shadow_rounds;
 };
 constexpr uint32_t kWfMaxKeys = 64;                     // K_WF_MAX_KEYS
 constexpr uint32_t kWfNumCounters = 16 + 3 * kWfMaxKeys; // K_WF_NUM_COUNTERS
 constexpr uint32_t kWfArgsKey0 = 2;                      // K_WF_ARGS_KEY0
 constexpr uint32_t kWfSssRounds = 6;                     // K_WF_SSS_ROUNDS
+constexpr uint32_t kWfShHits = 4;                        // K_WF_SH_HITS
+constexpr uint32_t kWfShMaxRounds = 16; // shadow rounds per iteration at most; the last finishes every ray
 
 // Compiled pipelines kept between runs (M5 step 9): one MTLBinaryArchive
 // per library source and specialisation (feature set, data layout), in
 // ~/Library/Caches/parhelion/pipelines.
 // PARHELION_PIPELINE_CACHE=0 turns it off, or names another directory;
-// PARHELION_PIPELINE_CACHE_MB caps the directory (default 4096), oldest
-// archives deleted first. macOS keeps its own cache of compiled shaders,
+// PARHELION_PIPELINE_CACHE_MB caps the directory (default 1024), the least
+// recently used archives deleted first; archives unused for 14 days go too (each
+// kernel change leaves the old source's archives behind).
+// tools/clean_cache.sh empties it. macOS keeps its own cache of compiled shaders,
 // but evicts it (an hour of tests was enough); the archive keeps a scene's
 // kernels until the kernel source changes.
 struct PipelineArchive {
@@ -60,6 +72,10 @@ struct PipelineArchive {
     bool dirty = false; // pipelines added since loaded or saved
     int hits = 0, compiled = 0;
 };
+
+// Associated-object key: a pipeline's intersection function table, and the
+// scene table last bound into it (set_pso).
+static char kIftKey;
 
 static std::string pipeline_cache_dir()
 {
@@ -95,7 +111,7 @@ static uint64_t fnv1a(const std::string& s, uint64_t h = 0xcbf29ce484222325ull)
 // sparing `keep`.
 static void prune_pipeline_cache(const std::string& dir, const std::string& keep)
 {
-    double cap_mb = 4096.0;
+    double cap_mb = 1024.0;
     if (const char* e = std::getenv("PARHELION_PIPELINE_CACHE_MB"))
         cap_mb = std::atof(e);
     struct Entry {
@@ -116,8 +132,9 @@ static void prune_pipeline_cache(const std::string& dir, const std::string& keep
         total += st.st_size;
     }
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.mtime < b.mtime; });
+    const time_t stale = time(nullptr) - 14 * 24 * 3600;
     for (const Entry& e : entries) {
-        if (double(total) <= cap_mb * 1048576.0)
+        if (double(total) <= cap_mb * 1048576.0 && e.mtime >= stale)
             break;
         if (e.path == keep)
             continue;
@@ -196,6 +213,15 @@ public:
             wf_layout_ = std::string(e) == "aos" ? 1u : 0u;
         if (const char* e = std::getenv("PARHELION_WF_POOL"))
             wf_pool_target_ = std::max<size_t>(size_t(std::atoll(e)), 1);
+        // Cycles' kernel.mm: as many compiles at once as the Metal compiler
+        // service takes, less one for the GPU's own work, at least 2.
+        int slots = 2;
+        if (@available(macOS 13.3, *))
+            slots = std::max(2, int(device_.maximumConcurrentCompilationTaskCount) - 1);
+        compile_slots_ = dispatch_semaphore_create(slots);
+        if (std::getenv("PARHELION_VERBOSE"))
+            std::fprintf(stderr, "metal: %d kernel compiles at once\n", slots);
+
         std::string perr;
         generic_pipes_ = pipelines(kFeatAll, &perr);
         if (!generic_pipes_) {
@@ -233,7 +259,38 @@ public:
     // A pipeline's specialisation: K_FEAT_* (function constant 0) in the low
     // half, K_FEAT2_* (function constant 2) in the high half.
     using FeatKey = uint64_t;
-    static constexpr FeatKey kFeatAll = ~FeatKey(0);
+    // Every feature but motion blur: the generic kernels, from the base
+    // library. Sets with K_FEAT2_MOTION come from the motion library.
+    static constexpr FeatKey kFeatAll = ~(FeatKey(K_FEAT2_MOTION) << 32);
+    static bool is_motion(FeatKey f) { return ((f >> 32) & K_FEAT2_MOTION) != 0u; }
+
+    // The library a feature set's interpreter kernels come from, and the
+    // hash naming its archives.
+    id<MTLLibrary> base_lib(FeatKey f) const { return is_motion(f) ? lib_motion_ : lib_; }
+    uint64_t base_hash(FeatKey f) const { return is_motion(f) ? motion_hash_ : base_hash_; }
+
+    // Cycles' __METALRT_MOTION__ kernels: a motion instance structure,
+    // intersected at each ray's time (kernel/intersect_metal.h K_MOTION).
+    // Compiled on first use by a scene with moving instances.
+    static const char* kernel_source(FeatKey f) { return is_motion(f) ? kKernelSourceMotion : kKernelSource; }
+    bool ensure_motion_library(std::string* error)
+    {
+        if (lib_motion_)
+            return true;
+        auto t0 = std::chrono::steady_clock::now();
+        std::string source = std::string(kKernelSourceMotion) + kSvmGenStub;
+        NSError* err = nil;
+        lib_motion_ = [device_ newLibraryWithSource:@(source.c_str()) options:compile_opts_ error:&err];
+        if (!lib_motion_) {
+            if (error)
+                *error = std::string("motion kernel compile failed: ") + err.localizedDescription.UTF8String;
+            return false;
+        }
+        motion_hash_ = library_hash(source);
+        if (std::getenv("PARHELION_VERBOSE"))
+            std::fprintf(stderr, "metal: motion blur kernel library: %.0f ms\n", ms_since(t0));
+        return true;
+    }
 
     // gen: function constant 3, k_svm_gen (kernel/svm/svm.h): run the
     // generated shader code of a per-scene library.
@@ -252,40 +309,115 @@ public:
     // (kernel/features.h).
     struct Pipelines {
         id<MTLComputePipelineState> render, wf_init, wf_args, wf_intersect, wf_sort_prefix, wf_sort_scatter, wf_shade,
-            wf_trace_shade, wf_shadow, wf_sss, wf_accum, render_active, adaptive_check, adaptive_filter_x, adaptive_filter_y,
+            wf_trace_shade, wf_shadow_isect, wf_shadow_shade, wf_sss, wf_accum, render_active, adaptive_check, adaptive_filter_x, adaptive_filter_y,
             adaptive_count, adaptive_prefix, adaptive_scatter;
     };
 
     // With `ar`, the pipeline comes from the archive, or is compiled into
     // it (to be saved by save_archive).
+    // The kernels that trace rays: in the motion library they take an
+    // intersection function table (kernel/intersect_metal.h K_ACCEL_PARAM).
+    static bool traces(NSString* name)
+    {
+        static NSSet<NSString*>* const set = [NSSet setWithArray:@[
+            @"k_render", @"k_render_active", @"k_wf_intersect", @"k_wf_shade", @"k_wf_trace_shade", @"k_wf_sss",
+            @"k_wf_shadow_isect", @"k_wf_shadow_shade"
+        ]];
+        return [set containsObject:name];
+    }
+
+    // A motion-library tracing kernel linked with the point clouds'
+    // intersection function (kernel.metal k_isect_point; Cycles links its
+    // __intersection__* functions the same way), and its table, kept with
+    // the pipeline (set_pso binds it). Not archived.
+    id<MTLComputePipelineState> linked_pipeline(id<MTLFunction> fn, id<MTLLibrary> lib, NSString* name,
+                                                std::string* error) const
+    {
+        NSError* err = nil;
+        id<MTLFunction> isect = [lib newFunctionWithName:@"k_isect_point"];
+        if (!isect) {
+            if (error)
+                *error = "k_isect_point is missing from the motion library";
+            return nil;
+        }
+        MTLComputePipelineDescriptor* pd = [MTLComputePipelineDescriptor new];
+        pd.computeFunction = fn;
+        MTLLinkedFunctions* lf = [MTLLinkedFunctions linkedFunctions];
+        lf.functions = @[ isect ];
+        pd.linkedFunctions = lf;
+        id<MTLComputePipelineState> pso = [device_ newComputePipelineStateWithDescriptor:pd
+                                                                                 options:MTLPipelineOptionNone
+                                                                              reflection:nil
+                                                                                   error:&err];
+        if (!pso) {
+            if (error)
+                *error = std::string(name.UTF8String) + " pipeline: " + err.localizedDescription.UTF8String;
+            return nil;
+        }
+        MTLIntersectionFunctionTableDescriptor* td = [MTLIntersectionFunctionTableDescriptor new];
+        td.functionCount = 1;
+        id<MTLIntersectionFunctionTable> table = [pso newIntersectionFunctionTableWithDescriptor:td];
+        [table setFunction:[pso functionHandleWithFunction:isect] atIndex:0];
+        objc_setAssociatedObject(pso, &kIftKey, table, OBJC_ASSOCIATION_RETAIN);
+        return pso;
+    }
+
+    // Selects a pipeline; a motion tracing kernel also gets its intersection
+    // function table (buffer 14), whose buffer 1 is the scene table.
+    void set_pso(id<MTLComputeCommandEncoder> e, id<MTLComputePipelineState> p)
+    {
+        [e setComputePipelineState:p];
+        id<MTLIntersectionFunctionTable> t = objc_getAssociatedObject(p, &kIftKey);
+        if (!t)
+            return;
+        if (objc_getAssociatedObject(t, &kIftKey) != scene_table_) {
+            [t setBuffer:scene_table_ offset:0 atIndex:1];
+            objc_setAssociatedObject(t, &kIftKey, scene_table_, OBJC_ASSOCIATION_RETAIN);
+        }
+        [e setIntersectionFunctionTable:t atBufferIndex:14];
+    }
+
     id<MTLComputePipelineState> compute_pipeline(NSString* name, MTLFunctionConstantValues* cv, std::string* error,
-                                                 id<MTLLibrary> lib = nil, PipelineArchive* ar = nullptr) const
+                                                 id<MTLLibrary> lib = nil, PipelineArchive* ar = nullptr,
+                                                 bool motion = false) const
     {
         NSError* err = nil;
         id<MTLFunction> fn = [(lib ? lib : lib_) newFunctionWithName:name constantValues:cv error:&err];
+        if (fn && motion && traces(name))
+            return linked_pipeline(fn, lib ? lib : lib_, name, error);
         id<MTLComputePipelineState> pso = nil;
         if (fn && ar && ar->archive) {
             MTLComputePipelineDescriptor* pd = [MTLComputePipelineDescriptor new];
             pd.computeFunction = fn;
             pd.binaryArchives = @[ ar->archive ];
-            std::lock_guard<std::mutex> lock(ar->mutex);
-            pso = [device_ newComputePipelineStateWithDescriptor:pd
-                                                         options:MTLPipelineOptionFailOnBinaryArchiveMiss
-                                                      reflection:nil
-                                                           error:nil];
-            if (pso)
-                ar->hits++;
-            else {
-                NSError* aerr = nil;
-                if ([ar->archive addComputePipelineFunctionsWithDescriptor:pd error:&aerr]) {
-                    ar->dirty = true;
-                    ar->compiled++;
-                } else if (std::getenv("PARHELION_VERBOSE"))
-                    std::fprintf(stderr, "metal: pipeline archive: %s\n", aerr.localizedDescription.UTF8String);
+            {
+                std::lock_guard<std::mutex> lock(ar->mutex);
+                pso = [device_ newComputePipelineStateWithDescriptor:pd
+                                                             options:MTLPipelineOptionFailOnBinaryArchiveMiss
+                                                          reflection:nil
+                                                               error:nil];
+                if (pso)
+                    ar->hits++;
+            }
+            if (!pso) {
+                // A miss: compile (outside the lock, so other kernels compile
+                // at the same time), then add it to the archive. Cycles'
+                // order: the archive then takes the compiler's cached result
+                // instead of compiling the function a second time.
+                pd.binaryArchives = nil;
                 pso = [device_ newComputePipelineStateWithDescriptor:pd
                                                              options:MTLPipelineOptionNone
                                                           reflection:nil
                                                                error:&err];
+                if (pso) {
+                    std::lock_guard<std::mutex> lock(ar->mutex);
+                    NSError* aerr = nil;
+                    if ([ar->archive addComputePipelineFunctionsWithDescriptor:pd error:&aerr]) {
+                        ar->dirty = true;
+                        ar->compiled++;
+                    } else if (std::getenv("PARHELION_VERBOSE"))
+                        std::fprintf(stderr, "metal: pipeline archive: %s\n", aerr.localizedDescription.UTF8String);
+                }
             }
         } else if (fn)
             pso = [device_ newComputePipelineStateWithFunction:fn error:&err];
@@ -361,7 +493,8 @@ public:
             return it->second;
         auto t0 = std::chrono::steady_clock::now();
         MTLFunctionConstantValues* cv = feature_constants(features, wf_layout_);
-        id<MTLComputePipelineState> pso = compute_pipeline(@"k_wf_shade", cv, error);
+        id<MTLComputePipelineState> pso = compute_pipeline(@"k_wf_shade", cv, error, base_lib(features), nullptr,
+                                                           is_motion(features));
         if (pso && std::getenv("PARHELION_VERBOSE"))
             std::fprintf(stderr, "metal: k_wf_shade for features 0x%llx: %.0f ms, max threads/group %lu\n",
                          (unsigned long long)features,
@@ -379,25 +512,80 @@ public:
                          uint64_t lib_hash = 0) const
     {
         auto t0 = std::chrono::steady_clock::now();
-        std::shared_ptr<PipelineArchive> archive = open_archive(lib ? lib_hash : base_hash_, features);
+        const bool gen = lib != nil;
+        std::shared_ptr<PipelineArchive> archive = open_archive(gen ? lib_hash : base_hash(features), features);
         PipelineArchive* ar = archive.get();
-        MTLFunctionConstantValues* cv = feature_constants(features, wf_layout_, lib != nil);
-        auto make = [&](NSString* name) { return compute_pipeline(name, cv, error, lib, ar); };
-        if (!(pl.render = make(@"k_render")) || !(pl.wf_init = make(@"k_wf_init")) ||
-            !(pl.wf_args = make(@"k_wf_args")) || !(pl.wf_intersect = make(@"k_wf_intersect")) ||
-            !(pl.wf_sort_prefix = make(@"k_wf_sort_prefix")) || !(pl.wf_sort_scatter = make(@"k_wf_sort_scatter")) ||
-            !(pl.wf_shade = make(@"k_wf_shade")) || !(pl.wf_trace_shade = make(@"k_wf_trace_shade")) ||
-            !(pl.wf_shadow = make(@"k_wf_shadow")) || !(pl.wf_sss = make(@"k_wf_sss")) ||
-            !(pl.wf_accum = make(@"k_wf_accum")) || !(pl.render_active = make(@"k_render_active")) ||
-            !(pl.adaptive_check = make(@"k_adaptive_check")) ||
-            !(pl.adaptive_filter_x = make(@"k_adaptive_filter_x")) ||
-            !(pl.adaptive_filter_y = make(@"k_adaptive_filter_y")) ||
-            !(pl.adaptive_count = make(@"k_adaptive_count")) ||
-            !(pl.adaptive_prefix = make(@"k_adaptive_prefix")) ||
-            !(pl.adaptive_scatter = make(@"k_adaptive_scatter")))
+        MTLFunctionConstantValues* cv = feature_constants(features, wf_layout_, gen);
+        id<MTLLibrary> from = gen ? lib : base_lib(features);
+        const bool motion = is_motion(features);
+        if (!from) {
+            if (error)
+                *error = "motion blur kernels are not compiled";
             return false;
-        for (id<MTLComputePipelineState> p :
-             {pl.wf_intersect, pl.wf_sort_scatter, pl.wf_shade, pl.wf_trace_shade, pl.wf_shadow, pl.wf_sss})
+        }
+        // Every kernel compiled at the same time, compile_slots_ at once
+        // across all builds (Cycles' compile threads); the big ones first.
+        static NSString* const jobs[] = {
+            @"k_render",
+            @"k_wf_shade",
+            @"k_wf_trace_shade",
+            @"k_render_active",
+            @"k_wf_sss",
+            @"k_wf_shadow_shade",
+            @"k_wf_shadow_isect",
+            @"k_wf_intersect",
+            @"k_wf_init",
+            @"k_wf_args",
+            @"k_wf_sort_prefix",
+            @"k_wf_sort_scatter",
+            @"k_wf_accum",
+            @"k_adaptive_check",
+            @"k_adaptive_filter_x",
+            @"k_adaptive_filter_y",
+            @"k_adaptive_count",
+            @"k_adaptive_prefix",
+            @"k_adaptive_scatter",
+        };
+        constexpr size_t n_jobs = sizeof(jobs) / sizeof(jobs[0]);
+        static_assert(n_jobs == sizeof(Pipelines) / sizeof(id), "every Pipelines member has a job");
+        id<MTLComputePipelineState> built[n_jobs] = {};
+        std::string errs[n_jobs];
+        __strong id<MTLComputePipelineState>* built_p = built;
+        std::string* errs_p = errs;
+        dispatch_semaphore_t slots = compile_slots_;
+        dispatch_apply(n_jobs, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+          dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+          built_p[i] = compute_pipeline(jobs[i], cv, &errs_p[i], from, ar, motion);
+          dispatch_semaphore_signal(slots);
+        });
+        for (size_t i = 0; i < n_jobs; i++)
+            if (!built[i]) {
+                if (error)
+                    *error = errs[i];
+                return false;
+            }
+        // Plain assignments (ARC retains them; a pointer to member would not).
+        pl.render = built[0];
+        pl.wf_shade = built[1];
+        pl.wf_trace_shade = built[2];
+        pl.render_active = built[3];
+        pl.wf_sss = built[4];
+        pl.wf_shadow_shade = built[5];
+        pl.wf_shadow_isect = built[6];
+        pl.wf_intersect = built[7];
+        pl.wf_init = built[8];
+        pl.wf_args = built[9];
+        pl.wf_sort_prefix = built[10];
+        pl.wf_sort_scatter = built[11];
+        pl.wf_accum = built[12];
+        pl.adaptive_check = built[13];
+        pl.adaptive_filter_x = built[14];
+        pl.adaptive_filter_y = built[15];
+        pl.adaptive_count = built[16];
+        pl.adaptive_prefix = built[17];
+        pl.adaptive_scatter = built[18];
+        for (id<MTLComputePipelineState> p : {pl.wf_intersect, pl.wf_sort_scatter, pl.wf_shade, pl.wf_trace_shade,
+                                              pl.wf_shadow_isect, pl.wf_shadow_shade, pl.wf_sss})
             if (p.maxTotalThreadsPerThreadgroup < kWfThreads) {
                 if (error)
                     *error = "wavefront kernel cannot run 256 threads per threadgroup";
@@ -547,7 +735,19 @@ public:
     void set_scene(const PackedScene& ps) override
     {
         finish();
-        scene_ = ps;
+        // Only what is read after the upload: the info, meshes, instances,
+        // lights (fill_params) and shader bytecode (svm_generate_msl); vertex and index data are
+        // read from the shared buffers.
+        scene_ = PackedScene{};
+        static_cast<PackedSceneInfo&>(scene_) = ps;
+        scene_.meshes = ps.meshes;
+        scene_.instances = ps.instances;
+        scene_.svm = ps.svm;
+        scene_.lights = ps.lights; // fill_params counts them
+        scene_.lamps = ps.lamps;
+        scene_.motion = ps.motion; // the motion instance structure's keys
+        scene_.inst_motion = ps.inst_motion;
+        scene_.mesh_motion = ps.mesh_motion; // deforming meshes' motion triangle structures
         // One buffer per kernel array; the kernel gets a table of their GPU
         // addresses laid out as KernelScene (pointers are 64-bit in MSL).
         scene_buffers_ = [NSMutableArray array];
@@ -561,21 +761,40 @@ public:
             positions_ = b;                       \
         if (&ps.name == (const void*)&ps.indices) \
             indices_ = b;                         \
+        if (&ps.name == (const void*)&ps.motion_verts) \
+            motion_verts_ = b;                    \
         if (&ps.name == (const void*)&ps.lut)     \
             lut_scene_ = b;                       \
     }
         K_SCENE_ARRAYS(K_UPLOAD)
 #undef K_UPLOAD
+        if (std::getenv("PARHELION_MEM")) {
+            std::vector<std::pair<size_t, const char*>> sizes;
+#define K_SIZE(T, name) sizes.push_back({ps.name.size() * sizeof(ps.name[0]), #name});
+            K_SCENE_ARRAYS(K_SIZE)
+#undef K_SIZE
+            std::sort(sizes.rbegin(), sizes.rend());
+            size_t total = 0;
+            for (auto& [b, n] : sizes)
+                total += b;
+            std::fprintf(stderr, "mem: scene arrays %.0f MB:", total / 1e6);
+            for (size_t i = 0; i < std::min<size_t>(10, sizes.size()); i++)
+                std::fprintf(stderr, " %s %.0f", sizes[i].second, sizes[i].first / 1e6);
+            std::fprintf(stderr, "\n");
+        }
         table.push_back(0); // KernelScene::mesh_as, set once the structures are built
-        static_assert(sizeof(kernel::KernelScene) == sizeof(uint64_t) * (1 + 0
+        table.push_back(film_passes_ ? film_passes_.gpuAddress : 0); // KernelScene::film (update_film_pointer)
+        film_table_index_ = table.size() - 1;
+        static_assert(sizeof(kernel::KernelScene) == sizeof(uint64_t) * (2 + 0
 #define K_COUNT(T, name) +1
             K_SCENE_ARRAYS(K_COUNT)
 #undef K_COUNT
-        ), "KernelScene must be one pointer per array plus the CPU BVH (MSL: mesh_as) pointer");
+        ), "KernelScene must be one pointer per array plus the CPU BVH (MSL: mesh_as) and film pointers");
         scene_table_ = upload(table);
         if (lut_scene_.length >= K_LUT_SIZE * sizeof(float))
             write_filter_table(settings_, (float*)lut_scene_.contents);
         scene_features_ = ps.features;
+        cam_steps_ = !ps.cam_motion.empty();
         choose_pipelines();
         build_acceleration_structures();
         // KernelScene::mesh_as: each mesh's own structure, for
@@ -586,7 +805,7 @@ public:
                 ids[m] = mesh_as_[mesh_as_index_[m]].gpuResourceID;
         id<MTLBuffer> ids_buf = upload(ids);
         [scene_buffers_ addObject:ids_buf];
-        static_cast<uint64_t*>(scene_table_.contents)[table.size() - 1] = ids_buf.gpuAddress;
+        static_cast<uint64_t*>(scene_table_.contents)[table.size() - 2] = ids_buf.gpuAddress;
     }
 
     // M5 step 9, opt-in (PARHELION_SVM_GEN=1): the scene's shader programs
@@ -616,12 +835,12 @@ public:
         gen_ = Gen::building;
         auto t0 = std::chrono::steady_clock::now();
         SvmGenStats st;
-        std::string source = std::string(kKernelSource) + svm_generate_msl(scene_, &st);
+        std::string source = std::string(kernel_source(wanted_features_)) + svm_generate_msl(scene_, &st);
         if (std::getenv("PARHELION_SVM_GEN_FAIL")) // tests the fall back to the interpreter
             source += "\n#error PARHELION_SVM_GEN_FAIL\n";
         if (const char* dump = std::getenv("PARHELION_SVM_GEN_DUMP")) {
             if (FILE* f = std::fopen(dump, "w")) {
-                std::fputs(source.c_str() + std::strlen(kKernelSource), f);
+                std::fputs(source.c_str() + std::strlen(kernel_source(wanted_features_)), f);
                 std::fclose(f);
             }
         }
@@ -693,9 +912,19 @@ public:
     // specialised set is cached; build it in the background otherwise.
     void choose_pipelines()
     {
-        wanted_features_ = generic_ ? kFeatAll
+        const bool motion = (feat2() & K_FEAT2_MOTION) != 0u;
+        wanted_features_ = generic_ ? kFeatAll | (motion ? FeatKey(K_FEAT2_MOTION) << 32 : 0u)
                                     : (scene_features_ | (settings_.passes != 0 ? K_FEAT_PASSES : 0u) | caustics_features(settings_)) |
                                           (FeatKey(feat2()) << 32);
+        if (motion) {
+            // No generic kernels to start on (they are built without
+            // motion): this set's interpreter kernels, built now.
+            std::string perr;
+            const Pipelines* pl = ensure_motion_library(&perr) ? pipelines(wanted_features_, &perr) : nullptr;
+            if (!pl)
+                throw std::runtime_error(perr);
+            select_pipelines(wanted_features_, pl);
+        }
         bool gen = svm_gen_ && !generic_ && !scene_.svm_programs.empty();
         gen_ = gen ? Gen::pending : Gen::off;
         {
@@ -755,7 +984,7 @@ public:
                 h = (h ^ b[i]) * 0x100000001B3ull;
         };
         uint32_t nv = 0;
-        const uint32_t* idx = scene_.indices.data() + size_t(km.first_triangle) * 3;
+        const uint32_t* idx = host_indices() + size_t(km.first_triangle) * 3;
         if (km.flags & K_MESH_CURVES) {
             nv = curve_control_points(km);
             h ^= uint64_t(km.flags) << 48; // shape and basis
@@ -765,11 +994,13 @@ public:
                 add(rel, sizeof(rel));
             }
         } else {
+            if (km.flags & K_MESH_POINTS)
+                h ^= uint64_t(km.flags) << 48; // boxes, not triangles
             for (size_t i = 0; i < size_t(km.num_triangles) * 3; i++)
                 nv = std::max(nv, idx[i] + 1);
             add(idx, size_t(km.num_triangles) * 3 * sizeof(uint32_t));
         }
-        add(scene_.positions.data() + km.first_vertex, size_t(nv) * sizeof(kernel::float4));
+        add(host_positions() + km.first_vertex, size_t(nv) * sizeof(kernel::float4));
         return h ^ (uint64_t(nv) << 32);
     }
 
@@ -779,23 +1010,63 @@ public:
     {
         if (km.num_triangles == 0)
             return 0;
-        uint32_t last_k0 = scene_.indices[(size_t(km.first_triangle) + km.num_triangles - 1) * 3];
+        uint32_t last_k0 = host_indices()[(size_t(km.first_triangle) + km.num_triangles - 1) * 3];
         return last_k0 + 3 - km.first_vertex;
     }
 
     // Curve segments for Metal: Catmull-Rom (or linear) control points in
     // the positions buffer with w as the radius, one index per segment to
     // its first control point. The index buffer lives until the build.
-    MTLAccelerationStructureGeometryDescriptor* curve_geometry(const kernel::KMesh& km, NSMutableArray* keep)
+    // A deforming curves mesh (K_MESH_MOTION) gets Cycles' motion curve
+    // geometry (bvh.mm build_BLAS_hair): one control point and radius
+    // keyframe per motion step, from motion_verts (scene/pack.cpp).
+    MTLAccelerationStructureGeometryDescriptor* curve_geometry(const kernel::KMesh& km, size_t mesh_index,
+                                                               NSMutableArray* keep)
     {
         bool linear = (km.flags & K_MESH_CURVE_LINEAR) != 0u;
         std::vector<uint32_t> seg(km.num_triangles);
         for (uint32_t s = 0; s < km.num_triangles; s++)
-            seg[s] = scene_.indices[(size_t(km.first_triangle) + s) * 3] - km.first_vertex - (linear ? 0u : 1u);
+            seg[s] = host_indices()[(size_t(km.first_triangle) + s) * 3] - km.first_vertex - (linear ? 0u : 1u);
         id<MTLBuffer> ib = [device_ newBufferWithBytes:seg.data()
                                                 length:seg.size() * sizeof(uint32_t)
                                                options:MTLResourceStorageModeShared];
         [keep addObject:ib];
+        bool ribbon = (km.flags & K_MESH_CURVE_RIBBON) != 0u;
+        if ((km.flags & K_MESH_MOTION) != 0u && !scene_.mesh_motion.empty()) {
+            const uint32_t first = scene_.mesh_motion[mesh_index * 4], steps = scene_.mesh_motion[mesh_index * 4 + 1],
+                           nk = scene_.mesh_motion[mesh_index * 4 + 2];
+            NSMutableArray<MTLMotionKeyframeData*>* cps = [NSMutableArray array];
+            NSMutableArray<MTLMotionKeyframeData*>* radii = [NSMutableArray array];
+            for (uint32_t st = 0; st < steps; st++) {
+                const size_t off = (size_t(first) + size_t(st) * nk) * sizeof(kernel::float4);
+                MTLMotionKeyframeData* k = [MTLMotionKeyframeData data];
+                k.buffer = motion_verts_;
+                k.offset = off;
+                [cps addObject:k];
+                k = [MTLMotionKeyframeData data];
+                k.buffer = motion_verts_;
+                k.offset = off + 3 * sizeof(float);
+                [radii addObject:k];
+            }
+            MTLAccelerationStructureMotionCurveGeometryDescriptor* g =
+                [MTLAccelerationStructureMotionCurveGeometryDescriptor descriptor];
+            g.controlPointBuffers = cps;
+            g.controlPointCount = curve_control_points(km); // per step
+            g.controlPointStride = sizeof(kernel::float4);
+            g.controlPointFormat = MTLAttributeFormatFloat3;
+            g.radiusBuffers = radii;
+            g.radiusStride = sizeof(kernel::float4);
+            g.radiusFormat = MTLAttributeFormatFloat;
+            g.indexBuffer = ib;
+            g.indexType = MTLIndexTypeUInt32;
+            g.segmentCount = km.num_triangles;
+            g.segmentControlPointCount = linear ? 2 : 4;
+            g.curveBasis = linear ? MTLCurveBasisLinear : MTLCurveBasisCatmullRom;
+            g.curveType = ribbon ? MTLCurveTypeFlat : MTLCurveTypeRound;
+            g.curveEndCaps = linear ? MTLCurveEndCapsSphere : MTLCurveEndCapsDisk;
+            g.opaque = YES;
+            return g;
+        }
         MTLAccelerationStructureCurveGeometryDescriptor* g = [MTLAccelerationStructureCurveGeometryDescriptor descriptor];
         g.controlPointBuffer = positions_;
         g.controlPointBufferOffset = size_t(km.first_vertex) * sizeof(kernel::float4);
@@ -811,9 +1082,38 @@ public:
         g.segmentCount = km.num_triangles;
         g.segmentControlPointCount = linear ? 2 : 4;
         g.curveBasis = linear ? MTLCurveBasisLinear : MTLCurveBasisCatmullRom;
-        bool ribbon = (km.flags & K_MESH_CURVE_RIBBON) != 0u;
         g.curveType = ribbon ? MTLCurveTypeFlat : MTLCurveTypeRound;
-        g.curveEndCaps = ribbon ? MTLCurveEndCapsNone : MTLCurveEndCapsDisk;
+        // As Cycles (device/metal/bvh.mm): spheres on linear curves, disks on
+        // Catmull-Rom ones (whose cap hits the kernel then passes).
+        g.curveEndCaps = linear ? MTLCurveEndCapsSphere : MTLCurveEndCapsDisk;
+        g.opaque = YES;
+        return g;
+    }
+
+    // A point cloud (K_MESH_POINTS): one bounding box per point (Cycles'
+    // bvh.mm build_BLAS_pointcloud), its sphere tested by the kernel
+    // (kernel/intersect_metal.h point_query). The box buffer lives until the
+    // build.
+    MTLAccelerationStructureGeometryDescriptor* point_geometry(const kernel::KMesh& km, NSMutableArray* keep)
+    {
+        id<MTLBuffer> bb = [device_ newBufferWithLength:size_t(km.num_triangles) * sizeof(MTLAxisAlignedBoundingBox)
+                                                options:MTLResourceStorageModeShared];
+        auto* box = static_cast<MTLAxisAlignedBoundingBox*>([bb contents]);
+        for (uint32_t i = 0; i < km.num_triangles; i++) {
+            uint32_t pi = host_indices()[(size_t(km.first_triangle) + i) * 3];
+            kernel::float4 c = host_positions()[km.first_vertex + pi];
+            box[i].min = MTLPackedFloat3Make(c.x - c.w, c.y - c.w, c.z - c.w);
+            box[i].max = MTLPackedFloat3Make(c.x + c.w, c.y + c.w, c.z + c.w);
+        }
+        [keep addObject:bb];
+        MTLAccelerationStructureBoundingBoxGeometryDescriptor* g =
+            [MTLAccelerationStructureBoundingBoxGeometryDescriptor descriptor];
+        g.boundingBoxBuffer = bb;
+        g.boundingBoxBufferOffset = 0;
+        g.boundingBoxCount = km.num_triangles;
+        g.boundingBoxStride = sizeof(MTLAxisAlignedBoundingBox);
+        // As Cycles: one any-hit call per box, opaque.
+        g.allowDuplicateIntersectionFunctionInvocation = NO;
         g.opaque = YES;
         return g;
     }
@@ -850,7 +1150,9 @@ public:
             const kernel::KMesh& km = scene_.meshes[m];
             if (km.num_triangles == 0)
                 continue;
-            if (keep_meshes_) {
+            // A deforming mesh's motion steps change with every export: built anew.
+            const bool deforming = (km.flags & K_MESH_MOTION) != 0u && !scene_.mesh_motion.empty();
+            if (keep_meshes_ && !deforming) {
                 hashes[m] = mesh_hash(km);
                 auto it = kept.find(hashes[m]);
                 if (it == kept.end()) {
@@ -866,9 +1168,54 @@ public:
                 }
             }
             fresh.push_back(m);
-            if (km.flags & K_MESH_CURVES) {
+            if (km.flags & (K_MESH_CURVES | K_MESH_POINTS)) {
                 MTLPrimitiveAccelerationStructureDescriptor* pd = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
-                pd.geometryDescriptors = @[ curve_geometry(km, curve_index_buffers) ];
+                pd.geometryDescriptors = @[ (km.flags & K_MESH_POINTS) ? point_geometry(km, curve_index_buffers)
+                                                                        : curve_geometry(km, m, curve_index_buffers) ];
+                if (deforming) {
+                    pd.motionStartTime = 0.0f;
+                    pd.motionEndTime = 1.0f;
+                    pd.motionStartBorderMode = MTLMotionBorderModeClamp;
+                    pd.motionEndBorderMode = MTLMotionBorderModeClamp;
+                    pd.motionKeyframeCount = scene_.mesh_motion[m * 4 + 1];
+                }
+                MTLAccelerationStructureSizes sz = [device_ accelerationStructureSizesWithDescriptor:pd];
+                scratch_offset.push_back(scratch_size);
+                scratch_size += (sz.buildScratchBufferSize + 255) & ~size_t(255);
+                [descs addObject:pd];
+                [built addObject:[device_ newAccelerationStructureWithSize:sz.accelerationStructureSize]];
+                info_.accel_bytes_uncompacted += sz.accelerationStructureSize;
+                continue;
+            }
+            if (deforming) {
+                // Cycles' bvh.mm: a motion triangle structure, one vertex
+                // buffer per motion step, times 0 to 1, clamped.
+                const uint32_t first = scene_.mesh_motion[m * 4], steps = scene_.mesh_motion[m * 4 + 1],
+                               nv = scene_.mesh_motion[m * 4 + 2];
+                NSMutableArray<MTLMotionKeyframeData*>* keys = [NSMutableArray array];
+                for (uint32_t s = 0; s < steps; s++) {
+                    MTLMotionKeyframeData* k = [MTLMotionKeyframeData data];
+                    k.buffer = motion_verts_;
+                    k.offset = (size_t(first) + size_t(s) * nv) * sizeof(kernel::float4);
+                    [keys addObject:k];
+                }
+                MTLAccelerationStructureMotionTriangleGeometryDescriptor* g =
+                    [MTLAccelerationStructureMotionTriangleGeometryDescriptor descriptor];
+                g.vertexBuffers = keys;
+                g.vertexStride = sizeof(kernel::float4);
+                g.vertexFormat = MTLAttributeFormatFloat3;
+                g.indexBuffer = indices_;
+                g.indexBufferOffset = size_t(km.first_triangle) * 3 * sizeof(uint32_t);
+                g.indexType = MTLIndexTypeUInt32;
+                g.triangleCount = km.num_triangles;
+                g.opaque = YES;
+                MTLPrimitiveAccelerationStructureDescriptor* pd = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+                pd.geometryDescriptors = @[ g ];
+                pd.motionStartTime = 0.0f;
+                pd.motionEndTime = 1.0f;
+                pd.motionStartBorderMode = MTLMotionBorderModeClamp;
+                pd.motionEndBorderMode = MTLMotionBorderModeClamp;
+                pd.motionKeyframeCount = steps;
                 MTLAccelerationStructureSizes sz = [device_ accelerationStructureSizesWithDescriptor:pd];
                 scratch_offset.push_back(scratch_size);
                 scratch_size += (sz.buildScratchBufferSize + 255) & ~size_t(255);
@@ -927,7 +1274,7 @@ public:
             [enc copyAndCompactAccelerationStructure:built[i] toAccelerationStructure:small];
             per_mesh[fresh[i]] = small;
             info_.accel_bytes += sizes[i];
-            if (keep_meshes_)
+            if (keep_meshes_ && hashes[fresh[i]] != 0)
                 kept[hashes[fresh[i]]] = Kept{small, sizes[i]};
         }
         info_.meshes_rebuilt = built.count;
@@ -944,6 +1291,54 @@ public:
 
         // Instance structure. Rows of the 3x4 object-to-world matrix become
         // Metal's column-major packed 4x3.
+        MTLInstanceAccelerationStructureDescriptor* idesc = [MTLInstanceAccelerationStructureDescriptor descriptor];
+        idesc.instancedAccelerationStructures = mesh_as_;
+        idesc.instanceCount = scene_.num_geometry_instances;
+        if (!scene_.motion.empty()) {
+            // Cycles' motion TLAS (device/metal/bvh.mm, use_pcmi): motion
+            // instances over shutter times 0 to 1, each key a component
+            // transform from its decomposition (decomposed_to_component_
+            // transform); still instances get one key.
+            std::vector<MTLAccelerationStructureMotionInstanceDescriptor> inst(scene_.num_geometry_instances);
+            std::vector<MTLComponentTransform> keys;
+            for (size_t i = 0; i < scene_.num_geometry_instances; i++) {
+                const kernel::KInstance& ki = scene_.instances[i];
+                MTLAccelerationStructureMotionInstanceDescriptor& d = inst[i];
+                std::memset(&d, 0, sizeof(d));
+                d.options = MTLAccelerationStructureInstanceOptionOpaque |
+                            MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
+                d.mask = kernel::instance_mask(scene_.meshes[ki.mesh].flags, ki.pad2);
+                d.intersectionFunctionTableOffset = 0;
+                d.accelerationStructureIndex = as_index[ki.mesh];
+                d.motionStartTime = 0.0f;
+                d.motionEndTime = 1.0f;
+                d.motionStartBorderMode = MTLMotionBorderModeVanish;
+                d.motionEndBorderMode = MTLMotionBorderModeVanish;
+                d.motionTransformsStartIndex = uint32_t(keys.size());
+                const uint32_t first = scene_.inst_motion[i * 2], n = scene_.inst_motion[i * 2 + 1];
+                {
+                    d.motionTransformsCount = n; // a still instance: one key (scene/pack.cpp)
+                    for (uint32_t k = 0; k < n; k++) {
+                        const kernel::float4* dk = &scene_.motion[size_t(first + k) * 4];
+                        MTLComponentTransform t{};
+                        t.scale = MTLPackedFloat3Make(dk[1].w, dk[2].w, dk[3].w);
+                        t.shear = MTLPackedFloat3Make(dk[2].x, dk[2].y, dk[3].x);
+                        t.pivot = MTLPackedFloat3Make(0.0f, 0.0f, 0.0f);
+                        t.rotation = MTLPackedFloatQuaternionMake(dk[0].x, dk[0].y, dk[0].z, dk[0].w);
+                        t.translation = MTLPackedFloat3Make(dk[1].x, dk[1].y, dk[1].z);
+                        keys.push_back(t);
+                    }
+                }
+            }
+            id<MTLBuffer> inst_buf = upload(inst);
+            idesc.instanceDescriptorBuffer = inst_buf;
+            idesc.instanceDescriptorStride = sizeof(MTLAccelerationStructureMotionInstanceDescriptor);
+            idesc.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeMotion;
+            idesc.motionTransformBuffer = upload(keys);
+            idesc.motionTransformCount = keys.size();
+            idesc.motionTransformStride = sizeof(MTLComponentTransform);
+            idesc.motionTransformType = MTLTransformTypeComponent;
+        } else {
         std::vector<MTLAccelerationStructureInstanceDescriptor> inst(scene_.num_geometry_instances);
         for (size_t i = 0; i < scene_.num_geometry_instances; i++) { // light frames follow (not geometry)
             const kernel::KInstance& ki = scene_.instances[i];
@@ -955,19 +1350,14 @@ public:
             d.options = MTLAccelerationStructureInstanceOptionOpaque |
                         MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
             uint32_t mf = scene_.meshes[ki.mesh].flags;
-            d.mask = (mf & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : K_MASK_OPAQUE;
-            if (mf & K_MESH_HAS_VOLUME_BOUND) // shadow rays find these with the closest-hit loop
-                d.mask = K_MASK_VOLUME | ((mf & K_MESH_HAS_ALPHA) ? K_MASK_ALPHA : 0u);
+            d.mask = kernel::instance_mask(mf, ki.pad2);
             d.intersectionFunctionTableOffset = 0;
             d.accelerationStructureIndex = as_index[ki.mesh];
         }
         id<MTLBuffer> inst_buf = upload(inst);
-
-        MTLInstanceAccelerationStructureDescriptor* idesc = [MTLInstanceAccelerationStructureDescriptor descriptor];
-        idesc.instancedAccelerationStructures = mesh_as_;
-        idesc.instanceCount = inst.size();
         idesc.instanceDescriptorBuffer = inst_buf;
         idesc.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeDefault;
+        }
         MTLAccelerationStructureSizes isz = [device_ accelerationStructureSizesWithDescriptor:idesc];
         instance_as_ = [device_ newAccelerationStructureWithSize:isz.accelerationStructureSize];
         id<MTLBuffer> iscratch = [device_ newBufferWithLength:std::max<size_t>(isz.buildScratchBufferSize, 16)
@@ -991,7 +1381,8 @@ public:
             finish();
             accum_ = [device_ newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         }
-        size_t pass_bytes = s.passes != 0 ? bytes * K_PASS_SLOTS : 16;
+        const PassLayout layout = pass_layout(s);
+        size_t pass_bytes = s.passes != 0 || has_extended_passes(s) ? bytes * layout.stride : 16;
         if (!film_passes_ || film_passes_.length < pass_bytes) {
             finish();
             film_passes_ = [device_ newBufferWithLength:pass_bytes options:MTLResourceStorageModeShared];
@@ -1011,9 +1402,10 @@ public:
         if (!active_count_)
             active_count_ = [device_ newBufferWithLength:16 options:MTLResourceStorageModeShared];
         active_pixels_ = uint32_t(n_pix);
+        update_film_pointer();
         bool features_changed = (s.passes != 0) != (settings_.passes != 0) ||
                                 caustics_features(s) != caustics_features(settings_) ||
-                                bounce_limit_features(s) != bounce_limit_features(settings_);
+                                settings_features2(s) != settings_features2(settings_);
         bool filter_changed = s.filter != settings_.filter || s.filter_width != settings_.filter_width;
         settings_ = s;
         if (filter_changed && lut_scene_ && lut_scene_.length >= K_LUT_SIZE * sizeof(float)) {
@@ -1039,18 +1431,27 @@ public:
 
     void render(const kernel::Camera& cam, uint32_t num_samples) override
     {
+        // Split: the megakernel and the active list run all their samples in
+        // each band, so a batch goes one sample at a time (the wavefront
+        // already does, encode_wavefront).
+        if (splits_ > 1 && num_samples > 1 && !use_wavefront()) {
+            for (uint32_t i = 0; i < num_samples; i++)
+                render(cam, 1);
+            return;
+        }
         adopt_pipelines();
         kernel::KernelParams kp{};
         kp.cam = cam;
         kp.width = settings_.width;
         kp.height = settings_.height;
-        kp.sample_offset = samples_;
+        kp.sample_offset = settings_.sample_subset_offset + samples_;
         kp.num_samples = num_samples;
         kp.max_bounces = settings_.max_bounces;
         kp.max_transparent_bounces = settings_.max_transparent_bounces;
         kp.max_volume_bounces = settings_.max_volume_bounces;
         kp.seed = settings_.seed;
         kp.passes = settings_.passes;
+        fill_pass_params(settings_, kp);
         kp.adaptive = settings_.adaptive_threshold > 0.0f ? 1u : 0u;
         fill_caustics_params(settings_, kp);
         fill_sampler_params(settings_, kp);
@@ -1070,19 +1471,36 @@ public:
             }
         }
 
+        max_cb_ms_.store(0.0);
         cb_ = [queue_ commandBuffer];
         open_encoder(kp);
         if (use_wavefront())
             encode_wavefront(kp, num_samples, list_pixels);
         else if (list_pixels > 0) {
-            [enc_ setComputePipelineState:pipes_->render_active];
-            [enc_ dispatchThreads:MTLSizeMake(list_pixels, 1, 1)
-                threadsPerThreadgroup:MTLSizeMake(pipes_->render_active.threadExecutionWidth, 1, 1)];
+            // Bands of the active list, each its own command buffer (set_dispatch_splits).
+            uint32_t band = (list_pixels + splits_ - 1) / splits_;
+            for (uint32_t s = 0; s < list_pixels; s += band) {
+                if (s > 0)
+                    next_command_buffer(kp);
+                kp.dispatch_offset = s;
+                [enc_ setBytes:&kp length:sizeof(kp) atIndex:0];
+                set_pso(enc_, pipes_->render_active);
+                [enc_ dispatchThreads:MTLSizeMake(std::min(band, list_pixels - s), 1, 1)
+                    threadsPerThreadgroup:MTLSizeMake(pipes_->render_active.threadExecutionWidth, 1, 1)];
+            }
         } else {
-            [enc_ setComputePipelineState:render_pso_];
             NSUInteger w = render_pso_.threadExecutionWidth;
             NSUInteger h = std::max<NSUInteger>(1, render_pso_.maxTotalThreadsPerThreadgroup / w / 4);
-            [enc_ dispatchThreads:MTLSizeMake(kp.width, kp.height, 1) threadsPerThreadgroup:MTLSizeMake(w, h, 1)];
+            uint32_t rows = (kp.height + splits_ - 1) / splits_;
+            for (uint32_t y = 0; y < kp.height; y += rows) {
+                if (y > 0)
+                    next_command_buffer(kp);
+                kp.dispatch_offset = y;
+                [enc_ setBytes:&kp length:sizeof(kp) atIndex:0];
+                set_pso(enc_, render_pso_);
+                [enc_ dispatchThreads:MTLSizeMake(kp.width, std::min(rows, kp.height - y), 1)
+                    threadsPerThreadgroup:MTLSizeMake(w, h, 1)];
+            }
         }
         [enc_ endEncoding];
         enc_ = nil;
@@ -1115,10 +1533,10 @@ public:
         [e setBuffer:active_ offset:0 atIndex:10];
         [e setBuffer:active_count_ offset:0 atIndex:11];
         [e setBuffer:block_counts_ offset:0 atIndex:13];
-        float threshold = settings_.adaptive_threshold;
+        float threshold = adaptive_kernel_threshold(settings_);
         [e setBytes:&threshold length:sizeof(threshold) atIndex:12];
         auto run = [&](id<MTLComputePipelineState> p, uint32_t threads, uint32_t group) {
-            [e setComputePipelineState:p];
+            set_pso(e, p);
             [e dispatchThreads:MTLSizeMake(threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
         };
         run(pipes_->adaptive_check, n, 256);
@@ -1140,16 +1558,51 @@ public:
     bool use_wavefront() const
     {
         using I = RenderSettings::Integrator;
-        if (!pipes_ || settings_.integrator == I::Megakernel)
-            return false;
-        // Subsurface walks run in a wavefront stage of their own, which keeps
-        // SIMD groups full while walk lengths vary (kernel/wavefront.h).
-        return settings_.integrator == I::Wavefront || scene_.num_shade_classes > 1 ||
-               (scene_.features & K_FEAT_SSS) != 0u;
+        // Wavefront unless the megakernel is asked for, as Cycles runs on
+        // Metal (it has no megakernel). Measured 13-Dec-26 (M4 Pro, 1024 spp,
+        // Msamples/s, megakernel vs wavefront): cornell 58 vs 105,
+        // hdri_spheres 179 vs 241, lights 46 vs 66, dense 21 vs 50; at 1 to
+        // 16 spp wavefront is ahead or level too. Before, auto picked the
+        // megakernel for one material class without subsurface.
+        // Shadow catchers split paths in the single render kernel only (render_sample), which
+        // also has light/shadow linking and Fast GI (its extra shadow rays per vertex).
+        // The camera's motion steps past three: path_init reads them in render_sample only.
+        // So do the extended passes (written from anywhere in the path: kernel/passes.h).
+        return pipes_ && settings_.integrator != I::Megakernel && (settings_.passes & K_PASS_CATCHER) == 0u &&
+               (feat2() & (K_FEAT2_LINKING | K_FEAT2_FAST_GI | K_FEAT2_PASSES | K_FEAT2_MNEE | K_FEAT2_BAKE)) == 0u && !cam_steps_;
     }
 
     // Starts a compute encoder on cb_ with kp, the scene, the film, the
     // acceleration structure and (if allocated) the wavefront state bound.
+    // Ends the current command buffer (committed now, so the GPU can run
+    // other processes' work after it) and opens the next.
+    // As Cycles' Metal queue (device/metal/queue.mm synchronize, called
+    // after every kernel step): commit and wait, so nothing of ours waits
+    // queued on the GPU and macOS's drawing gets it between our command
+    // buffers. Costs San Miguel 12% in the Retina viewport, 6% in final
+    // renders, against keeping one buffer queued.
+    void next_command_buffer(const kernel::KernelParams& kp)
+    {
+        [enc_ endEncoding];
+        enc_ = nil;
+        profile_commit(cb_);
+        [cb_ waitUntilCompleted];
+        cb_ = nil;
+        if (abort_check_ && abort_check_())
+            throw RenderAborted{};
+        cb_ = [queue_ commandBuffer];
+        open_encoder(kp);
+    }
+
+    // The scene's index and vertex arrays, in their shared Metal buffers.
+    const uint32_t* host_indices() const { return static_cast<const uint32_t*>(indices_.contents); }
+    const kernel::float4* host_positions() const { return static_cast<const kernel::float4*>(positions_.contents); }
+
+    void set_abort_check(std::function<bool()> f) override { abort_check_ = std::move(f); }
+
+    void set_dispatch_splits(uint32_t n) override { splits_ = std::clamp<uint32_t>(n, 1u, 256u); }
+    double last_max_command_buffer_ms() const override { return max_cb_ms_.load(); }
+
     void open_encoder(const kernel::KernelParams& kp)
     {
         enc_ = [cb_ computeCommandEncoder];
@@ -1164,6 +1617,9 @@ public:
         // they must be made resident explicitly.
         for (id<MTLBuffer> b in scene_buffers_)
             [enc_ useResource:b usage:MTLResourceUsageRead];
+        // KernelScene::film: the extended passes write through the table's pointer, which keeps
+        // nothing resident (a kernel specialised without the fixed passes drops buffer 8).
+        [enc_ useResource:film_passes_ usage:MTLResourceUsageRead | MTLResourceUsageWrite];
         if (instance_as_) {
             [enc_ setAccelerationStructure:instance_as_ atBufferIndex:3];
             // The instance structure references the mesh structures
@@ -1195,6 +1651,12 @@ public:
     void profile_commit(id<MTLCommandBuffer> cb)
     {
         watch(cb);
+        std::atomic<double>* longest = &max_cb_ms_;
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+          double ms = (done.GPUEndTime - done.GPUStartTime) * 1000.0;
+          for (double cur = longest->load(); ms > cur && !longest->compare_exchange_weak(cur, ms);)
+              ;
+        }];
         if (profile_) {
             std::string name = stage_;
             auto* prof = &profile_ms_;
@@ -1212,7 +1674,7 @@ public:
     // renders the first samples while specialised kernels compile), so it
     // follows the pipeline in use as well as the scene.
     // The scene's second feature word plus what the render settings add.
-    uint32_t feat2() const { return scene_.features2 | bounce_limit_features(settings_); }
+    uint32_t feat2() const { return scene_.features2 | settings_features2(settings_); }
 
     bool wf_needs_ctx() const
     {
@@ -1225,14 +1687,22 @@ public:
         return ((feat2() | uint32_t(pipes_feature_set_ >> 32)) & K_FEAT2_LIGHTS) != 0u;
     }
 
+    // The self arrays (K_FEAT2_HAIR; with K_FEAT2_MOTION they hold the ray's time), likewise.
+    bool wf_needs_self() const
+    {
+        return ((feat2() | uint32_t(pipes_feature_set_ >> 32)) & K_FEAT2_SELF) != 0u;
+    }
+
     // Allocates path state for `pool` paths (kernel/wavefront.h); keeps the
     // buffers if they are already large enough.
-    void ensure_wavefront(size_t pool)
+    void ensure_wavefront(size_t pool, bool shadow)
     {
         bool sss = (scene_.features & K_FEAT_SSS) != 0u;
         bool ctx = wf_needs_ctx();
         bool lamp = wf_needs_lamp();
-        if (wf_pool_ >= pool && (wf_sss_ || !sss) && (wf_ctx_ || !ctx) && (wf_lamp_ || !lamp))
+        bool ray_self = wf_needs_self();
+        if (wf_pool_ >= pool && (wf_sss_ || !sss) && (wf_ctx_ || !ctx) && (wf_lamp_ || !lamp) && (wf_self_ || !ray_self) &&
+            (wf_shadow_ || !shadow))
             return;
         finish();
         wf_buffers_ = [NSMutableArray array];
@@ -1250,10 +1720,15 @@ public:
         // feat, vol, sh_vol: 16 bytes per path each. Then, for subsurface
         // walks only (else stubs): queue_sss_a/b, 4 bytes, and sss0..2, 16.
         // Then ctx, 16 bytes, for K_FEAT2_CTX only, and lamp, 4 bytes, for
-        // K_FEAT2_LIGHTS only.
-        const size_t sss_sizes[] = {16, 16, 16, 4, 4, 16, 16, 16, 16, 4};
-        for (int k = 0; k < 10; k++) {
-            size_t n = k < 3 || (k < 8 && sss) || (k == 8 && ctx) || (k == 9 && lamp) ? pool * sss_sizes[k] : 16;
+        // K_FEAT2_LIGHTS only; then self and sh_self, 16 bytes each, for
+        // K_FEAT2_HAIR or K_FEAT2_MOTION only. Then, for transparent shadows
+        // only (alpha or media): sh_hit (kWfShHits x 16 bytes), sh_hit_prim
+        // (kWfShHits x 4), sh_t (16), queue_sh_shade and queue_sh_cont (4).
+        const size_t sss_sizes[] = {16, 16, 16, 4, 4, 16, 16, 16, 16, 4, 16, 16, kWfShHits * 16, kWfShHits * 4, 16, 4, 4};
+        for (int k = 0; k < 17; k++) {
+            size_t n = k < 3 || (k < 8 && sss) || (k == 8 && ctx) || (k == 9 && lamp) || (k >= 10 && k < 12 && ray_self) ||
+                               (k >= 12 && shadow)
+                           ? pool * sss_sizes[k] : 16;
             id<MTLBuffer> b = [device_ newBufferWithLength:n options:MTLResourceStorageModePrivate];
             [wf_buffers_ addObject:b];
             table.push_back(b.gpuAddress);
@@ -1265,6 +1740,8 @@ public:
         wf_sss_ = sss;
         wf_ctx_ = ctx;
         wf_lamp_ = lamp;
+        wf_self_ = ray_self;
+        wf_shadow_ = shadow;
     }
 
     // Wavefront passes for num_samples samples per pixel (kernel/wavefront.h)
@@ -1276,15 +1753,25 @@ public:
         // Several samples per pass if the image fits the pool, otherwise
         // one sample per pass over pixel ranges.
         const uint32_t image_pixels = list_pixels > 0 ? list_pixels : kp.width * kp.height;
-        const uint32_t range = uint32_t(std::min<size_t>(image_pixels, wf_pool_target_));
-        const uint32_t per_pass = uint32_t(std::clamp<size_t>(wf_pool_target_ / range, 1, num_samples));
+        // set_dispatch_splits: a command buffer per bounce iteration, over
+        // ranges of image / splits pixels but no fewer than kWfMinSplitRange
+        // (smaller ranges leave the GPU idle: 140 ranges per sample made San
+        // Miguel's viewport sample 1.9x slower).
+        const uint32_t split_range =
+            splits_ > 1 ? std::max<uint32_t>(kWfMinSplitRange, (image_pixels + splits_ - 1) / splits_) : image_pixels;
+        const uint32_t range = uint32_t(std::min<size_t>({size_t(image_pixels), wf_pool_target_, size_t(split_range)}));
+        const uint32_t per_pass =
+            splits_ > 1 ? 1u : uint32_t(std::clamp<size_t>(wf_pool_target_ / range, 1, num_samples));
         const bool sss = (scene_.features & K_FEAT_SSS) != 0u;
         const bool ctx = wf_needs_ctx();
         const bool lamp = wf_needs_lamp();
-        if (wf_pool_ < size_t(range) * per_pass || (sss && !wf_sss_) || (ctx && !wf_ctx_) || (lamp && !wf_lamp_)) {
+        const bool ray_self = wf_needs_self();
+        const bool shadow = kp.has_alpha != 0u || kp.has_volumes != 0u; // transparent shadows
+        if (wf_pool_ < size_t(range) * per_pass || (sss && !wf_sss_) || (ctx && !wf_ctx_) || (lamp && !wf_lamp_) ||
+            (ray_self && !wf_self_) || (shadow && !wf_shadow_)) {
             [enc_ endEncoding]; // ensure_wavefront may wait for the GPU
             enc_ = nil;
-            ensure_wavefront(size_t(range) * per_pass);
+            ensure_wavefront(size_t(range) * per_pass, shadow);
             open_encoder(kp);
         }
         const uint32_t iterations =
@@ -1296,6 +1783,14 @@ public:
         WavefrontParams wp{range, 0, 0, 0, 0, 0, 0, 0, list_pixels > 0 ? 1u : 0u, 0};
         wp.num_keys = std::min(scene_.num_shade_classes + 1, kWfMaxKeys);
         wp.sort = wf_sort_ && scene_.num_shade_classes > 1 ? 1u : 0u;
+        // Shadow rounds: enough for a ray's every hit (its transparent budget,
+        // the media's boundaries, the hit that ends it), kWfShHits a round, at
+        // most kWfShMaxRounds (the last round finishes the rest in place).
+        // Without transparent shadows, round 0's search ends every ray.
+        {
+            const uint32_t hits = kp.max_transparent_bounces + (kp.has_volumes ? K_VOL_MAX_BOUNDS : 0u) + 2u;
+            wp.shadow_rounds = shadow ? std::min((hits + kWfShHits - 1u) / kWfShHits, kWfShMaxRounds) : 1u;
+        }
         auto params = [&](uint32_t which) {
             [enc_ setBytes:&kp length:sizeof(kp) atIndex:0];
             [enc_ setBytes:&wp length:sizeof(wp) atIndex:5];
@@ -1304,30 +1799,34 @@ public:
         auto args = [&](uint32_t which, NSUInteger offset) {
             params(which);
             [enc_ setBuffer:wf_args_ offset:offset atIndex:7];
-            [enc_ setComputePipelineState:pipes_->wf_args];
+            set_pso(enc_, pipes_->wf_args);
             [enc_ dispatchThreads:one threadsPerThreadgroup:one];
         };
         auto queued = [&](const char* name, id<MTLComputePipelineState> pso, NSUInteger offset) {
             stage(name, kp);
             params(0);
-            [enc_ setComputePipelineState:pso];
+            set_pso(enc_, pso);
             [enc_ dispatchThreadgroupsWithIndirectBuffer:wf_args_ indirectBufferOffset:offset threadsPerThreadgroup:tg];
         };
 
         for (uint32_t done = 0; done < num_samples; done += per_pass)
           for (uint32_t first = 0; first < image_pixels; first += range) {
+            if (splits_ > 1 && (done > 0 || first > 0))
+                next_command_buffer(kp);
             wp.pixel_offset = first;
             wp.num_pixels = std::min(range, image_pixels - first);
             wp.samples = std::min(per_pass, num_samples - done);
             wp.pool = wp.num_pixels * wp.samples;
             wp.in_queue = 0;
-            kp.sample_offset = samples_ + done;
+            kp.sample_offset = settings_.sample_subset_offset + samples_ + done;
             stage("init", kp);
             params(0);
-            [enc_ setComputePipelineState:pipes_->wf_init];
+            set_pso(enc_, pipes_->wf_init);
             [enc_ dispatchThreads:MTLSizeMake(kWfMaxKeys, 1, 1) threadsPerThreadgroup:MTLSizeMake(kWfMaxKeys, 1, 1)];
 
             for (uint32_t it = 0; it < iterations; it++) {
+                if (splits_ > 1 && it > 0)
+                    next_command_buffer(kp);
                 wp.in_queue = it & 1u;
                 wp.first = it == 0 ? 1u : 0u;
                 stage("args", kp);
@@ -1340,23 +1839,46 @@ public:
                     stage("sort", kp);
                     params(0);
                     [enc_ setBuffer:wf_args_ offset:0 atIndex:7];
-                    [enc_ setComputePipelineState:pipes_->wf_sort_prefix];
+                    set_pso(enc_, pipes_->wf_sort_prefix);
                     [enc_ dispatchThreads:one threadsPerThreadgroup:one];
-                    [enc_ setComputePipelineState:pipes_->wf_sort_scatter];
+                    set_pso(enc_, pipes_->wf_sort_scatter);
                     [enc_ dispatchThreadgroupsWithIndirectBuffer:wf_args_ indirectBufferOffset:0 threadsPerThreadgroup:tg];
                     stage("shade", kp);
                     for (uint32_t k = 0; k < wp.num_keys; k++) {
                         params(k);
-                        [enc_ setComputePipelineState:wf_shade_by_key_[k]];
+                        set_pso(enc_, wf_shade_by_key_[k]);
                         [enc_ dispatchThreadgroupsWithIndirectBuffer:wf_args_
                                                 indirectBufferOffset:(kWfArgsKey0 + k) * args_shadow
                                                threadsPerThreadgroup:tg];
                     }
-                } else if (!wf_fused_)
+                } else if (!wf_fused_) {
+                    if (splits_ > 1)
+                        next_command_buffer(kp);
                     queued("shade", pipes_->wf_shade, 0);
+                }
+                if (splits_ > 1)
+                    next_command_buffer(kp);
                 stage("args", kp);
-                args(2, args_shadow); // K_WF_COUNT_SHADOW
-                queued("shadow", pipes_->wf_shadow, args_shadow);
+                // Shadow rounds (K_WF_COUNT_SHADOW, then _SH_CONT; each search
+                // feeds _SH_SHADE).
+                for (uint32_t r = 0; r < wp.shadow_rounds; r++) {
+                    stage("args", kp);
+                    args(r == 0 ? 2u : 6u, args_shadow); // K_WF_COUNT_SHADOW / K_WF_COUNT_SH_CONT
+                    stage("shadow", kp);
+                    params(r);
+                    set_pso(enc_, pipes_->wf_shadow_isect);
+                    [enc_ dispatchThreadgroupsWithIndirectBuffer:wf_args_ indirectBufferOffset:args_shadow
+                                           threadsPerThreadgroup:tg];
+                    if (!shadow)
+                        break;
+                    stage("args", kp);
+                    args(5u, args_shadow); // K_WF_COUNT_SH_SHADE
+                    stage("shadow shade", kp);
+                    params(r);
+                    set_pso(enc_, pipes_->wf_shadow_shade);
+                    [enc_ dispatchThreadgroupsWithIndirectBuffer:wf_args_ indirectBufferOffset:args_shadow
+                                           threadsPerThreadgroup:tg];
+                }
                 // Subsurface rounds (K_WF_COUNT_SSS_A / _B alternate), after
                 // the shadow rays that add to the walking paths' radiance.
                 for (uint32_t r = 0; sss && r < kWfSssRounds; r++) {
@@ -1364,14 +1886,14 @@ public:
                     args(r & 1u ? 4u : 3u, args_shadow);
                     stage("sss", kp);
                     params(r);
-                    [enc_ setComputePipelineState:pipes_->wf_sss];
+                    set_pso(enc_, pipes_->wf_sss);
                     [enc_ dispatchThreadgroupsWithIndirectBuffer:wf_args_ indirectBufferOffset:args_shadow
                                            threadsPerThreadgroup:tg];
                 }
             }
             stage("accum", kp);
             params(0);
-            [enc_ setComputePipelineState:pipes_->wf_accum];
+            set_pso(enc_, pipes_->wf_accum);
             [enc_ dispatchThreads:MTLSizeMake(wp.num_pixels, 1, 1) threadsPerThreadgroup:tg];
           }
     }
@@ -1506,24 +2028,148 @@ public:
 
     uint32_t samples() const override { return samples_; }
 
+    // The film's fixed slots as K_PASS_SLOTS per pixel (the film has stride slots).
+    void copy_fixed_slots(std::vector<kernel::float4>& out)
+    {
+        const uint32_t stride = pass_layout(settings_).stride;
+        const size_t n_pix = size_t(settings_.width) * settings_.height;
+        out.resize(n_pix * K_PASS_SLOTS);
+        const kernel::float4* f = static_cast<const kernel::float4*>(film_passes_.contents);
+        if (stride == K_PASS_SLOTS) {
+            std::memcpy(out.data(), f, out.size() * sizeof(kernel::float4));
+            return;
+        }
+        for (size_t i = 0; i < n_pix; i++)
+            std::memcpy(&out[i * K_PASS_SLOTS], f + i * stride, K_PASS_SLOTS * sizeof(kernel::float4));
+    }
+
     bool read_passes(std::vector<kernel::float4>& out) override
     {
         out.clear();
         if (settings_.passes == 0)
             return false;
         finish();
-        size_t n = size_t(settings_.width) * settings_.height * K_PASS_SLOTS;
-        out.resize(n);
-        std::memcpy(out.data(), film_passes_.contents, n * sizeof(kernel::float4));
+        copy_fixed_slots(out);
+        if ((settings_.passes & K_PASS_CATCHER) != 0u) {
+            std::vector<kernel::float4> a;
+            read_raw_accum(a);
+            compose_shadow_catcher(settings_, a, out);
+        }
         return true;
     }
 
-    void read_accum(std::vector<kernel::float4>& out) override
+    bool read_film(std::vector<kernel::float4>& out, uint32_t& stride) override
+    {
+        out.clear();
+        if (settings_.passes == 0 && !has_extended_passes(settings_))
+            return false;
+        finish();
+        stride = pass_layout(settings_).stride;
+        const size_t n_pix = size_t(settings_.width) * settings_.height;
+        out.resize(n_pix * stride);
+        std::memcpy(out.data(), film_passes_.contents, out.size() * sizeof(kernel::float4));
+        if ((settings_.passes & K_PASS_CATCHER) != 0u) {
+            std::vector<kernel::float4> fixed, a;
+            copy_fixed_slots(fixed);
+            read_raw_accum(a);
+            compose_shadow_catcher(settings_, a, fixed);
+            for (size_t i = 0; i < n_pix; i++)
+                std::memcpy(&out[i * stride], &fixed[i * K_PASS_SLOTS], K_PASS_SLOTS * sizeof(kernel::float4));
+        }
+        return true;
+    }
+
+    // KernelScene::film: the pass buffer's address, in the scene table's last entry.
+    void update_film_pointer()
+    {
+        if (scene_table_ && film_passes_)
+            static_cast<uint64_t*>(scene_table_.contents)[film_table_index_] = film_passes_.gpuAddress;
+    }
+
+    void read_raw_accum(std::vector<kernel::float4>& out)
     {
         finish();
         size_t n = size_t(settings_.width) * settings_.height;
         out.resize(n);
         std::memcpy(out.data(), accum_.contents, n * sizeof(kernel::float4));
+    }
+
+    void read_accum(std::vector<kernel::float4>& out) override
+    {
+        read_raw_accum(out);
+        if ((settings_.passes & K_PASS_CATCHER) != 0u) {
+            std::vector<kernel::float4> p;
+            copy_fixed_slots(p);
+            compose_shadow_catcher(settings_, out, p);
+        }
+    }
+
+    bool write_display(void* dst, size_t capacity, float exposure) override
+    {
+        const uint32_t w = settings_.width, h = settings_.height;
+        if (!dst || !accum_ || size_t(w) * h * 8 > capacity || (settings_.passes & K_PASS_CATCHER) != 0u)
+            return false; // shadow catchers: composed on the CPU (compose_shadow_catcher)
+        if (!film_convert_pso_) {
+            // Its own small library: the path tracing kernels' cache stays.
+            static const char* src = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct FilmConvert { uint width, height, alpha_slot, pass_slots; float exposure; };
+// Cycles' film_convert half-float kernel (kernel/device/gpu/kernel.h) for the
+// combined pass: rows bottom first, as Cycles' display buffer.
+kernel void k_film_convert_half(uint i [[thread_position_in_grid]],
+                                constant FilmConvert& p [[buffer(0)]],
+                                device const float4* accum [[buffer(1)]],
+                                device const float4* passes [[buffer(2)]],
+                                device half4* out [[buffer(3)]])
+{
+    if (i >= p.width * p.height)
+        return;
+    const uint x = i % p.width, y = i / p.width;
+    const float4 a = accum[i];
+    const float n = max(a.w, 1.0f);
+    float alpha = 1.0f;
+    if (p.alpha_slot != 0xffffffffu)
+        alpha = clamp(1.0f - passes[i * p.pass_slots + p.alpha_slot].w / n, 0.0f, 1.0f);
+    const float4 px = clamp(float4(a.xyz * (p.exposure / n), alpha), float4(0.0f), float4(65504.0f));
+    out[(p.height - 1u - y) * p.width + x] = half4(px);
+}
+)MSL";
+            NSError* err = nil;
+            id<MTLLibrary> lib = [device_ newLibraryWithSource:@(src) options:nil error:&err];
+            id<MTLFunction> fn = lib ? [lib newFunctionWithName:@"k_film_convert_half"] : nil;
+            film_convert_pso_ = fn ? [device_ newComputePipelineStateWithFunction:fn error:&err] : nil;
+            if (!film_convert_pso_) {
+                std::fprintf(stderr, "metal: film convert: %s\n", err ? err.localizedDescription.UTF8String : "?");
+                return false;
+            }
+        }
+        id<MTLBuffer> out = [device_ newBufferWithBytesNoCopy:dst
+                                                       length:capacity
+                                                      options:MTLResourceStorageModeShared
+                                                  deallocator:nil];
+        if (!out)
+            return false;
+        struct {
+            uint32_t width, height, alpha_slot, pass_slots;
+            float exposure;
+        } p{w, h, (settings_.passes & K_PASS_ALPHA) ? K_PASS_SLOT_ALBEDO : 0xffffffffu, pass_layout(settings_).stride,
+            exposure};
+        id<MTLCommandBuffer> cb = [queue_ commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:film_convert_pso_];
+        [enc setBytes:&p length:sizeof p atIndex:0];
+        [enc setBuffer:accum_ offset:0 atIndex:1];
+        [enc setBuffer:film_passes_ offset:0 atIndex:2];
+        [enc setBuffer:out offset:0 atIndex:3];
+        const NSUInteger n = NSUInteger(w) * h, tg = film_convert_pso_.threadExecutionWidth * 4;
+        [enc dispatchThreads:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(std::min<NSUInteger>(tg, film_convert_pso_.maxTotalThreadsPerThreadgroup), 1, 1)];
+        [enc endEncoding];
+        watch(cb);
+        [cb commit];
+        last_cb_ = cb;
+        finish();
+        return true;
     }
 
     double last_render_gpu_ms() const override { return last_gpu_ms_.load(); }
@@ -1535,6 +2181,8 @@ private:
     id<MTLDevice> device_ = nil;
     id<MTLCommandQueue> queue_ = nil;
     id<MTLLibrary> lib_ = nil;
+    id<MTLLibrary> lib_motion_ = nil; // ensure_motion_library
+    uint64_t motion_hash_ = 0;
     bool generic_ = false; // PARHELION_GENERIC: never specialise
     bool wf_sort_ = false; // PARHELION_WF_SORT=1: shade sorted by material class
     bool wf_fused_ = false; // PARHELION_WF_FUSED=1: trace and shade in one kernel
@@ -1561,13 +2209,17 @@ private:
     std::vector<GenResult> gen_done_;    // finished builds (async_mutex_)
     FeatKey wanted_features_ = kFeatAll;        // the current scene's set
     uint32_t scene_features_ = K_FEAT_ALL;      // PackedScene::features
-    id<MTLBuffer> film_passes_ = nil;           // K_PASS_SLOTS float4 per pixel, or a dummy
+    bool cam_steps_ = false;                     // the camera has motion steps past three (KernelScene::cam_motion)
+    id<MTLBuffer> film_passes_ = nil;           // pass_layout().stride float4 per pixel, or a dummy
+    size_t film_table_index_ = 0;               // KernelScene::film in scene_table_
+    id<MTLComputePipelineState> film_convert_pso_ = nil; // write_display (k_film_convert_half)
     // Adaptive sampling: half-sample sums + converged flag, the unconverged
     // pixel list, its length (shared, read back) and per-block counts.
     id<MTLBuffer> aux_ = nil, active_ = nil, active_count_ = nil, block_counts_ = nil;
     uint32_t active_pixels_ = 0; // pixels still sampling after the last check
     // Background kernel builds (request_pipelines).
     dispatch_group_t compile_group_ = nullptr;
+    dispatch_semaphore_t compile_slots_ = nullptr; // kernel compiles at once (Cycles' compile threads)
     std::mutex async_mutex_;
     std::condition_variable async_cv_;
     std::set<FeatKey> in_flight_;
@@ -1582,6 +2234,11 @@ private:
     bool wf_sss_ = false; // subsurface state allocated
     bool wf_ctx_ = false; // K_FEAT2_CTX state allocated
     bool wf_lamp_ = false; // K_FEAT2_LIGHTS state allocated
+    bool wf_self_ = false; // K_FEAT2_HAIR state allocated
+    bool wf_shadow_ = false; // transparent-shadow state allocated (kp.has_alpha or has_volumes)
+    std::function<bool()> abort_check_; // set_abort_check
+    uint32_t splits_ = 1;  // set_dispatch_splits
+    std::atomic<double> max_cb_ms_{0.0}; // last_max_command_buffer_ms
     id<MTLComputePipelineState> render_pso_ = nil;
     id<MTLRenderPipelineState> display_pso_ = nil;
     id<MTLRenderPipelineState> display_edr_pso_ = nil;
@@ -1591,7 +2248,7 @@ private:
 
     NSMutableArray<id<MTLBuffer>>* scene_buffers_ = nil;
     id<MTLBuffer> scene_table_ = nil;
-    id<MTLBuffer> positions_ = nil, indices_ = nil; // also in scene_buffers_
+    id<MTLBuffer> positions_ = nil, indices_ = nil, motion_verts_ = nil; // also in scene_buffers_
     NSMutableArray<id<MTLAccelerationStructure>>* mesh_as_ = nil;
     id<MTLAccelerationStructure> instance_as_ = nil;
     std::vector<uint32_t> mesh_as_index_; // mesh -> index in mesh_as_, UINT32_MAX if none

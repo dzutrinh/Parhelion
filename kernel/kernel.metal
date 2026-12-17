@@ -9,7 +9,41 @@
 // All of this dispatch's samples for pixel (x, y). With adaptive sampling,
 // samples with an even global index also go to `aux` (times 2): Cycles'
 // half buffer for the noise estimate (kernel/film/adaptive_sampling.h).
-inline void render_pixel(KernelParams p, KernelScene sc, instance_acceleration_structure accel, uint x, uint y,
+#ifdef K_MOTION
+// Point clouds in the motion library (Cycles' kernel.metal
+// __intersection__point): Metal calls this for each point's bounding box;
+// the ray is in the instance's object space, with the same t. Bound through
+// each pipeline's intersection function table (device/metal: kept with the
+// pipeline), whose buffer 1 is the scene table.
+struct KBoxResult {
+    bool accept [[accept_intersection]];
+    bool continue_search [[continue_search]];
+    float distance [[distance]];
+};
+
+[[intersection(bounding_box, triangle_data, curve_data, instancing, instance_motion, primitive_motion)]]
+KBoxResult k_isect_point(constant KernelScene& scene [[buffer(1)]], ray_data KPointPayload& pl [[payload]],
+                         uint inst [[instance_id]], uint prim [[primitive_id]], float3 o [[origin]],
+                         float3 d [[direction]], float tmin [[min_distance]], float tmax [[max_distance]])
+{
+    KBoxResult r;
+    r.accept = false;
+    r.continue_search = true;
+    r.distance = tmax;
+    if (inst == pl.inst && prim == pl.prim)
+        return r; // the point the ray leaves (Cycles' intersection_skip_self)
+    KMesh m = scene.meshes[scene.instances[inst].mesh];
+    float4 c = scene.positions[m.first_vertex + scene.indices[(m.first_triangle + prim) * 3u]];
+    float t;
+    if (point_sphere_hit(c, o, d, tmin, tmax, t)) {
+        r.accept = true;
+        r.distance = t;
+    }
+    return r;
+}
+#endif
+
+inline void render_pixel(KernelParams p, KernelScene sc, K_ACCEL_T accel, uint x, uint y,
                          device float4* accum, device float4* film_passes, device float4* aux)
 {
     float3 sum = float3(0.0f, 0.0f, 0.0f), half_sum = float3(0.0f, 0.0f, 0.0f);
@@ -23,11 +57,17 @@ inline void render_pixel(KernelParams p, KernelScene sc, instance_acceleration_s
             half_sum += L;
         if (K_HAS(K_FEAT_PASSES) && p.passes != 0u) {
             total.albedo += ps.albedo;
+            total.transparent += ps.transparent;
             total.dnormal += ps.dnormal;
             total.normal += ps.normal;
             if (p.sample_offset + s == 0u && ps.has_pos_depth != 0u) {
                 total.pos_depth = ps.pos_depth;
                 total.has_pos_depth = 1u;
+            }
+            if (K_HAS2(K_FEAT2_CATCHER)) {
+                total.matte += ps.matte;
+                total.catcher += ps.catcher;
+                total.background += ps.background;
             }
         }
     }
@@ -38,12 +78,17 @@ inline void render_pixel(KernelParams p, KernelScene sc, instance_acceleration_s
     if (p.adaptive != 0u)
         aux[idx] += float4(half_sum * 2.0f, 0.0f);
     if (K_HAS(K_FEAT_PASSES) && p.passes != 0u) {
-        device float4* fp = film_passes + idx * K_PASS_SLOTS;
-        fp[K_PASS_SLOT_ALBEDO] += float4(total.albedo, 0.0f);
+        device float4* fp = film_passes + idx * p.pass_stride;
+        fp[K_PASS_SLOT_ALBEDO] += float4(total.albedo, total.transparent);
         fp[K_PASS_SLOT_DNORMAL] += float4(total.dnormal, 0.0f);
         fp[K_PASS_SLOT_NORMAL] += float4(total.normal, 0.0f);
         if (total.has_pos_depth != 0u)
             fp[K_PASS_SLOT_POSDEPTH] = total.pos_depth;
+        if (K_HAS2(K_FEAT2_CATCHER) && (p.passes & K_PASS_CATCHER) != 0u) {
+            fp[K_PASS_SLOT_MATTE] += total.matte;
+            fp[K_PASS_SLOT_CATCHER] += total.catcher;
+            fp[K_PASS_SLOT_BACKGROUND] += float4(total.background, 0.0f); // MSL float4(float3, float)
+        }
     }
 }
 
@@ -51,10 +96,12 @@ kernel void k_render(uint2 gid [[thread_position_in_grid]],
                      constant KernelParams& kp [[buffer(0)]],
                      constant KernelScene& scene [[buffer(1)]], // table of array addresses
                      device float4* accum [[buffer(2)]],
-                     instance_acceleration_structure accel [[buffer(3)]],
+                     K_ACCEL_PARAM,
                      device float4* film_passes [[buffer(8)]],
                      device float4* aux [[buffer(9)]])
 {
+    K_ACCEL_INIT
+    gid.y += kp.dispatch_offset;
     if (gid.x >= kp.width || gid.y >= kp.height)
         return;
     render_pixel(kp, scene, accel, gid.x, gid.y, accum, film_passes, aux);
@@ -65,12 +112,14 @@ kernel void k_render_active(uint i [[thread_position_in_grid]],
                             constant KernelParams& kp [[buffer(0)]],
                             constant KernelScene& scene [[buffer(1)]],
                             device float4* accum [[buffer(2)]],
-                            instance_acceleration_structure accel [[buffer(3)]],
+                            K_ACCEL_PARAM,
                             device float4* film_passes [[buffer(8)]],
                             device float4* aux [[buffer(9)]],
                             device const uint* active_list [[buffer(10)]],
                             device const uint* active_count [[buffer(11)]])
 {
+    K_ACCEL_INIT
+    i += kp.dispatch_offset;
     if (i >= active_count[0])
         return;
     uint pix = active_list[i];
@@ -98,7 +147,7 @@ kernel void k_adaptive_check(uint pix [[thread_position_in_grid]],
     float4 I = accum[pix];
     if (!(I.w > 0.0f))
         return;
-    float scale = 1.0f / I.w;
+    float scale = kp.film_exposure / I.w; // Cycles: kernel_data.film.exposure / sample
     float err = (fabs(I.x - A.x) + fabs(I.y - A.y) + fabs(I.z - A.z)) * scale;
     float intensity = (I.x + I.y + I.z) * scale;
     float norm = intensity < 1.0f ? sqrt(intensity) : intensity;
@@ -268,8 +317,16 @@ kernel void k_wf_args(constant WfState& w [[buffer(4)]],
     args->threadgroupsPerGrid[0] = (n + K_WF_TG - 1u) / K_WF_TG;
     args->threadgroupsPerGrid[1] = 1u;
     args->threadgroupsPerGrid[2] = 1u;
-    if (which == K_WF_COUNT_SHADOW)
+    // A shadow round's search clears the queue of rays to shade, its shading
+    // the queue of rays that go on.
+    if (which == K_WF_COUNT_SHADOW || which == K_WF_COUNT_SH_CONT) {
+        atomic_store_explicit(&w.counters[K_WF_COUNT_SH_SHADE], 0u, memory_order_relaxed);
         return;
+    }
+    if (which == K_WF_COUNT_SH_SHADE) {
+        atomic_store_explicit(&w.counters[K_WF_COUNT_SH_CONT], 0u, memory_order_relaxed);
+        return;
+    }
     // A subsurface round clears the queue it appends to.
     if (which == K_WF_COUNT_SSS_A || which == K_WF_COUNT_SSS_B) {
         uint out = which == K_WF_COUNT_SSS_A ? K_WF_COUNT_SSS_B : K_WF_COUNT_SSS_A;
@@ -286,11 +343,12 @@ kernel void k_wf_intersect(uint i [[thread_position_in_grid]],
                            uint lid [[thread_index_in_threadgroup]],
                            constant KernelParams& kp [[buffer(0)]],
                            constant KernelScene& scene [[buffer(1)]],
-                           instance_acceleration_structure accel [[buffer(3)]],
+                           K_ACCEL_PARAM,
                            constant WfState& w [[buffer(4)]],
                            constant WavefrontParams& wp [[buffer(5)]],
                            device const uint* active_list [[buffer(10)]])
 {
+    K_ACCEL_INIT
     threadgroup atomic_uint hist[K_WF_MAX_KEYS];
     if (wp.sort != 0u) {
         if (lid < K_WF_MAX_KEYS)
@@ -302,23 +360,36 @@ kernel void k_wf_intersect(uint i [[thread_position_in_grid]],
         uint p = wf_queued_path(w, wp, i);
         KernelScene sc = scene;
         float3 ro, rd;
+        uint bounce;
+        RaySelf self = ray_self_none(0.5f);
         if (wp.first != 0u) {
             KernelParams lp = kp;
             PathState ps = wf_load_or_init(lp, sc.lut, w, wp, active_list, p);
             ro = ps.ro;
             rd = ps.rd;
+            bounce = ps.bounce;
+            self = ps.self;
         } else {
             ro = wf_field(w, 0u, p)->xyz;
             rd = wf_field(w, 1u, p)->xyz;
+            bounce = as_type<uint>(wf_field(w, 2u, p)->w) & 0xFFFu; // wf_store's info
+            if (K_HAS2(K_FEAT2_SELF)) {
+                uint4 v = w.self[p];
+                self.inst = v.x;
+                self.prim = v.y;
+                self.time = as_type<float>(v.z);
+            }
         }
         Hit h;
         bool found;
         if (wf_sss_exit(w, wp, p)) {
             // Subsurface exit: k_wf_shade stored the hit.
-            h = wf_load_hit(w, p);
+            h = wf_load_hit(w, p, self.time);
             found = true;
         } else {
-            found = kp.num_instances > 0u && intersect_closest(sc, accel, ro, rd, K_RAY_INF, K_MASK_ALL, h);
+            found = kp.num_instances > 0u &&
+                    intersect_closest(sc, accel, ro, rd, bounce == 0u ? camera_clip_tmax(kp.cam, ro, rd) : K_RAY_INF,
+                                      bounce == 0u ? K_MASK_CAMERA : K_MASK_ALL, h, self);
             w.hit[p] = float4(h.t, h.u, h.v, as_type<float>(h.instance));
             w.hit_prim[p] = found ? h.prim : K_WF_NO_HIT;
         }
@@ -397,13 +468,14 @@ kernel void k_wf_sort_scatter(uint i [[thread_position_in_grid]],
 kernel void k_wf_shade(uint i [[thread_position_in_grid]],
                        constant KernelParams& kp [[buffer(0)]],
                        constant KernelScene& scene [[buffer(1)]],
-                       instance_acceleration_structure accel [[buffer(3)]],
+                       K_ACCEL_PARAM,
                        constant WfState& w [[buffer(4)]],
                        constant WavefrontParams& wp [[buffer(5)]],
                        constant uint& key [[buffer(6)]],
                        device float4* film_passes [[buffer(8)]],
                        device const uint* active_list [[buffer(10)]])
 {
+    K_ACCEL_INIT
     uint out = wp.in_queue == 0u ? K_WF_COUNT_B : K_WF_COUNT_A;
     bool active;
     uint p = 0u;
@@ -424,11 +496,11 @@ kernel void k_wf_shade(uint i [[thread_position_in_grid]],
         KernelScene sc = scene;
         KernelParams lp = kp;
         PathState ps = wf_load_or_init(lp, sc.lut, w, wp, active_list, p);
-        Hit h = wf_load_hit(w, p);
-        ShadowRay sh;
+        Hit h = wf_load_hit(w, p, ps.self.time);
+        ShadowRay sh, sh2; // sh2: Fast GI only, which runs on render_sample
         PassSample po;
         SssWalk sw;
-        alive = path_shade(lp, sc, accel, ps, h.prim != K_WF_NO_HIT, h, sh, po, sw);
+        alive = path_shade(lp, sc, accel, ps, h.prim != K_WF_NO_HIT, h, sh, sh2, po, sw);
         walk = wf_store_walk_start(w, p, ps, alive, sw);
         wf_write_passes(kp, wp, film_passes, active_list, p, po);
         wf_store_shaded(w, p, ps, alive);
@@ -447,12 +519,13 @@ kernel void k_wf_shade(uint i [[thread_position_in_grid]],
 kernel void k_wf_trace_shade(uint i [[thread_position_in_grid]],
                              constant KernelParams& kp [[buffer(0)]],
                              constant KernelScene& scene [[buffer(1)]],
-                             instance_acceleration_structure accel [[buffer(3)]],
+                             K_ACCEL_PARAM,
                              constant WfState& w [[buffer(4)]],
                              constant WavefrontParams& wp [[buffer(5)]],
                              device float4* film_passes [[buffer(8)]],
                              device const uint* active_list [[buffer(10)]])
 {
+    K_ACCEL_INIT
     uint qin = wp.in_queue == 0u ? K_WF_COUNT_A : K_WF_COUNT_B;
     uint out = wp.in_queue == 0u ? K_WF_COUNT_B : K_WF_COUNT_A;
     bool active = i < atomic_load_explicit(&w.counters[qin], memory_order_relaxed);
@@ -465,15 +538,16 @@ kernel void k_wf_trace_shade(uint i [[thread_position_in_grid]],
         Hit h;
         bool found;
         if (K_HAS(K_FEAT_SSS) && (ps.flags & K_PATH_SSS_EXIT) != 0u) {
-            h = wf_load_hit(w, p);
+            h = wf_load_hit(w, p, ps.self.time);
             found = true;
         } else {
-            found = kp.num_instances > 0u && intersect_closest(sc, accel, ps.ro, ps.rd, K_RAY_INF, K_MASK_ALL, h);
+            found = kp.num_instances > 0u && intersect_closest(sc, accel, ps.ro, ps.rd, path_tmax(kp, ps),
+                                                               ps.bounce == 0u ? K_MASK_CAMERA : K_MASK_ALL, h, ps.self);
         }
-        ShadowRay sh;
+        ShadowRay sh, sh2; // sh2: Fast GI only, which runs on render_sample
         PassSample po;
         SssWalk sw;
-        alive = path_shade(lp, sc, accel, ps, found, h, sh, po, sw);
+        alive = path_shade(lp, sc, accel, ps, found, h, sh, sh2, po, sw);
         walk = wf_store_walk_start(w, p, ps, alive, sw);
         wf_write_passes(kp, wp, film_passes, active_list, p, po);
         wf_store_shaded(w, p, ps, alive);
@@ -493,11 +567,12 @@ kernel void k_wf_trace_shade(uint i [[thread_position_in_grid]],
 kernel void k_wf_sss(uint i [[thread_position_in_grid]],
                      constant KernelParams& kp [[buffer(0)]],
                      constant KernelScene& scene [[buffer(1)]],
-                     instance_acceleration_structure accel [[buffer(3)]],
+                     K_ACCEL_PARAM,
                      constant WfState& w [[buffer(4)]],
                      constant WavefrontParams& wp [[buffer(5)]],
                      constant uint& round [[buffer(6)]])
 {
+    K_ACCEL_INIT
     bool from_a = (round & 1u) == 0u;
     uint qin = from_a ? K_WF_COUNT_SSS_A : K_WF_COUNT_SSS_B;
     bool active = i < atomic_load_explicit(&w.counters[qin], memory_order_relaxed);
@@ -526,21 +601,149 @@ kernel void k_wf_sss(uint i [[thread_position_in_grid]],
               walking, p);
 }
 
-kernel void k_wf_shadow(uint i [[thread_position_in_grid]],
-                        constant KernelParams& kp [[buffer(0)]],
-                        constant KernelScene& scene [[buffer(1)]],
-                        instance_acceleration_structure accel [[buffer(3)]],
-                        constant WfState& w [[buffer(4)]])
+// Adds a finished shadow ray's light to its path.
+inline void wf_shadow_add(KernelParams kp, WfState w, uint p, ShadowRay sh, float3 T)
 {
-    if (i >= atomic_load_explicit(&w.counters[K_WF_COUNT_SHADOW], memory_order_relaxed))
-        return;
-    uint p = w.queue_shadow[i];
-    KernelScene sc = scene;
-    KernelParams lp = kp;
-    ShadowRay sh = wf_load_shadow(w, p);
-    float3 add = shadow_ray_trace(lp, sc, accel, sh);
+    float3 add = shadow_ray_add(kp, sh, T);
     if (max3(add) > 0.0f)
         *wf_field(w, 3u, p) += float4(add, 0.0f);
+}
+
+// Shadow round `round` (kernel/wavefront.h), first half: Cycles'
+// intersect_shadow. Round 0 takes the rays path_shade queued and tests
+// them against opaque geometry; rays without transparent surfaces or media
+// to cross end here. Then the next K_WF_SH_HITS transparent hits are found
+// and stored, unshaded, for k_wf_shadow_shade.
+kernel void k_wf_shadow_isect(uint i [[thread_position_in_grid]],
+                              constant KernelParams& kp [[buffer(0)]],
+                              constant KernelScene& scene [[buffer(1)]],
+                              K_ACCEL_PARAM,
+                              constant WfState& w [[buffer(4)]],
+                              constant WavefrontParams& wp [[buffer(5)]],
+                              constant uint& round [[buffer(6)]])
+{
+    K_ACCEL_INIT
+    uint qin = round == 0u ? K_WF_COUNT_SHADOW : K_WF_COUNT_SH_CONT;
+    bool active = i < atomic_load_explicit(&w.counters[qin], memory_order_relaxed);
+    uint p = active ? (round == 0u ? w.queue_shadow : w.queue_sh_cont)[i] : 0u;
+    bool shade = false;
+    if (active) {
+        KernelScene sc = scene;
+        KernelParams lp = kp;
+        ShadowRay sh = wf_load_shadow(w, p);
+        const bool vols = has_volumes(lp);
+        const bool alpha = (K_HAS(K_FEAT_ALPHA) || K_HAS(K_FEAT_CL_EXTRA)) && lp.has_alpha != 0u;
+        ShadowWalk sw;
+        uint found;
+        bool miss, go = true;
+        if (round == 0u) {
+            // shadow_ray_T's first query.
+            if (intersect_any(sc, accel, sh.o, sh.dir, sh.tmax, vols || alpha ? K_MASK_SHADOW_OPAQUE : K_MASK_SHADOW_ALL,
+                              sh.self))
+                go = false;
+            else if (!vols && !alpha) {
+                wf_shadow_add(lp, w, p, sh, one3());
+                go = false;
+            }
+            sw = shadow_walk_begin(sh);
+        } else {
+            sw = wf_load_walk_shadow(w, p, sh, found, miss);
+        }
+        if (go) {
+            // The hits from sw.o on, as shadow_transmittance's loop finds them.
+            float3 o = sw.o;
+            float tmax = sw.tmax;
+            RaySelf self = sw.self;
+            const uint mask = shadow_walk_mask(vols);
+            found = 0u;
+            miss = false;
+            for (uint k = 0u; k < K_WF_SH_HITS; k++) {
+                Hit h;
+                if (!intersect_closest(sc, accel, o, sh.dir, tmax, mask, h, self)) {
+                    miss = true;
+                    break;
+                }
+                w.sh_hit[k * wp.pool + p] = float4(h.t, h.u, h.v, as_type<float>(h.instance));
+                w.sh_hit_prim[k * wp.pool + p] = h.prim;
+                found++;
+                Surface s = surface_from_hit(sc, h, o, sh.dir);
+                o = offset_surface(s, -s.ng);
+                self = ray_self_of(s);
+                tmax -= h.t;
+                if (!(tmax > 0.0f))
+                    break;
+            }
+            if (found == 0u && !vols) {
+                wf_shadow_add(lp, w, p, sh, sw.T); // nothing more to cross
+            } else {
+                wf_store_walk_shadow(w, p, sw, found, miss);
+                shade = true;
+            }
+        }
+    }
+    wf_append(w.queue_sh_shade, &w.counters[K_WF_COUNT_SH_SHADE], shade, p);
+}
+
+// Second half: Cycles' shade_shadow. Crosses the stored hits in order (and
+// the media between them); a ray with more to cross goes to the next
+// round, except in the last, which finishes it here.
+kernel void k_wf_shadow_shade(uint i [[thread_position_in_grid]],
+                              constant KernelParams& kp [[buffer(0)]],
+                              constant KernelScene& scene [[buffer(1)]],
+                              K_ACCEL_PARAM,
+                              constant WfState& w [[buffer(4)]],
+                              constant WavefrontParams& wp [[buffer(5)]],
+                              constant uint& round [[buffer(6)]])
+{
+    K_ACCEL_INIT
+    bool active = i < atomic_load_explicit(&w.counters[K_WF_COUNT_SH_SHADE], memory_order_relaxed);
+    uint p = active ? w.queue_sh_shade[i] : 0u;
+    bool more = false;
+    if (active) {
+        KernelScene sc = scene;
+        KernelParams lp = kp;
+        ShadowRay sh = wf_load_shadow(w, p);
+        const bool vols = has_volumes(lp);
+        uint found;
+        bool miss;
+        ShadowWalk sw = wf_load_walk_shadow(w, p, sh, found, miss);
+        uint r = K_SHW_CONTINUE;
+        for (uint k = 0u; k < found && r == K_SHW_CONTINUE; k++) {
+            float4 hv = w.sh_hit[k * wp.pool + p];
+            Hit h;
+            h.t = hv.x;
+            h.u = hv.y;
+            h.v = hv.z;
+            h.instance = as_type<uint>(hv.w);
+            h.prim = w.sh_hit_prim[k * wp.pool + p];
+            h.time = sh.self.time;
+            r = shadow_walk_hit<K_NODE_MASK_SHADOW>(sc, accel, lp.cam, sh, vols, sw, h);
+        }
+        if (r == K_SHW_CONTINUE && miss) {
+            shadow_walk_miss(sc, accel, sh, vols, sw);
+            r = K_SHW_DONE;
+        }
+        if (r == K_SHW_CONTINUE && round + 1u >= wp.shadow_rounds) {
+            // Out of rounds: the rest of the ray here, as shadow_transmittance.
+            const uint mask = shadow_walk_mask(vols);
+            while (r == K_SHW_CONTINUE) {
+                Hit h;
+                if (!intersect_closest(sc, accel, sw.o, sh.dir, sw.tmax, mask, h, sw.self)) {
+                    shadow_walk_miss(sc, accel, sh, vols, sw);
+                    r = K_SHW_DONE;
+                } else
+                    r = shadow_walk_hit<K_NODE_MASK_SHADOW>(sc, accel, lp.cam, sh, vols, sw, h);
+            }
+        }
+        if (r == K_SHW_DONE) {
+            wf_shadow_add(lp, w, p, sh, sw.T);
+        } else {
+            wf_store_shadow_resume(w, p, sw);
+            wf_store_walk_shadow(w, p, sw, 0u, false);
+            more = true;
+        }
+    }
+    wf_append(w.queue_sh_cont, &w.counters[K_WF_COUNT_SH_CONT], more, p);
 }
 
 kernel void k_wf_accum(uint pix [[thread_position_in_grid]],

@@ -13,8 +13,15 @@
 //                                With sorting: one dispatch per key, each
 //                                with a pipeline specialised to that key's
 //                                material features
-//     k_wf_args (shadow)
-//     k_wf_shadow                traces shadow rays, adds their light
+//     shadow rounds (Cycles' intersect_shadow / shade_shadow), each:
+//       k_wf_args (shadow)
+//       k_wf_shadow_isect        the opaque test, then the next K_WF_SH_HITS
+//                                transparent hits of each queued shadow ray,
+//                                unshaded; rays with none left add their light
+//       k_wf_args (shadow shade)
+//       k_wf_shadow_shade        evaluates the hits in order (and the media
+//                                between them); finished rays add their light,
+//                                the others go to the next round
 //     K_WF_SSS_ROUNDS times, if the scene has subsurface:
 //       k_wf_args (subsurface)
 //       k_wf_sss                 continues the subsurface walks path_shade
@@ -36,7 +43,8 @@
 // Path state is stored as float4 arrays (structure of arrays):
 //   ro_pdf   ray origin, prev_pdf
 //   rd_rng   ray direction, rng state (bits)
-//   tp_info  throughput, bounce | transparent << 12 | flags << 24 (bits)
+//   tp_info  throughput, bounce | transparent << 12 (11 bits) | flags 0-7 << 23 |
+//            K_PATH_TRANSPARENT_BG << 31 (bits)
 //   rad      radiance so far, min_ray_pdf (Filter Glossy)
 //   mis      mis_origin
 //   hit      t, u, v, instance (bits); hit_prim: primitive, ~0 for a miss
@@ -45,8 +53,12 @@
 //   vol      volume stack (2 words), vbounce | vbounds << 16, K_PATH_VOL_DONE (volumes only)
 //   sh_vol   shadow ray's volume stack (volumes only)
 //   ctx      dP, dD (bits), depths, lp | tofs (K_FEAT2_CTX only: Light Path, differentials;
-//            lp in the low 8 bits, tofs with its low 8 mantissa bits dropped above)
+//            lp in the low 8 bits, K_PATH_SPECTRAL in bit 8, tofs with its low 9 mantissa bits dropped above)
 //   lamp     flags >> K_PATH_LAMP_SHIFT (K_FEAT2_LIGHTS only), which tp_info has no room for
+//   sh_hit / sh_hit_prim   a shadow ray's next transparent hits (K_WF_SH_HITS, hit-major),
+//                          as hit / hit_prim; sh_t: its transmittance so far + hits found
+//                          | no more hits << 3 | alpha surfaces crossed << 4 | hits done << 18
+//                          (ShadowWalk; sh_o, sh_self, sh_vol and the seed in sh_c hold the rest)
 //   while K_PATH_SSS_WALK is set (subsurface walk, SssWalk), hit holds
 //   P + opposite_distance, hit_prim bounce | have_opposite_interface << 16,
 //   and sss0 / sss1 / sss2 N + anisotropy, sigma_t + instance (bits),
@@ -69,6 +81,8 @@
 #define K_WF_COUNT_SHADOW 2u
 #define K_WF_COUNT_SSS_A 3u // subsurface walks; shade kernels append to A,
 #define K_WF_COUNT_SSS_B 4u // then rounds alternate A -> B -> A ...
+#define K_WF_COUNT_SH_SHADE 5u // shadow rays with hits to shade (k_wf_shadow_isect -> _shade)
+#define K_WF_COUNT_SH_CONT 6u  // shadow rays that go on (k_wf_shadow_shade -> next round's _isect)
 #define K_WF_NO_HIT 0xFFFFFFFFu
 #define K_WF_MAX_KEYS 64u
 #define K_WF_KEY_COUNTS 16u                     // counters[]: per-key counts
@@ -88,7 +102,7 @@ struct WavefrontParams {
     uint first;        // 1 in a pass's first iteration: every path is
                        // queued in order and starts at the camera
     uint adaptive;     // 1: "pixels" index the active list (adaptive sampling)
-    uint pad0;
+    uint shadow_rounds; // shadow rounds per iteration (the last finishes every ray)
 };
 
 struct WfState {
@@ -118,7 +132,19 @@ struct WfState {
     device float4* sss2;
     device uint4* ctx; // K_FEAT2_CTX only
     device uint* lamp; // K_FEAT2_LIGHTS only: 1 + the light the ray just went through (K_PATH_LAMP_SHIFT)
+    device uint4* self;    // K_FEAT2_HAIR or K_FEAT2_MOTION only: PathState::self (inst, prim, time bits)
+    device uint4* sh_self; // likewise: ShadowRay::self
+    // Transparent shadows (kp.has_alpha or kp.has_volumes; else stubs):
+    device float4* sh_hit;  // K_WF_SH_HITS per ray, index hit * pool + p
+    device uint* sh_hit_prim;
+    device float4* sh_t;
+    device uint* queue_sh_shade;
+    device uint* queue_sh_cont;
 };
+
+// Transparent hits a shadow ray records per round (Cycles'
+// INTEGRATOR_SHADOW_ISECT_SIZE_GPU).
+#define K_WF_SH_HITS 4u
 
 // Subsurface rounds per iteration and each round's bounce budget. The
 // budgets add up to K_SSS_MAX_BOUNCES, so every walk ends within an
@@ -158,8 +184,8 @@ inline PathState wf_load(WfState w, uint p)
     ps.throughput = c.xyz;
     uint info = as_type<uint>(c.w);
     ps.bounce = info & 0xFFFu;
-    ps.transparent = (info >> 12u) & 0xFFFu;
-    ps.flags = info >> 24u;
+    ps.transparent = (info >> 12u) & 0x7FFu;
+    ps.flags = ((info >> 23u) & 0xFFu) | ((info & (1u << 31u)) != 0u ? K_PATH_TRANSPARENT_BG : 0u);
     if (K_HAS2(K_FEAT2_LIGHTS))
         ps.flags |= w.lamp[p] << K_PATH_LAMP_SHIFT;
     ps.feat_tp = K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u ? w.feat[p].xyz : one3();
@@ -192,14 +218,24 @@ inline PathState wf_load(WfState w, uint p)
         ps.dD = as_type<float>(c.y);
         ps.depths = c.z;
         ps.lp = c.w & 0xFFu;
-        ps.tofs = as_type<float>(c.w & ~0xFFu);
+        ps.flags |= (c.w & 0x100u) != 0u ? K_PATH_SPECTRAL : 0u;
+        ps.tofs = as_type<float>(c.w & ~0x1FFu);
+    }
+    ps.self = ray_self_none(0.5f);
+    ps.link = 0u; // linking runs on the single-kernel integrator
+    if (K_HAS2(K_FEAT2_SELF)) {
+        uint4 v = w.self[p];
+        ps.self.inst = v.x;
+        ps.self.prim = v.y;
+        ps.self.time = as_type<float>(v.z);
     }
     return ps;
 }
 
 inline void wf_store(WfState w, uint p, PathState ps)
 {
-    uint info = min(ps.bounce, 0xFFFu) | (min(ps.transparent, 0xFFFu) << 12u) | (ps.flags << 24u);
+    uint info = min(ps.bounce, 0xFFFu) | (min(ps.transparent, 0x7FFu) << 12u) | ((ps.flags & 0xFFu) << 23u) |
+                ((ps.flags & K_PATH_TRANSPARENT_BG) != 0u ? 1u << 31u : 0u);
     *wf_field(w, 0u, p) = float4(ps.ro, ps.prev_pdf);
     *wf_field(w, 1u, p) = float4(ps.rd, as_type<float>(ps.rng.state));
     *wf_field(w, 2u, p) = float4(ps.throughput, as_type<float>(info));
@@ -214,7 +250,10 @@ inline void wf_store(WfState w, uint p, PathState ps)
         w.lamp[p] = ps.flags >> K_PATH_LAMP_SHIFT;
     if (K_HAS2(K_FEAT2_CTX))
         w.ctx[p] = uint4(as_type<uint>(ps.dP), as_type<uint>(ps.dD), ps.depths,
-                         (as_type<uint>(ps.tofs) & ~0xFFu) | ps.lp);
+                         (as_type<uint>(ps.tofs) & ~0x1FFu) | (ps.lp & 0xFFu) |
+                             ((ps.flags & K_PATH_SPECTRAL) != 0u ? 0x100u : 0u));
+    if (K_HAS2(K_FEAT2_SELF))
+        w.self[p] = uint4(ps.self.inst, ps.self.prim, as_type<uint>(ps.self.time), 0u);
 }
 
 inline void wf_store_shadow(WfState w, uint p, ShadowRay sh)
@@ -224,11 +263,15 @@ inline void wf_store_shadow(WfState w, uint p, ShadowRay sh)
     w.sh_c[p] = float4(sh.contrib, as_type<float>(sh.seed));
     if (K_HAS(K_FEAT_VOLUME))
         w.sh_vol[p] = uint4(sh.vs0, sh.vs1, 0u, 0u);
+    if (K_HAS2(K_FEAT2_SELF))
+        w.sh_self[p] = uint4(sh.self.inst, sh.self.prim, as_type<uint>(sh.self.time), 0u);
 }
 
 inline ShadowRay wf_load_shadow(WfState w, uint p)
 {
     ShadowRay sh;
+    sh.catcher = 0u; // shadow catchers, linking and Fast GI run on the single-kernel integrator
+    sh.link = 0u;
     float4 o = w.sh_o[p];
     float4 d = w.sh_d[p];
     float4 c = w.sh_c[p];
@@ -247,14 +290,22 @@ inline ShadowRay wf_load_shadow(WfState w, uint p)
         sh.vs0 = v.x;
         sh.vs1 = v.y;
     }
+    sh.self = ray_self_none(0.5f);
+    if (K_HAS2(K_FEAT2_SELF)) {
+        uint4 v = w.sh_self[p];
+        sh.self.inst = v.x;
+        sh.self.prim = v.y;
+        sh.self.time = as_type<float>(v.z);
+    }
     return sh;
 }
 
 // The hit k_wf_intersect stored for path p (prim K_WF_NO_HIT: none).
-inline Hit wf_load_hit(WfState w, uint p)
+inline Hit wf_load_hit(WfState w, uint p, float time)
 {
     float4 hv = w.hit[p];
     Hit h;
+    h.time = time;
     h.t = hv.x;
     h.u = hv.y;
     h.v = hv.z;
@@ -269,7 +320,7 @@ inline bool wf_sss_exit(WfState w, constant WavefrontParams& wp, uint p)
 {
     if (!K_HAS(K_FEAT_SSS) || wp.first != 0u)
         return false;
-    return ((as_type<uint>(wf_field(w, 2u, p)->w) >> 24u) & K_PATH_SSS_EXIT) != 0u;
+    return ((as_type<uint>(wf_field(w, 2u, p)->w) >> 23u) & K_PATH_SSS_EXIT) != 0u; // wf_store's flags 0-7
 }
 
 // After a subsurface walk (k_wf_sss): stores the exit hit for the next
@@ -380,9 +431,10 @@ inline PathState wf_load_or_init(thread KernelParams& kp, const device float* lu
     if (wp.first == 0u) {
         PathState ps = wf_load(w, p);
         ps.sobol = path_sobol_index(kp, pix % kp.width, pix / kp.width, sample);
+        ps.flags = (ps.flags & ~K_PATH_SOBOL_FIRST) | path_sobol_flags(kp, sample);
         return ps;
     }
-    return path_init(kp, lut, pix % kp.width, pix / kp.width, sample);
+    return path_init(kp, lut, pix % kp.width, pix / kp.width, sample, nullptr);
 }
 
 
@@ -408,10 +460,45 @@ inline void wf_write_passes(constant KernelParams& kp, constant WavefrontParams&
     uint sample = kp.sample_offset + p / wp.num_pixels;
     device float4* fp = film_passes + pix * K_PASS_SLOTS;
     wf_add_pass(fp + K_PASS_SLOT_ALBEDO, po.albedo);
+    if (po.transparent != 0.0f)
+        atomic_fetch_add_explicit((device atomic_float*)(fp + K_PASS_SLOT_ALBEDO) + 3, po.transparent,
+                                  memory_order_relaxed);
     wf_add_pass(fp + K_PASS_SLOT_DNORMAL, po.dnormal);
     wf_add_pass(fp + K_PASS_SLOT_NORMAL, po.normal);
     if (sample == 0u && po.has_pos_depth != 0u)
         fp[K_PASS_SLOT_POSDEPTH] = po.pos_depth;
+}
+
+// A shadow ray between rounds (k_wf_shadow_isect / k_wf_shadow_shade):
+// ShadowWalk without what the ray itself holds.
+inline ShadowWalk wf_load_walk_shadow(WfState w, uint p, ShadowRay sh, K_OUT(uint) found, K_OUT(bool) miss)
+{
+    ShadowWalk sw = shadow_walk_begin(sh); // o, tmax, self, the stack and the seed: sh_* as stored
+    float4 t = w.sh_t[p];
+    uint b = as_type<uint>(t.w);
+    sw.T = t.xyz;
+    found = b & 7u;
+    miss = ((b >> 3u) & 1u) != 0u;
+    sw.crossed = (b >> 4u) & 0x3FFFu;
+    sw.i = b >> 18u;
+    return sw;
+}
+
+inline void wf_store_walk_shadow(WfState w, uint p, ShadowWalk sw, uint found, bool miss)
+{
+    w.sh_t[p] = float4(sw.T, as_type<float>(min(found, 7u) | (miss ? 8u : 0u) | (min(sw.crossed, 0x3FFFu) << 4u) |
+                                            (min(sw.i, 0x3FFFu) << 18u)));
+}
+
+// Where the next round's search starts (k_wf_shadow_shade, for a ray that goes on).
+inline void wf_store_shadow_resume(WfState w, uint p, ShadowWalk sw)
+{
+    w.sh_o[p] = float4(sw.o, sw.tmax);
+    w.sh_c[p].w = as_type<float>(sw.rng);
+    if (K_HAS(K_FEAT_VOLUME))
+        w.sh_vol[p] = uint4(sw.s0, sw.s1, 0u, 0u);
+    if (K_HAS2(K_FEAT2_SELF))
+        w.sh_self[p] = uint4(sw.self.inst, sw.self.prim, as_type<uint>(sw.self.time), 0u);
 }
 
 #endif

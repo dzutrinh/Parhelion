@@ -26,6 +26,15 @@ namespace parhelion {
 namespace fs = std::filesystem;
 using json::Value;
 
+uint32_t svm_object_attribute_column(Scene& scene, const std::string& key)
+{
+    for (size_t i = 0; i < scene.object_attribute_names.size(); i++)
+        if (scene.object_attribute_names[i] == key)
+            return uint32_t(i);
+    scene.object_attribute_names.push_back(key);
+    return uint32_t(scene.object_attribute_names.size() - 1);
+}
+
 uint32_t svm_attribute_id(Scene& scene, const std::string& name)
 {
     for (size_t i = 0; i < scene.attribute_names.size(); i++)
@@ -42,10 +51,11 @@ struct CompileError : std::runtime_error {
 };
 
 // Socket value kinds. Colour and vector both take three stack slots; they
-// differ only in how they convert to a float.
-enum class T { F, V, C };
+// differ only in how they convert to a float. I is Cycles' int socket
+// (Blender's Integer and Boolean): an int stored as its bits in one slot.
+enum class T { F, V, C, I };
 
-int width(T t) { return t == T::F ? 1 : 3; }
+int width(T t) { return t == T::F || t == T::I ? 1 : 3; }
 
 // A value: a stack slot, or a constant known to the compiler.
 struct Ref {
@@ -61,9 +71,35 @@ Ref constant(T t, float a, float b = 0, float c = 0)
     r.t = t;
     r.is_const = true;
     r.v[0] = a;
-    r.v[1] = t == T::F ? 0 : b;
-    r.v[2] = t == T::F ? 0 : c;
+    r.v[1] = width(t) == 1 ? 0 : b;
+    r.v[2] = width(t) == 1 ? 0 : c;
     return r;
+}
+
+float ibits(int i)
+{
+    float f;
+    std::memcpy(&f, &i, 4);
+    return f;
+}
+
+int as_int(float f)
+{
+    int i;
+    std::memcpy(&i, &f, 4);
+    return i;
+}
+
+Ref constant_i(int i) { return constant(T::I, ibits(i)); }
+
+// Cycles' float_to_int, kept defined outside the int range.
+int float_to_int(float f)
+{
+    if (!(f > -2147483648.0f))
+        return f != f ? 0 : INT32_MIN;
+    if (f >= 2147483648.0f)
+        return INT32_MAX;
+    return int(f);
 }
 
 uint32_t fbits(float f)
@@ -91,12 +127,15 @@ public:
     {
         for (const ShaderLink& l : g.links)
             used_.insert({l.from, l.from_socket});
+        for (const std::string& note : g.notes)
+            add_note(in.notes, note);
     }
 
     void compile(Material& m);
     void set_background(bool b) { background_ = b; }
     void set_volume(bool b) { volume_ = b; }
     void compile_volume(Material& m);
+    void compile_displacement(Material& m);
 
 private:
     const ShaderGraph& g_;
@@ -128,6 +167,7 @@ private:
     int principled_id_ = -1, sss_id_ = -1;
     float3 emission_estimate_{0, 0, 0};
     bool transparent_ = false;
+    bool holdout_ = false; // a Holdout closure (the film then needs its alpha)
     std::pair<size_t, Ref> tangent_memo_{SIZE_MAX, {}};
     std::pair<size_t, Ref> uv_memo_{SIZE_MAX, {}}, position_memo_{SIZE_MAX, {}}; // code position, value
     std::pair<size_t, Ref> generated_memo_{SIZE_MAX, {}};
@@ -249,6 +289,7 @@ private:
         case K_SVM_ATTR:
         case K_SVM_VERTEX_COLOR:
         case K_SVM_OBJECT_INFO: return K_FEAT_SVM_COORD;
+        case K_SVM_OBJECT_ATTR: return K_FEAT_SVM_COORD;
         case K_SVM_IMAGE:
         case K_SVM_ENVIRONMENT: return K_FEAT_SVM_IMAGE;
         case K_SVM_NORMAL_MAP:
@@ -278,6 +319,11 @@ private:
         case K_SVM_WIREFRAME:
         case K_SVM_BUMP_OFFSET:
         case K_SVM_BUMP:
+        case K_SVM_DISPLACEMENT:
+        case K_SVM_SET_NORMAL:
+        case K_SVM_ENTER_BUMP_EVAL:
+        case K_SVM_LEAVE_BUMP_EVAL:
+        case K_SVM_VECTOR_DISPLACEMENT:
         case K_SVM_AO:
         case K_SVM_BEVEL:
         case K_SVM_RAYCAST: return K_FEAT_SVM_COORD;
@@ -319,8 +365,8 @@ private:
         for (Ref* o : outs) {
             if (o->slot == K_SVM_NONE)
                 continue;
-            Ref c = constant(o->t, stack[o->slot], o->t == T::F ? 0 : stack[o->slot + 1],
-                             o->t == T::F ? 0 : stack[o->slot + 2]);
+            Ref c = constant(o->t, stack[o->slot], width(o->t) == 1 ? 0 : stack[o->slot + 1],
+                             width(o->t) == 1 ? 0 : stack[o->slot + 2]);
             *o = c;
         }
         code_.resize(m.code);
@@ -346,6 +392,8 @@ private:
     {
         if (r.t == want)
             return r;
+        if (r.t == T::I || want == T::I)
+            return convert_int(r, want);
         if (r.t != T::F && want != T::F) {
             r.t = want;
             return r;
@@ -360,6 +408,31 @@ private:
         uint32_t kind = r.t == T::F ? K_CONVERT_FLOAT_TO_VECTOR
                         : r.t == T::C ? K_CONVERT_COLOR_TO_FLOAT
                                       : K_CONVERT_VECTOR_TO_FLOAT;
+        op(K_SVM_CONVERT, kind);
+        word(pack2(R(r), o.slot));
+        return o;
+    }
+
+    // Conversions to and from ints (Cycles' ConvertNode: NODE_CONVERT_FI,
+    // IF, IV, CI, VI; constants fold as its constant_fold does).
+    Ref convert_int(Ref r, T want)
+    {
+        if (r.is_const) {
+            if (r.t == T::I) {
+                float f = float(as_int(r.v[0]));
+                return constant(want, f, f, f);
+            }
+            float f = r.t == T::F ? r.v[0]
+                      : r.t == T::C ? kernel::svm_gray(kernel::float3{r.v[0], r.v[1], r.v[2]})
+                                    : kernel::svm_avg(kernel::float3{r.v[0], r.v[1], r.v[2]});
+            return constant_i(float_to_int(f));
+        }
+        Ref o = alloc(want);
+        uint32_t kind = r.t == T::F   ? K_CONVERT_FLOAT_TO_INT
+                        : r.t == T::C ? K_CONVERT_COLOR_TO_INT
+                        : r.t == T::V ? K_CONVERT_VECTOR_TO_INT
+                        : want == T::F ? K_CONVERT_INT_TO_FLOAT
+                                       : K_CONVERT_INT_TO_VECTOR;
         op(K_SVM_CONVERT, kind);
         word(pack2(R(r), o.slot));
         return o;
@@ -398,6 +471,7 @@ private:
     }
 
     Ref input_f(const ShaderNode& n, const char* s, float d) { return input(n, s, T::F, constant(T::F, d)); }
+    Ref input_i(const ShaderNode& n, const char* s, int d) { return input(n, s, T::I, constant_i(d)); }
     Ref input_v(const ShaderNode& n, const char* s, float a, float b, float c)
     {
         return input(n, s, T::V, constant(T::V, a, b, c));
@@ -484,6 +558,60 @@ private:
         return o;
     }
 
+    // Cycles' bump: the height at the shading point and at one filter
+    // width along each dP axis. The height's subgraph is compiled three
+    // times, the copies with the point moved (K_SVM_BUMP_OFFSET), as Cycles
+    // copies it with NODE_BUMP_OFFSET_DX/DY. Returns the bumped normal.
+    Ref bump(const std::function<Ref()>& height, bool has_height, Ref strength, Ref dist, bool invert, uint32_t nref,
+             float fw)
+    {
+        Ref fwc = constant(T::F, fw);
+        Ref hc = constant(T::F, 0), hx = hc, hy = hc;
+        if (has_height) {
+            features2_ |= K_FEAT2_DIFF;
+            hc = height();
+            Ref state = alloc(T::V); // p, then uv + barycentrics (7 floats)
+            alloc(T::V);
+            alloc(T::F);
+            // A copy's values die with it (its memos are dropped), so its
+            // stack slots are given back once the height is moved below
+            // them: large height graphs fit in the stack as in Cycles,
+            // which frees slots after their last use.
+            auto copy = [&](uint32_t which) {
+                Ref keep = alloc(T::F);
+                uint32_t base = next_slot_;
+                op(K_SVM_BUMP_OFFSET, which);
+                word(pack2(R(fwc), state.slot));
+                auto memo = memo_;
+                auto memos = std::make_tuple(uv_memo_, position_memo_, tangent_memo_, generated_memo_);
+                memo_.clear();
+                uv_memo_ = position_memo_ = tangent_memo_ = generated_memo_ = {SIZE_MAX, {}};
+                Ref h = height();
+                memo_ = std::move(memo);
+                std::tie(uv_memo_, position_memo_, tangent_memo_, generated_memo_) = memos;
+                if (!h.is_const && h.slot >= base) {
+                    op(K_SVM_MATH, K_MATH_ADD);
+                    word(pack2(h.slot, R(constant(T::F, 0.0f))));
+                    word(pack2(R(constant(T::F, 0.0f)), keep.slot));
+                    h = keep;
+                }
+                next_slot_ = base;
+                return h;
+            };
+            hx = copy(1u);
+            hy = copy(2u);
+            op(K_SVM_BUMP_OFFSET, 0u);
+            word(pack2(R(fwc), state.slot));
+        }
+        Ref o = alloc(T::V);
+        op(K_SVM_BUMP, invert ? 1u : 0u);
+        word(pack2(R(strength), R(dist)));
+        word(pack2(R(hc), R(hx)));
+        word(pack2(R(hy), nref));
+        word(pack2(o.slot, R(fwc)));
+        return o;
+    }
+
     // ---- nodes
 
     void compile_node(const ShaderNode& n);
@@ -492,6 +620,8 @@ private:
     bool node_light(const ShaderNode& n);
     bool node_context(const ShaderNode& n);
     Ref tex_vector(const ShaderNode& n);
+    Ref tex_mapping(const ShaderNode& n, Ref v);
+    std::vector<std::pair<uint32_t, uint32_t>> udim_tiles_; // image_texture's tiles: (UDIM number, texture)
     void node_math(const ShaderNode& n);
     void node_vector_math(const ShaderNode& n);
     void node_mix(const ShaderNode& n);
@@ -519,6 +649,15 @@ private:
     }
     void closure_node(const ShaderNode& n, Ref w, Material& m);
     Ref fmath(uint32_t type, Ref a, Ref b, bool clamp);
+    // An instance's dupli coordinate ("generated" or "uv"): a column of the instances' rows.
+    Ref dupli_coord(const char* which)
+    {
+        Ref o = alloc(T::V);
+        op(K_SVM_OBJECT_ATTR, K_ATTR_OUT_FLOAT3);
+        word(svm_object_attribute_column(scene_, std::string("dupli:") + which));
+        word(pack2(o.slot, 0));
+        return o;
+    }
     Ref default_tangent();
     uint32_t image_texture(const ShaderNode& n, uint32_t& flags, bool& is_float, const Value*& im);
 };
@@ -696,11 +835,18 @@ void Compiler::node_tex_coord(const ShaderNode& n)
     static const std::pair<const char*, uint32_t> outs[] = {
         {"Generated", K_TEXCO_GENERATED}, {"Normal", K_TEXCO_NORMAL},   {"Object", K_TEXCO_OBJECT},
         {"Camera", K_TEXCO_CAMERA},       {"Window", K_TEXCO_WINDOW},   {"Reflection", K_TEXCO_REFLECTION}};
+    // From Instancer (Cycles' from_dupli): Generated and UV are the instance's dupli
+    // coordinates, one per instance (the add-on's "dupli:" object attribute columns).
+    const bool dupli = n.props["from_instancer"].boolean(false) && !background_;
     if (used(n, "UV"))
-        set(n, "UV", default_uv());
+        set(n, "UV", dupli ? dupli_coord("uv") : default_uv());
     for (const auto& [socket, kind] : outs) {
         if (!used(n, socket))
             continue;
+        if (dupli && kind == K_TEXCO_GENERATED) {
+            set(n, socket, dupli_coord("generated"));
+            continue;
+        }
         const Value& ob = n.props["object"];
         if (background_ && (kind == K_TEXCO_GENERATED || (kind == K_TEXCO_OBJECT && !ob.is_object()))) {
             set(n, socket, position()); // the direction
@@ -778,9 +924,54 @@ void Compiler::node_geometry(const ShaderNode& n)
 
 void Compiler::node_attribute(const ShaderNode& n)
 {
-    if (n.props["attribute_type"].str() != "GEOMETRY")
-        throw CompileError("Attribute type " + n.props["attribute_type"].str() + " is not supported");
+    const std::string& type = n.props["attribute_type"].str();
     const std::string& name = n.props["attribute_name"].str();
+    if (type == "VIEW_LAYER") {
+        // Cycles' resolve_view_layer_attributes: constants from the view layer, the
+        // scene or the world (manifest "view_layer_attributes"; none found: 0).
+        float4 v{0.0f, 0.0f, 0.0f, 0.0f};
+        if (in_.view_layer_attributes) {
+            const Value& a = (*in_.view_layer_attributes)[name];
+            if (a.is_array() && a.size() == 4)
+                v = float4{float(a[0].num()), float(a[1].num()), float(a[2].num()), float(a[3].num())};
+        }
+        float avg = (v.x + v.y + v.z) / 3.0f;
+        if (used(n, "Color"))
+            set(n, "Color", constant(T::C, v.x, v.y, v.z));
+        if (used(n, "Vector"))
+            set(n, "Vector", constant(T::V, v.x, v.y, v.z));
+        if (used(n, "Fac"))
+            set(n, "Fac", constant(T::F, avg));
+        if (used(n, "Alpha"))
+            set(n, "Alpha", constant(T::F, v.w));
+        return;
+    }
+    if (type == "OBJECT" || type == "INSTANCER") {
+        // Cycles' object attributes: one float4 per instance (blender/object.cpp
+        // sync_object_attributes), a column of the instances' rows (scene/pack.cpp).
+        if (background_) { // the world has no object: Cycles finds none
+            for (const char* socket : {"Color", "Vector", "Fac", "Alpha"})
+                if (used(n, socket))
+                    set(n, socket, constant(std::strcmp(socket, "Color") == 0 ? T::C
+                                            : std::strcmp(socket, "Vector") == 0 ? T::V : T::F, 0, 0, 0));
+            return;
+        }
+        uint32_t col = svm_object_attribute_column(scene_, (type == "OBJECT" ? "object:" : "instancer:") + name);
+        static const std::pair<const char*, uint32_t> oouts[] = {
+            {"Color", K_ATTR_OUT_FLOAT3}, {"Vector", K_ATTR_OUT_FLOAT3}, {"Fac", K_ATTR_OUT_FLOAT}, {"Alpha", K_ATTR_OUT_ALPHA}};
+        for (const auto& [socket, kind] : oouts) {
+            if (!used(n, socket))
+                continue;
+            Ref o = alloc(kind == K_ATTR_OUT_FLOAT3 ? (std::strcmp(socket, "Color") == 0 ? T::C : T::V) : T::F);
+            op(K_SVM_OBJECT_ATTR, kind);
+            word(col);
+            word(pack2(o.slot, 0));
+            set(n, socket, o);
+        }
+        return;
+    }
+    // GEOMETRY, and LIGHT, which Cycles reads as a geometry attribute.
+
     if (volume_) {
         // A grid of the medium by name; Cycles gives 0 when there is none.
         uint32_t gi = volume_grid(name);
@@ -838,22 +1029,6 @@ void Compiler::node_object_info(const ShaderNode& n)
     }
 }
 
-// Identity texture mapping (the node's own Mapping panel).
-static bool identity_mapping(const ShaderNode& n)
-{
-    const Value& m = n.props["texture_mapping"];
-    if (!m.is_object())
-        return true;
-    auto all = [&](const char* k, double v) {
-        for (const Value& x : m[k].arr())
-            if (x.num() != v)
-                return false;
-        return true;
-    };
-    return all("translation", 0.0) && all("rotation", 0.0) && all("scale", 1.0) && !m["use_min"].boolean() &&
-           !m["use_max"].boolean() && m["mapping_x"].str() == "X" && m["mapping_y"].str() == "Y" &&
-           m["mapping_z"].str() == "Z";
-}
 
 uint32_t Compiler::image_texture(const ShaderNode& n, uint32_t& flags, bool& is_float, const Value*& im_out)
 {
@@ -861,16 +1036,41 @@ uint32_t Compiler::image_texture(const ShaderNode& n, uint32_t& flags, bool& is_
     im_out = &im;
     if (!im.is_object() || !im.has("file"))
         throw CompileError("'" + n.name + "' has no image file");
-    if (im["source"].str() != "FILE")
-        throw CompileError("image '" + im["name"].str() + "' is a " + im["source"].str() + " image");
-    if (!identity_mapping(n))
-        throw CompileError("'" + n.name + "' uses texture mapping");
+    // Generated images: the export writes their pixels (Cycles reads them from
+    // Blender, as a builtin image).
+    // Sequences: the export resolved the frame's file (Cycles' image_user_file_path).
+    const std::string& src = im["source"].str();
+    if (src != "FILE" && src != "GENERATED" && src != "SEQUENCE" && src != "TILED" && src != "MOVIE")
+        throw CompileError("image '" + im["name"].str() + "' is a " + src + " image");
     std::string why;
     uint32_t tex = images_.texture(scene_, in_.base_dir / im["file"].str(), Wrap::repeat, why, true);
     if (tex == kNoTexture)
         throw CompileError(why);
+    if (src == "MOVIE" && im["movie_frame"].num(1) != 1)
+        add_note(in_.notes, "movie '" + im["name"].str() + "': Cycles shows its frame " +
+                                std::to_string(int(im["movie_frame"].num(1))) + "; read as frame 1");
+    // UDIM tiles (Cycles' ImageManager tiles): one texture per tile file.
+    udim_tiles_.clear();
+    for (const Value& t : im["tiles"].arr()) {
+        uint32_t tt = images_.texture(scene_, in_.base_dir / t["file"].str(), Wrap::repeat, why, true);
+        if (tt == kNoTexture)
+            throw CompileError(why);
+        udim_tiles_.push_back({uint32_t(t["tile"].num(1001)), tt});
+        if (uint32_t(t["tile"].num(1001)) == 1001u)
+            tex = tt; // box projection and environments read tile 1001
+    }
     is_float = scene_.images[scene_.textures[tex].image].is_float();
-    const std::string& cs = im["colorspace"].str();
+    // No colour space (Blender's is unset until the image is loaded): Cycles'
+    // u_colorspace_auto, sRGB for byte images and linear for float ones
+    // (ImageMetaData::detect_colorspace).
+    const std::string& cs0 = im["colorspace"].str();
+    std::string cs = !cs0.empty() ? cs0 : is_float ? "Linear Rec.709" : "sRGB";
+    if (im["colorspace_unset"].boolean()) {
+        // A file Blender never decoded: Cycles reads it with the empty colour-space name,
+        // which it does not know, as scene linear (detect_known_colorspace warns too).
+        cs = "Linear Rec.709";
+        add_note(in_.notes, "image '" + im["name"].str() + "' has no colour space; read as scene linear, as Cycles");
+    }
     const std::string& interp = n.props["interpolation"].str();
     uint32_t in = interp == "Closest" ? K_INTERP_CLOSEST
                   : (interp == "Cubic" || interp == "Smart") ? K_INTERP_CUBIC
@@ -887,6 +1087,10 @@ uint32_t Compiler::image_texture(const ShaderNode& n, uint32_t& flags, bool& is_
         flags |= K_IMGF_SRGB;
     } else if (!data && cs.rfind("Linear", 0) != 0) {
         throw CompileError("image '" + im["name"].str() + "' is in colour space " + cs);
+    } else if (!data && cs != "Linear Rec.709" && cs != "Linear") {
+        // Cycles converts to scene linear through OCIO (docs/PLAN.md 3.15 CA7).
+        add_note(in_.notes, "image '" + im["name"].str() + "' is in " + cs +
+                                "; read as Linear Rec.709 (no gamut conversion yet)");
     }
     const std::string& am = im["alpha_mode"].str();
     // Cycles stores straight-alpha byte images associated, and data images
@@ -901,6 +1105,18 @@ uint32_t Compiler::image_texture(const ShaderNode& n, uint32_t& flags, bool& is_
 
 void Compiler::node_image(const ShaderNode& n, bool environment)
 {
+    // No image, or its file is missing (the export's "missing"): Cycles'
+    // kernel_image_interp returns the node's Missing colour, IMAGE_MISSING_RGBA
+    // (magenta, alpha 1), for an image it could not load.
+    const Value& img = n.props["image"];
+    if (!img.is_object() || img["missing"].boolean()) {
+        add_note(in_.notes, img.is_object() ? "image '" + img["name"].str() + "' is missing; renders magenta, as Cycles"
+                                            : "'" + n.name + "' has no image; renders magenta, as Cycles");
+        set(n, "Color", constant(T::C, 1.0f, 0.0f, 1.0f));
+        if (!environment)
+            set(n, "Alpha", constant(T::F, 1.0f));
+        return;
+    }
     uint32_t flags = 0;
     bool is_float = false;
     const Value* im = nullptr;
@@ -911,6 +1127,7 @@ void Compiler::node_image(const ShaderNode& n, bool environment)
         co = input_v(n, "Vector", 0, 0, 0);
     else
         co = environment ? position() : default_uv();
+    co = tex_mapping(n, co); // Cycles' tex_mapping.compile_begin
     Ref color = out_if(n, "Color", T::C);
     bool alpha_ignored = (*im)["alpha_mode"].str() == "NONE";
     Ref alpha = !environment && used(n, "Alpha") && !alpha_ignored ? alloc(T::F) : none(T::F);
@@ -928,11 +1145,19 @@ void Compiler::node_image(const ShaderNode& n, bool environment)
                                        "image projection");
         if (p != K_IMG_PROJ_FLAT)
             extra_features_ |= K_FEAT_SVM_IMAGE_X;
-        op(K_SVM_IMAGE, p | (flags << 8));
+        bool udim = !udim_tiles_.empty() && p != K_IMG_PROJ_BOX;
+        op(K_SVM_IMAGE, p | ((flags | (udim ? K_IMGF_UDIM : 0u)) << 8));
         word(tex);
         word(pack2(R(co), color.slot));
         word(pack2(alpha.slot, 0));
         word(fbits(float(n.props["projection_blend"].num(0.0))));
+        if (udim) {
+            word(uint32_t(udim_tiles_.size()));
+            for (const auto& [tile, t] : udim_tiles_) {
+                word(tile);
+                word(t);
+            }
+        }
     }
     set(n, "Color", color);
     if (!environment)
@@ -948,7 +1173,7 @@ void Compiler::compile_node(const ShaderNode& n)
             "ShaderNodeAttribute", "ShaderNodeUVMap", "ShaderNodeVertexColor", "ShaderNodeObjectInfo",
             "ShaderNodeTangent", "ShaderNodeNormalMap", "ShaderNodeBump", "ShaderNodeAmbientOcclusion",
             "ShaderNodeBevel", "ShaderNodeWireframe", "ShaderNodeRaycast", "ShaderNodeTexIES",
-            "ShaderNodeTexPointDensity"};
+            "ShaderNodeTexPointDensity", "ShaderNodeVectorDisplacement"};
         for (const char* k : kNoWorld)
             if (t == k)
                 throw CompileError("node " + t + " is not supported in the world");
@@ -959,13 +1184,70 @@ void Compiler::compile_node(const ShaderNode& n)
             "ShaderNodeUVMap", "ShaderNodeVertexColor", "ShaderNodeTangent", "ShaderNodeNormalMap",
             "ShaderNodeBump", "ShaderNodeAmbientOcclusion", "ShaderNodeBevel", "ShaderNodeWireframe",
             "ShaderNodeRaycast", "ShaderNodeTexIES", "ShaderNodeTexPointDensity", "ShaderNodeLightPath",
-            "ShaderNodeCameraData", "ShaderNodeFresnel", "ShaderNodeLayerWeight"};
+            "ShaderNodeCameraData", "ShaderNodeFresnel", "ShaderNodeLayerWeight", "ShaderNodeVectorDisplacement"};
         for (const char* k : kNoVolume)
             if (t == k)
                 throw CompileError("node " + t + " is not supported in a volume yet");
     }
     if (t == "ShaderNodeValue") {
         set(n, "Value", constant(T::F, float(n.outputs["Value"].num())));
+    } else if (t == "FunctionNodeInputInt" || t == "FunctionNodeInputBool") {
+        // Cycles syncs both as a Value node (blender/shader.cpp).
+        bool is_int = t == "FunctionNodeInputInt";
+        const Value& v = n.props[is_int ? "integer" : "boolean"];
+        float f = v.type() == Value::Type::Bool ? (v.boolean() ? 1.0f : 0.0f) : float(int(v.num()));
+        set(n, is_int ? "Integer" : "Boolean", constant(T::F, f));
+    } else if (t == "FunctionNodeInputVector") {
+        // A Color node in Cycles (its output is renamed Vector).
+        const Value& v = n.props["vector"];
+        set(n, "Vector", constant(T::V, float(v[0].num()), float(v[1].num()), float(v[2].num())));
+    } else if (t == "FunctionNodeIntegerMath") {
+        uint32_t type = enum_of<uint32_t>(
+            n.props["operation"].str(),
+            {{"ADD", K_IMATH_ADD}, {"SUBTRACT", K_IMATH_SUBTRACT}, {"MULTIPLY", K_IMATH_MULTIPLY},
+             {"DIVIDE", K_IMATH_DIVIDE}, {"MULTIPLY_ADD", K_IMATH_MULTIPLY_ADD}, {"POWER", K_IMATH_POWER},
+             {"FLOORED_MODULO", K_IMATH_FLOORED_MODULO}, {"ABSOLUTE", K_IMATH_ABSOLUTE},
+             {"MINIMUM", K_IMATH_MINIMUM}, {"MAXIMUM", K_IMATH_MAXIMUM}, {"GCD", K_IMATH_GCD}, {"LCM", K_IMATH_LCM},
+             {"NEGATE", K_IMATH_NEGATE}, {"SIGN", K_IMATH_SIGN}, {"DIVIDE_FLOOR", K_IMATH_DIVIDE_FLOOR},
+             {"DIVIDE_CEIL", K_IMATH_DIVIDE_CEIL}, {"DIVIDE_ROUND", K_IMATH_DIVIDE_ROUND},
+             {"MODULO", K_IMATH_MODULO}},
+            "Integer Math operation");
+        Ref a = input_i(n, "Value", 0), b = input_i(n, "Value_001", 0), c = input_i(n, "Value_002", 0);
+        Mark mk = mark();
+        Ref o = alloc(T::I);
+        op(K_SVM_INTEGER_MATH, type);
+        word(pack2(R(a), R(b)));
+        word(pack2(R(c), o.slot));
+        if (all_const({&a, &b, &c}))
+            fold(mk, {&o});
+        set(n, "Value", o);
+    } else if (t == "FunctionNodeBooleanMath") {
+        uint32_t type = enum_of<uint32_t>(
+            n.props["operation"].str(),
+            {{"AND", K_BMATH_AND}, {"OR", K_BMATH_OR}, {"NOT", K_BMATH_NOT}, {"NAND", K_BMATH_NAND},
+             {"NOR", K_BMATH_NOR}, {"XNOR", K_BMATH_XNOR}, {"XOR", K_BMATH_XOR}, {"IMPLY", K_BMATH_IMPLY},
+             {"NIMPLY", K_BMATH_NIMPLY}},
+            "Boolean Math operation");
+        Ref a = input_i(n, "Boolean", 0), b = input_i(n, "Boolean_001", 0);
+        Mark mk = mark();
+        Ref o = alloc(T::I);
+        op(K_SVM_BOOLEAN_MATH, type);
+        word(pack2(R(a), R(b)));
+        word(pack2(o.slot, K_SVM_NONE));
+        if (all_const({&a, &b}))
+            fold(mk, {&o});
+        set(n, "Boolean", o);
+    } else if (t == "FunctionNodeGetVectorComponent") {
+        Ref v = input_v(n, "Vector", 0, 0, 0);
+        Ref i = input_i(n, "Index", 0);
+        Mark mk = mark();
+        Ref o = alloc(T::F);
+        op(K_SVM_GET_VECTOR_COMPONENT);
+        word(pack2(R(v), R(i)));
+        word(pack2(o.slot, K_SVM_NONE));
+        if (all_const({&v, &i}))
+            fold(mk, {&o});
+        set(n, "Value", o);
     } else if (t == "ShaderNodeRGB") {
         const Value& c = n.outputs["Color"];
         set(n, "Color", constant(T::C, float(c[0].num()), float(c[1].num()), float(c[2].num())));
@@ -1048,8 +1330,52 @@ void Compiler::compile_node(const ShaderNode& n)
             word(pack2(o.slot, 0));
             set(n, socket, o);
         }
+    } else if (t == "ShaderNodeParticleInfo") {
+        // Particle Info (Cycles' svm_node_particle_info): the instance's particle, per instance in
+        // the add-on's "particle:" object attribute columns (scalars in RGB, read as their
+        // average). Rotation is 0: Cycles' SVM has no float4 on its stack.
+        static const std::tuple<const char*, const char*, uint32_t> outs[] = {
+            {"Index", "index", K_ATTR_OUT_FLOAT},       {"Random", "random", K_ATTR_OUT_FLOAT},
+            {"Age", "age", K_ATTR_OUT_FLOAT},           {"Lifetime", "lifetime", K_ATTR_OUT_FLOAT},
+            {"Location", "location", K_ATTR_OUT_FLOAT3}, {"Size", "size", K_ATTR_OUT_FLOAT},
+            {"Velocity", "velocity", K_ATTR_OUT_FLOAT3}, {"Angular Velocity", "angular_velocity", K_ATTR_OUT_FLOAT3}};
+        for (const auto& [socket, col, kind] : outs) {
+            if (!used(n, socket))
+                continue;
+            T ty = kind == K_ATTR_OUT_FLOAT3 ? T::V : T::F;
+            if (background_) {
+                set(n, socket, constant(ty, 0, 0, 0));
+                continue;
+            }
+            Ref o = alloc(ty);
+            op(K_SVM_OBJECT_ATTR, kind);
+            word(svm_object_attribute_column(scene_, std::string("particle:") + col));
+            word(pack2(o.slot, 0));
+            set(n, socket, o);
+        }
+        if (used(n, "Rotation"))
+            set(n, "Rotation", constant(T::V, 0, 0, 0));
+    } else if (t == "ShaderNodePointInfo") {
+        // Point Info: 0 in the world, in volumes and off point clouds.
+        static const std::pair<const char*, uint32_t> outs[] = {
+            {"Position", K_GEOM_POINT_POSITION}, {"Radius", K_GEOM_POINT_RADIUS}, {"Random", K_GEOM_POINT_RANDOM}};
+        for (const auto& [socket, kind] : outs) {
+            if (!used(n, socket))
+                continue;
+            T ty = kind == K_GEOM_POINT_POSITION ? T::V : T::F;
+            if (background_ || volume_) {
+                set(n, socket, constant(ty, 0, 0, 0));
+                continue;
+            }
+            Ref o = alloc(ty);
+            op(K_SVM_GEOMETRY, kind);
+            word(pack2(o.slot, 0));
+            set(n, socket, o);
+        }
     } else if (t == "ShaderNodeAttribute") {
         node_attribute(n);
+    } else if (t == "ShaderNodeUVMap" && n.props["from_instancer"].boolean(false) && !background_) {
+        set(n, "UV", dupli_coord("uv")); // Cycles' from_dupli
     } else if (t == "ShaderNodeUVMap") {
         Ref o = alloc(T::V);
         op(K_SVM_ATTR, K_ATTR_OUT_FLOAT3 | (1u << 8));
@@ -1140,29 +1466,74 @@ static bool is_str(const Value& v) { return v.type() == Value::Type::String; }
 // (Cycles' LINK_TEXTURE_GENERATED). Texture mapping must be the identity.
 Ref Compiler::tex_vector(const ShaderNode& n)
 {
+    Ref v = linked(n, "Vector") ? input(n, "Vector", T::V, constant(T::V, 0, 0, 0)) : generated();
+    return tex_mapping(n, v);
+}
+
+// The node's Texture Mapping panel (Cycles' TextureMapping, as blender/shader.cpp
+// get_tex_mapping syncs it: translation, rotation, scale, type and the axis projections; not
+// the min/max clamp, which Cycles' sync leaves off). The axes are remapped first (Cycles'
+// projection matrix mmat), then the Mapping node's transform of the same type, which is
+// Cycles' compute_transform for each type (TEXTURE and NORMAL clamp the scale away from 0).
+Ref Compiler::tex_mapping(const ShaderNode& n, Ref v)
+{
     const Value& tm = n.props["texture_mapping"];
-    if (tm.is_object()) {
-        auto vec_is = [&](const char* k, float d) {
-            const Value& v = tm[k];
-            if (!v.is_array())
-                return true;
-            for (size_t i = 0; i < v.size(); i++)
-                if (float(v[i].num()) != d)
-                    return false;
-            return true;
-        };
-        bool axes = (!is_str(tm["mapping_x"]) || tm["mapping_x"].str() == "X") &&
-                    (!is_str(tm["mapping_y"]) || tm["mapping_y"].str() == "Y") &&
-                    (!is_str(tm["mapping_z"]) || tm["mapping_z"].str() == "Z");
-        bool minmax = !prop_bool(tm["use_min"]) &&
-                      !prop_bool(tm["use_max"]);
-        if (!vec_is("translation", 0) || !vec_is("rotation", 0) || !vec_is("scale", 1) || !axes || !minmax ||
-            (is_str(tm["mapping"]) && tm["mapping"].str() != "FLAT"))
-            throw CompileError("node '" + n.name + "' texture mapping is not supported");
+    if (!tm.is_object())
+        return v;
+    auto vec = [&](const char* k, float d) {
+        float3 r{d, d, d};
+        const Value& a = tm[k];
+        if (a.is_array() && a.size() == 3)
+            r = float3{float(a[0].num(d)), float(a[1].num(d)), float(a[2].num(d))};
+        return r;
+    };
+    float3 loc = vec("translation", 0.0f), rot = vec("rotation", 0.0f), scale = vec("scale", 1.0f);
+    auto axis = [&](const char* k, const char* d) { return is_str(tm[k]) ? tm[k].str() : std::string(d); };
+    std::string ax[3] = {axis("mapping_x", "X"), axis("mapping_y", "Y"), axis("mapping_z", "Z")};
+    std::string type = is_str(tm["vector_type"]) ? tm["vector_type"].str() : std::string("POINT");
+    bool axes = ax[0] == "X" && ax[1] == "Y" && ax[2] == "Z";
+    auto eq = [](float3 a, float3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    if (axes && eq(loc, float3{0, 0, 0}) && eq(rot, float3{0, 0, 0}) && eq(scale, float3{1, 1, 1}))
+        return v; // Cycles' TextureMapping::skip
+    if (!axes) {
+        Mark mk = mark();
+        Ref c[3] = {alloc(T::F), alloc(T::F), alloc(T::F)};
+        op(K_SVM_SEPARATE, K_COLOR_RGB);
+        word(pack2(R(v), c[0].slot));
+        word(pack2(c[1].slot, c[2].slot));
+        if (v.is_const)
+            fold(mk, {&c[0], &c[1], &c[2]});
+        Ref pick[3];
+        for (int i = 0; i < 3; i++)
+            pick[i] = ax[i] == "X" ? c[0] : ax[i] == "Y" ? c[1] : ax[i] == "Z" ? c[2] : constant(T::F, 0.0f);
+        Mark mk2 = mark();
+        Ref o = alloc(T::V);
+        op(K_SVM_COMBINE, K_COLOR_RGB);
+        word(pack2(R(pick[0]), R(pick[1])));
+        word(pack2(R(pick[2]), o.slot));
+        if (all_const({&pick[0], &pick[1], &pick[2]}))
+            fold(mk2, {&o});
+        v = o;
     }
-    if (linked(n, "Vector"))
-        return input(n, "Vector", T::V, constant(T::V, 0, 0, 0));
-    return generated();
+    uint32_t kind = enum_of<uint32_t>(type, {{"POINT", K_MAPPING_POINT}, {"TEXTURE", K_MAPPING_TEXTURE},
+                                             {"VECTOR", K_MAPPING_VECTOR}, {"NORMAL", K_MAPPING_NORMAL}},
+                                      "texture mapping type");
+    if (kind == K_MAPPING_TEXTURE || kind == K_MAPPING_NORMAL) // keep the matrix invertible
+    {
+        auto clamp5 = [](float c) { return std::fabs(c) < 1e-5f ? (c < 0.0f ? -1e-5f : 1e-5f) : c; };
+        scale = float3{clamp5(scale.x), clamp5(scale.y), clamp5(scale.z)};
+    }
+    Ref l = constant(T::V, loc.x, loc.y, loc.z), r = constant(T::V, rot.x, rot.y, rot.z);
+    Ref sc = constant(T::V, scale.x, scale.y, scale.z);
+    Mark mk = mark();
+    Ref o = alloc(T::V);
+    op(K_SVM_MAPPING, kind);
+    word(pack2(R(v), R(l)));
+    word(pack2(R(r), R(sc)));
+    word(pack2(o.slot, 0));
+    if (v.is_const)
+        fold(mk, {&o});
+    return o;
 }
 
 // Linear Rec.709 to CIE XYZ: the inverse of kernel/svm/textures.h's
@@ -1187,7 +1558,7 @@ static float3 rec709_to_xyz(const float* rgb)
     return float3{o[0], o[1], o[2]};
 }
 
-// Sky Texture (the M5 sky step): Preetham and Single Scattering; the
+// Sky Texture (the M5 sky step): Preetham, Hosek-Wilkie and Single Scattering; the
 // precompute is scene/sky.cpp, the kernel kernel/svm/sky.h. Multiple
 // Scattering uses the table the exporter baked from Cycles itself
 // (props "cycles_bake", tools/export_scene.py bake_sky), or without one the
@@ -1199,29 +1570,39 @@ void Compiler::node_sky(const ShaderNode& n)
         return v.type() == Value::Type::Number ? float(v.num()) : d;
     };
     const std::string type = is_str(n.props["sky_type"]) ? n.props["sky_type"].str() : "MULTIPLE_SCATTERING";
-    if (type != "PREETHAM" && type != "SINGLE_SCATTERING" && type != "MULTIPLE_SCATTERING")
+    if (type != "PREETHAM" && type != "HOSEK_WILKIE" && type != "SINGLE_SCATTERING" &&
+        type != "MULTIPLE_SCATTERING")
         throw CompileError("Sky Texture '" + n.name + "': sky type " + type + " is not supported yet");
     bool disc = n.props["sun_disc"].type() == Value::Type::Bool ? n.props["sun_disc"].boolean() : true;
     // With the sun disc on, Cycles 5.2 ignores a linked Vector on the
     // scattering types and uses the default (measured: a constant or
     // Window-driven vector renders as the plain sky).
     Ref dir = tex_vector(n);
-    if (type != "PREETHAM" && disc)
+    if (type != "PREETHAM" && type != "HOSEK_WILKIE" && disc)
         dir = generated();
     Ref color = out_if(n, "Color", T::C);
     if (color.slot == K_SVM_NONE)
         return;
-    if (type == "PREETHAM") {
+    if (type == "PREETHAM" || type == "HOSEK_WILKIE") {
         float3 sd = float3{0.0f, 0.0f, 1.0f};
         const Value& v = n.props["sun_direction"];
         if (v.is_array() && v.size() == 3)
             sd = float3{float(v[0].num()), float(v[1].num()), float(v[2].num())};
-        float w[K_SKY_PREETHAM_WORDS];
-        sky_preetham(sd, num("turbidity", 2.2f), w);
-        op(K_SVM_SKY, K_SKY_PREETHAM);
-        word(pack2(R(dir), color.slot));
-        for (float f : w)
-            word(fbits(f));
+        if (type == "HOSEK_WILKIE") {
+            float w[K_SKY_HOSEK_WORDS];
+            sky_hosek(sd, num("turbidity", 2.2f), num("ground_albedo", 0.3f), w);
+            op(K_SVM_SKY, K_SKY_HOSEK);
+            word(pack2(R(dir), color.slot));
+            for (float f : w)
+                word(fbits(f));
+        } else {
+            float w[K_SKY_PREETHAM_WORDS];
+            sky_preetham(sd, num("turbidity", 2.2f), w);
+            op(K_SVM_SKY, K_SKY_PREETHAM);
+            word(pack2(R(dir), color.slot));
+            for (float f : w)
+                word(fbits(f));
+        }
     } else {
         SkySingleScattering p;
         p.sun_elevation = num("sun_elevation", p.sun_elevation);
@@ -1319,8 +1700,10 @@ bool Compiler::node_light(const ShaderNode& n)
                 ss << f.rdbuf();
                 std::string why;
                 valid = parse_ies(ss.str(), tb, why);
-                if (!valid)
+                if (!valid) {
                     std::fprintf(stderr, "IES Texture '%s': %s; outputs 0\n", n.name.c_str(), why.c_str());
+                    add_note(in_.notes, "IES Texture '" + n.name + "': " + why + "; outputs 0");
+                }
             }
         }
         if (!have)
@@ -1869,60 +2252,45 @@ bool Compiler::node_context(const ShaderNode& n)
         set(n, "Fac", o);
         return true;
     }
+    if (t == "ShaderNodeDisplacement") {
+        // Cycles' Displacement node (its offset vector; the material's
+        // Displacement output becomes a bump, Compiler::compile).
+        Ref height = input_f(n, "Height", 0.0f), mid = input_f(n, "Midlevel", 0.5f), scale = input_f(n, "Scale", 1.0f);
+        uint32_t nref = linked(n, "Normal") ? R(input(n, "Normal", T::V, constant(T::V, 0, 0, 0))) : uint32_t(K_SVM_NONE);
+        Ref o = alloc(T::V);
+        const bool object = !is_str(n.props["space"]) || n.props["space"].str() != "WORLD";
+        op(K_SVM_DISPLACEMENT, object ? 1u : 0u);
+        word(pack2(R(height), R(mid)));
+        word(pack2(R(scale), nref));
+        word(pack2(o.slot, K_SVM_NONE));
+        set(n, "Displacement", o);
+        return true;
+    }
+    if (t == "ShaderNodeVectorDisplacement") {
+        // Cycles' VectorDisplacementNode: tangent space with the UV map's
+        // tangents (the default map's when none is named).
+        uint32_t space = enum_of<uint32_t>(is_str(n.props["space"]) ? n.props["space"].str() : "TANGENT",
+                                           {{"TANGENT", K_NMAP_TANGENT}, {"OBJECT", K_NMAP_OBJECT},
+                                            {"WORLD", K_NMAP_WORLD}},
+                                           "vector displacement space");
+        Ref v = input_v(n, "Vector", 0, 0, 0), mid = input_f(n, "Midlevel", 0.0f), scale = input_f(n, "Scale", 1.0f);
+        Ref o = alloc(T::V);
+        op(K_SVM_VECTOR_DISPLACEMENT, space);
+        word(pack2(R(v), R(mid)));
+        word(pack2(R(scale), o.slot));
+        word(space == K_NMAP_TANGENT ? tangent_attr(is_str(n.props["uv_map"]) ? n.props["uv_map"].str() : "")
+                                     : uint32_t(K_ATTR_UV));
+        set(n, "Displacement", o);
+        return true;
+    }
     if (t == "ShaderNodeBump") {
-        // Cycles' bump: the height at the shading point and at one filter
-        // width along each dP axis. The height's subgraph is compiled three
-        // times, the copies with the point moved (K_SVM_BUMP_OFFSET), as
-        // Cycles copies it with NODE_BUMP_OFFSET_DX/DY.
         if (linked(n, "Filter Width"))
             throw CompileError("Bump: linked Filter Width is not supported");
         float fw = float(n.inputs["Filter Width"].num(0.1));
         Ref strength = input_f(n, "Strength", 1.0f), dist = input_f(n, "Distance", 0.001f);
         uint32_t nref = linked(n, "Normal") ? R(input(n, "Normal", T::V, constant(T::V, 0, 0, 0))) : uint32_t(K_SVM_NONE);
-        Ref fwc = constant(T::F, fw);
-        Ref hc = constant(T::F, 0), hx = hc, hy = hc;
-        if (linked(n, "Height")) {
-            features2_ |= K_FEAT2_DIFF;
-            hc = input_f(n, "Height", 1.0f);
-            Ref state = alloc(T::V); // p, then uv + barycentrics (7 floats)
-            alloc(T::V);
-            alloc(T::F);
-            // A copy's values die with it (its memos are dropped), so its
-            // stack slots are given back once the height is moved below
-            // them: large height graphs fit in the stack as in Cycles,
-            // which frees slots after their last use.
-            auto copy = [&](uint32_t which) {
-                Ref keep = alloc(T::F);
-                uint32_t base = next_slot_;
-                op(K_SVM_BUMP_OFFSET, which);
-                word(pack2(R(fwc), state.slot));
-                auto memo = memo_;
-                auto memos = std::make_tuple(uv_memo_, position_memo_, tangent_memo_, generated_memo_);
-                memo_.clear();
-                uv_memo_ = position_memo_ = tangent_memo_ = generated_memo_ = {SIZE_MAX, {}};
-                Ref h = input_f(n, "Height", 1.0f);
-                memo_ = std::move(memo);
-                std::tie(uv_memo_, position_memo_, tangent_memo_, generated_memo_) = memos;
-                if (!h.is_const && h.slot >= base) {
-                    op(K_SVM_MATH, K_MATH_ADD);
-                    word(pack2(h.slot, R(constant(T::F, 0.0f))));
-                    word(pack2(R(constant(T::F, 0.0f)), keep.slot));
-                    h = keep;
-                }
-                next_slot_ = base;
-                return h;
-            };
-            hx = copy(1u);
-            hy = copy(2u);
-            op(K_SVM_BUMP_OFFSET, 0u);
-            word(pack2(R(fwc), state.slot));
-        }
-        Ref o = alloc(T::V);
-        op(K_SVM_BUMP, prop_bool(n.props["invert"]) ? 1u : 0u);
-        word(pack2(R(strength), R(dist)));
-        word(pack2(R(hc), R(hx)));
-        word(pack2(R(hy), nref));
-        word(pack2(o.slot, R(fwc)));
+        Ref o = bump([&] { return input_f(n, "Height", 1.0f); }, linked(n, "Height"), strength, dist,
+                     prop_bool(n.props["invert"]), nref, fw);
         set(n, "Normal", o);
         return true;
     }
@@ -2059,6 +2427,19 @@ void Compiler::node_principled(const ShaderNode& n, Material& m, bool extra, uin
         if (!r.is_const) // constants go into the packed material
             refs[p.index] = R(r);
     }
+    // Dispersion (Cycles' closure.h): saturate(scale) / max(Abbe number, 0), safe division.
+    Ref disp_scale = input_f(n, "Transmission Dispersion Scale", 0.0f);
+    Ref inv_abbe = fmath(K_MATH_DIVIDE, fmath(K_MATH_ADD, disp_scale, constant(T::F, 0.0f), true),
+                         fmath(K_MATH_MAXIMUM, input_f(n, "Transmission Dispersion Abbe Number", 20.0f),
+                               constant(T::F, 0.0f), false),
+                         false);
+    vals[K_PRIN_DISPERSION] = inv_abbe;
+    if (!inv_abbe.is_const)
+        refs[K_PRIN_DISPERSION] = R(inv_abbe);
+    // Cycles' PrincipledBsdfNode::has_dispersion: both weights linked or non-zero.
+    auto nonzero = [&](const Ref& r) { return !r.is_const || r.v[0] != 0.0f; };
+    if (nonzero(disp_scale) && nonzero(vals[K_PRIN_TRANSMISSION]))
+        m.dispersion = true;
     if (linked(n, "Normal"))
         refs[K_PRIN_NORMAL] = R(input_v(n, "Normal", 0, 0, 0));
     if (linked(n, "Coat Normal"))
@@ -2079,6 +2460,10 @@ void Compiler::node_principled(const ShaderNode& n, Material& m, bool extra, uin
             mask |= 1u << p.index;
             refs[p.index] = R(vals[p.index]);
         }
+    if (extra || !inv_abbe.is_const) {
+        mask |= 1u << K_PRIN_DISPERSION;
+        refs[K_PRIN_DISPERSION] = R(inv_abbe);
+    }
     if (extra) {
         const Ref& sw = vals[K_PRIN_SSS_WEIGHT];
         if (!sw.is_const || sw.v[0] > 0.0f)
@@ -2150,6 +2535,8 @@ void Compiler::node_principled(const ShaderNode& n, Material& m, bool extra, uin
     m.anisotropic = f(K_PRIN_ANISO, 1.0f);
     m.diffuse_roughness = f(K_PRIN_DIFFUSE_ROUGHNESS, 0.5f);
     m.thin_wall = f(K_PRIN_THIN_WALL, 1.0f) != 0.0f;
+    if (!extra)
+        m.inv_abbe = inv_abbe.is_const ? inv_abbe.v[0] : 0.0f;
     m.multiscatter = multi;
     m.subsurface_skin = skin;
     m.subsurface_burley = ssm == "BURLEY";
@@ -2197,25 +2584,74 @@ void Compiler::compile(Material& m)
     if (out.type != (background_ ? "ShaderNodeOutputWorld" : "ShaderNodeOutputMaterial") &&
         !(!background_ && out.type == "ShaderNodeOutputLight")) // a light's graph (M5 step 8)
         throw CompileError("output node is " + out.type);
-    if (g_.link_to(out.id, "Displacement"))
-        throw CompileError("displacement is not supported");
+    m.displacement = Material::Displacement::bump;
+    if (g_.link_to(out.id, "Displacement") && !background_ && out.type == "ShaderNodeOutputMaterial")
+        m.displacement = g_.displacement_method == "DISPLACEMENT" ? Material::Displacement::displace
+                         : g_.displacement_method == "BOTH"       ? Material::Displacement::both
+                                                                  : Material::Displacement::bump;
+    // Cycles' has_bump_from_displacement: Surface and Displacement linked, not Displacement Only.
+    if (!background_ && out.type == "ShaderNodeOutputMaterial" && g_.link_to(out.id, "Surface") &&
+        g_.link_to(out.id, "Displacement") && m.displacement != Material::Displacement::displace)
+        m.has_bump = true;
+    if (g_.link_to(out.id, "Displacement") && m.displacement != Material::Displacement::displace) {
+        if (background_ || out.type != "ShaderNodeOutputMaterial")
+            throw CompileError("displacement is only supported on material outputs");
+        // Cycles' ShaderGraph::bump_from_displacement: the displacement
+        // vector's height along the normal, dot(d, N), into a bump of
+        // distance 1, which sets the shading normal before anything else
+        // runs. The surface graph is compiled afresh after it (Cycles'
+        // three copies are apart from the graph), so its nodes see the
+        // new normal. Displacement and Bump: on the undisplaced surface
+        // (Cycles' NODE_ENTER_BUMP_EVAL / NODE_LEAVE_BUMP_EVAL).
+        const bool both = m.displacement == Material::Displacement::both;
+        Ref bump_state;
+        if (both) {
+            bump_state = alloc(T::V);
+            op(K_SVM_ENTER_BUMP_EVAL);
+            word(pack2(bump_state.slot, svm_attribute_id(scene_, kUndisplacedPosition)));
+            word(pack2(svm_attribute_id(scene_, kUndisplacedNormal), 0));
+        }
+        Ref N0 = alloc(T::V);
+        op(K_SVM_GEOMETRY, K_GEOM_NORMAL);
+        word(pack2(N0.slot, 0));
+        auto height = [&] {
+            Ref d = input(out, "Displacement", T::V, constant(T::V, 0, 0, 0));
+            Ref h = alloc(T::F);
+            op(K_SVM_VECTOR_MATH, K_VMATH_DOT_PRODUCT);
+            word(pack2(R(d), R(N0)));
+            word(pack2(R(constant(T::V, 0, 0, 0)), R(constant(T::F, 1.0f))));
+            word(pack2(h.slot, K_SVM_NONE));
+            return h;
+        };
+        Ref nb = bump(height, true, constant(T::F, 1.0f), constant(T::F, 1.0f), false, K_SVM_NONE, 0.1f);
+        op(K_SVM_SET_NORMAL);
+        word(pack2(nb.slot, 0));
+        if (both) {
+            op(K_SVM_LEAVE_BUMP_EVAL);
+            word(pack2(bump_state.slot, 0));
+        }
+        memo_.clear();
+        uv_memo_ = position_memo_ = tangent_memo_ = generated_memo_ = {SIZE_MAX, {}};
+    }
+    // Nothing linked to Surface: Cycles' shader has no surface closures and
+    // renders black (an empty closure tree here), e.g. once an EEVEE-only
+    // node that fed it is dropped (parse_graph).
     const ShaderLink* sl = g_.link_to(out.id, "Surface");
-    if (!sl)
-        throw CompileError("no surface shader");
-    const ShaderNode& s = node(sl->from);
+    const ShaderNode& s = node(sl ? sl->from : out.id);
     static const char* const kClosureNodes[] = {
         "ShaderNodeMixShader", "ShaderNodeAddShader", "ShaderNodeBsdfDiffuse", "ShaderNodeBsdfTranslucent",
         "ShaderNodeBsdfTransparent", "ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfRefraction", "ShaderNodeBsdfGlass",
         "ShaderNodeBsdfMetallic", "ShaderNodeBsdfToon", "ShaderNodeBsdfSheen", "ShaderNodeSubsurfaceScattering",
         "ShaderNodeBackground", "ShaderNodeHoldout", "ShaderNodeBsdfRayPortal", "ShaderNodeBsdfHairPrincipled",
         "ShaderNodeBsdfHair"};
-    bool tree = std::find_if(std::begin(kClosureNodes), std::end(kClosureNodes),
-                             [&](const char* t) { return s.type == t; }) != std::end(kClosureNodes);
+    bool tree = !sl || std::find_if(std::begin(kClosureNodes), std::end(kClosureNodes),
+                                    [&](const char* t) { return s.type == t; }) != std::end(kClosureNodes);
     if (tree) {
         // A closure tree (kernel/svm/closure.h): one weighted op per closure
         // node; the packed material holds bounds for features and lights.
         closure_mode_ = true;
-        closure_tree(s.id, constant(T::F, 1.0f), m);
+        if (sl)
+            closure_tree(s.id, constant(T::F, 1.0f), m);
         if (principled_id_ < 0) {
             m.base_color = float3{0, 0, 0};
             m.metallic = 0;
@@ -2237,6 +2673,7 @@ void Compiler::compile(Material& m)
         m.svm_light = emission_estimate_.x > 0.0f || emission_estimate_.y > 0.0f || emission_estimate_.z > 0.0f;
         m.alpha_mode = transparent ? AlphaMode::blend : AlphaMode::opaque;
         m.svm_alpha = transparent;
+        m.svm_holdout = holdout_;
         m.svm_closure = true;
     } else if (s.type == "ShaderNodeBsdfPrincipled") {
         node_principled(s, m);
@@ -2247,6 +2684,19 @@ void Compiler::compile(Material& m)
         // Other shader nodes fail in compile_node.
         node_emission(convert(output(s.id, sl->from_socket), T::C), constant(T::F, 1.0f), m);
     }
+    // AOV Output nodes after the shader (Cycles' NODE_AOV_START and the AOV-only nodes).
+    if (in_.aovs != nullptr)
+        for (int id : g_.aov_outputs) {
+            const ShaderNode& a = node(id);
+            const std::string name = a.props["aov_name"].str();
+            auto it = std::find_if(in_.aovs->begin(), in_.aovs->end(), [&](const auto& v) { return v.first == name; });
+            if (it == in_.aovs->end())
+                continue;
+            const uint32_t index = uint32_t(it - in_.aovs->begin());
+            Ref v = it->second ? input_c(a, "Color", 0, 0, 0) : input_f(a, "Value", 0);
+            op(K_SVM_AOV, index | (it->second ? K_SVM_AOV_COLOR : 0u));
+            word(pack2(R(v), 0));
+        }
     for (uint32_t w : {uint32_t(K_SVM_END), 0u, 0u, 0u, 0u}) // svm_run reads w1..w4 of every op
         word(w);
     std::vector<uint32_t> prog;
@@ -2331,6 +2781,32 @@ void Compiler::compile_volume(Material& m)
     m.svm_volume_varying = vol_varying_;
     if (features2_ != 0u)
         throw CompileError("a volume graph needs path state (Light Path, differentials or tracing)");
+}
+
+// ---- Displacement output (Cycles' SHADER_TYPE_DISPLACEMENT, scene/displace.cpp)
+
+void Compiler::compile_displacement(Material& m)
+{
+    const ShaderNode& out = node(g_.output);
+    Ref d = input(out, "Displacement", T::V, constant(T::V, 0, 0, 0));
+    m.svm_disp.clear();
+    m.disp_value = float3{0, 0, 0};
+    if (d.is_const) {
+        m.disp_value = float3{d.v[0], d.v[1], d.v[2]};
+        return;
+    }
+    if ((features2_ & K_FEAT2_TRACE) != 0u)
+        throw CompileError("the displacement reads Ambient Occlusion, Bevel or Raycast, which trace rays");
+    for (uint32_t w : {uint32_t(K_SVM_END), 0u, 0u, 0u, 0u}) // svm_run reads w1..w4 of every op
+        word(w);
+    std::vector<uint32_t> prog;
+    prog.reserve(1 + consts_.size() + code_.size());
+    prog.push_back(uint32_t(consts_.size()));
+    for (float f : consts_)
+        prog.push_back(fbits(f));
+    prog.insert(prog.end(), code_.begin(), code_.end());
+    m.svm_disp = std::move(prog);
+    m.svm_disp_slot = d.slot;
 }
 
 void Compiler::volume_tree(int id, Ref w)
@@ -2523,6 +2999,10 @@ static uint32_t principled_lobe_features(const Material& m)
 void Compiler::closure_node(const ShaderNode& n, Ref w, Material& m)
 {
     const std::string& t = n.type;
+    // Cycles' BsdfBaseNode::has_bump: the Normal input linked from anything but Geometry.
+    if (const ShaderLink* l = g_.link_to(n.id, "Normal"); l && (t.rfind("ShaderNodeBsdf", 0) == 0 || t == "ShaderNodeSubsurfaceScattering") &&
+                                                          node(l->from).type != "ShaderNodeNewGeometry")
+        m.has_bump = true;
     uint32_t wref = w.is_const && w.v[0] == 1.0f ? K_SVM_NONE : R(w);
     float wc = w.is_const ? std::max(w.v[0], 0.0f) : 1.0f; // weight bound for light estimates
     auto nref = [&]() { return linked(n, "Normal") ? R(input_v(n, "Normal", 0, 0, 0)) : K_SVM_NONE; };
@@ -2573,6 +3053,7 @@ void Compiler::closure_node(const ShaderNode& n, Ref w, Material& m)
         return;
     }
     if (t == "ShaderNodeHoldout") {
+        holdout_ = true;
         emit(K_CLN_HOLDOUT, 0, K_SVM_NONE, {});
         return;
     }
@@ -2675,8 +3156,7 @@ void Compiler::closure_node(const ShaderNode& n, Ref w, Material& m)
         return;
     }
     if (t == "ShaderNodeBsdfHairPrincipled") {
-        if (n.props["model"].str() == "HUANG")
-            throw CompileError("Principled Hair's Huang model is not supported yet (use Chiang)");
+        bool huang = n.props["model"].str() == "HUANG";
         extra_features_ |= K_FEAT_CL_EXTRA;
         features2_ |= K_FEAT2_HAIR;
         uint32_t param = enum_of<uint32_t>(n.props["parametrization"].str(),
@@ -2687,13 +3167,29 @@ void Compiler::closure_node(const ShaderNode& n, Ref w, Material& m)
         Ref col = param == K_HAIR_PARAM_ABSORPTION
                       ? input_v(n, "Absorption Coefficient", 0.245531f, 0.52f, 1.365f)
                       : input_c(n, "Color", 0.017513f, 0.005763f, 0.002059f);
-        uint32_t opt = param | (linked(n, "Random") ? K_HAIR_RANDOM_LINKED : 0u);
-        emit(K_CLN_HAIR, opt, K_SVM_NONE,
-             {R(col), R(input_f(n, "Roughness", 0.3f)), R(input_f(n, "Radial Roughness", 0.3f)),
-              R(input_f(n, "Coat", 0.0f)), R(input_f(n, "IOR", 1.55f)), R(input_f(n, "Offset", 0.034906585f)),
-              R(input_f(n, "Random Roughness", 0.0f)), R(input_f(n, "Random", 0.0f)),
-              R(input_f(n, "Melanin", 0.8f)), R(input_f(n, "Melanin Redness", 1.0f)),
-              R(input_c(n, "Tint", 1.0f, 1.0f, 1.0f)), R(input_f(n, "Random Color", 0.0f))});
+        uint32_t opt = param | (linked(n, "Random") ? K_HAIR_RANDOM_LINKED : 0u) | (huang ? K_HAIR_HUANG : 0u);
+        std::vector<uint32_t> refs{R(col), R(input_f(n, "Roughness", 0.3f)), R(input_f(n, "Radial Roughness", 0.3f)),
+                                   R(input_f(n, "Coat", 0.0f)), R(input_f(n, "IOR", 1.55f)),
+                                   R(input_f(n, "Offset", 0.034906585f)), R(input_f(n, "Random Roughness", 0.0f)),
+                                   R(input_f(n, "Random", 0.0f)), R(input_f(n, "Melanin", 0.8f)),
+                                   R(input_f(n, "Melanin Redness", 1.0f)), R(input_c(n, "Tint", 1.0f, 1.0f, 1.0f)),
+                                   R(input_f(n, "Random Color", 0.0f))};
+        if (huang) {
+            // Cycles' Huang model: the pixel's footprint picks the near or
+            // far field (sd->dP), and an elliptical cross-section can miss
+            // the hit (has_surface_transparent, Aspect Ratio not 1 or linked).
+            features2_ |= K_FEAT2_DIFF;
+            Ref ar = input_f(n, "Aspect Ratio", 0.85f);
+            if (linked(n, "Aspect Ratio") || !(ar.is_const && ar.v[0] == 1.0f))
+                transparent_ = true;
+            for (uint32_t x : {R(ar), R(input_f(n, "R lobe", 1.0f)), R(input_f(n, "TT lobe", 1.0f)),
+                               R(input_f(n, "TRT lobe", 1.0f))})
+                refs.push_back(x);
+        }
+        op(K_SVM_CLOSURE, K_CLN_HAIR | (opt << 8));
+        word(pack2(wref, K_SVM_NONE));
+        for (size_t i = 0; i < refs.size(); i += 2)
+            word(pack2(refs[i], refs[i + 1]));
         return;
     }
     if (t == "ShaderNodeBsdfHair") {
@@ -2830,6 +3326,11 @@ bool compile_svm_material(const ShaderGraph& g, const SvmCompileInputs& in, Scen
                           Material& out, std::string& why, bool world)
 {
     Material m = out;
+    // Cycles' material settings (blender/shader.cpp), surface and volume alike.
+    m.transparent_shadow = g.transparent_shadow;
+    m.bump_map_correction = g.bump_map_correction;
+    m.volume_cubic = g.volume_interpolation == "CUBIC";
+    m.volume_sampling = g.volume_sampling == "DISTANCE" ? 1 : g.volume_sampling == "EQUIANGULAR" ? 2 : 0;
     try {
         const ShaderNode* o = g.node(g.output);
         bool surface = o && g.link_to(o->id, "Surface");
@@ -2838,6 +3339,12 @@ bool compile_svm_material(const ShaderGraph& g, const SvmCompileInputs& in, Scen
             Compiler c(g, in, scene, images);
             c.set_background(world);
             c.compile(m);
+        }
+        if (m.displacement != Material::Displacement::bump) {
+            // True displacement: the Displacement output on its own, run on
+            // each vertex at load (scene/displace.cpp).
+            Compiler d(g, in, scene, images);
+            d.compile_displacement(m);
         }
         if (volume) {
             const ShaderNode* vn = g.node(g.link_to(o->id, "Volume")->from);
@@ -2850,6 +3357,33 @@ bool compile_svm_material(const ShaderGraph& g, const SvmCompileInputs& in, Scen
             m.has_volume = true;
             m.volume_only = !surface;
         }
+    } catch (const CompileError& e) {
+        why = e.what();
+        return false;
+    }
+    out = std::move(m);
+    return true;
+}
+
+bool compile_svm_world_volume(const ShaderGraph& g, const SvmCompileInputs& in, Scene& scene, GraphImages& images,
+                              Material& out, std::string& why)
+{
+    Material m = out;
+    m.volume_cubic = g.volume_interpolation == "CUBIC";
+    m.volume_sampling = g.volume_sampling == "DISTANCE" ? 1 : g.volume_sampling == "EQUIANGULAR" ? 2 : 0;
+    try {
+        const ShaderNode* o = g.node(g.output);
+        const ShaderLink* l = o ? g.link_to(o->id, "Volume") : nullptr;
+        if (!l)
+            return false;
+        const ShaderNode* vn = g.node(l->from);
+        if (!vn || !constant_principled_volume(g, *vn, in, m)) {
+            Compiler v(g, in, scene, images);
+            v.set_volume(true);
+            v.compile_volume(m);
+        }
+        m.has_volume = true;
+        m.volume_only = true;
     } catch (const CompileError& e) {
         why = e.what();
         return false;

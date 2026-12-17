@@ -9,7 +9,9 @@
 namespace parhelion {
 
 // Divides each pixel by its sample count. accum: rgb = sum, a = count.
-std::vector<kernel::float3> resolve(const std::vector<kernel::float4>& accum);
+// The image from the accumulation, times exposure (Cycles' Film > Exposure,
+// applied when its passes are read).
+std::vector<kernel::float3> resolve(const std::vector<kernel::float4>& accum, float exposure = 1.0f);
 
 // 8-bit sRGB PNG via ImageIO. `exposure` scales linear radiance first.
 bool write_png(const std::string& path, const std::vector<kernel::float3>& rgb, unsigned width,

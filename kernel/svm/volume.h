@@ -21,9 +21,9 @@ K_INLINE uint svm_volume_len(uint kind)
     return kind == K_VCL_PRINCIPLED ? 7u : kind == K_VCL_ATTR ? 2u : kind == K_VCL_SCATTER || kind == K_VCL_COEFFICIENTS ? 4u : 3u;
 }
 
-K_INLINE float svm_volume_grid(KernelScene sc, uint gi, float3 p)
+K_INLINE float svm_volume_grid(KernelScene sc, uint gi, Surface s)
 {
-    return gi == K_SVM_NONE ? 0.0f : grid_sample(sc, gi, p);
+    return gi == K_SVM_NONE ? 0.0f : grid_sample(sc, gi, s.p, (s.mflags & K_MATF_VOL_CUBIC) != 0u);
 }
 
 // Principled Volume blackbody emission (Stefan-Boltzmann, Cycles'
@@ -39,12 +39,32 @@ K_INLINE float3 svm_volume_blackbody(float T, float blackbody)
 // The same with the temperature scaled by grid gi at p. Cycles reads volume
 // grids with one stochastic trilinear tap (kernel_image_interp_3d,
 // stochastic): its emission is on average the emission of the 8 voxels
-// around p with trilinear weights, which this computes exactly.
-K_INLINE float3 svm_volume_blackbody_grid(KernelScene sc, uint gi, float3 p, float temp, float blackbody)
+// around p with trilinear weights, which this computes exactly. Cubic
+// (K_MATF_VOL_CUBIC): one stochastic tricubic tap, the 64 voxels around p
+// with B-spline weights.
+K_INLINE float3 svm_volume_blackbody_grid(KernelScene sc, uint gi, float3 p, float temp, float blackbody, bool cubic)
 {
     KGrid g = sc.grids[gi];
-    float3 q = make_float3(dot(g.to_index[0].xyz, p) + g.to_index[0].w, dot(g.to_index[1].xyz, p) + g.to_index[1].w,
-                           dot(g.to_index[2].xyz, p) + g.to_index[2].w);
+    float3 q = grid_index(g, p);
+    if (cubic) {
+        float fx = floor(q.x), fy = floor(q.y), fz = floor(q.z);
+        float wx[4], wy[4], wz[4];
+        grid_cubic_weights(q.x - fx, wx);
+        grid_cubic_weights(q.y - fy, wy);
+        grid_cubic_weights(q.z - fz, wz);
+        int x = int(fx) - 1, y = int(fy) - 1, z = int(fz) - 1;
+        float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+        for (int k = 0; k < 4; k++)
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) {
+                    float w = wx[i] * wy[j] * wz[k];
+                    if (w <= 0.0f)
+                        continue;
+                    float T = max(temp * max(grid_value(sc, g, x + i, y + j, z + k), 0.0f), 0.0f);
+                    sum += svm_volume_blackbody(T, blackbody) * w;
+                }
+        return sum;
+    }
     float fx = floor(q.x), fy = floor(q.y), fz = floor(q.z);
     float tx = q.x - fx, ty = q.y - fy, tz = q.z - fz;
     int x = int(fx), y = int(fy), z = int(fz);
@@ -71,7 +91,7 @@ K_INLINE uint svm_volume(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* st
     if (kind == K_VCL_ATTR) {
         // Attribute of a medium: a grid by name (missing: K_SVM_NONE, zero).
         // Output: 0 colour, 1 vector, 2 factor, 3 alpha (1 where found).
-        float v = svm_volume_grid(sc, svm_lo(w1), s.p);
+        float v = svm_volume_grid(sc, svm_lo(w1), s);
         if (phase == 3u)
             svm_store(stack, svm_hi(w1), svm_lo(w1) == K_SVM_NONE ? 0.0f : 1.0f);
         else if (phase == 2u)
@@ -116,7 +136,7 @@ K_INLINE uint svm_volume(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* st
         uint w3 = pr.p[pc + 3u], w4 = pr.p[pc + 4u], w5 = pr.p[pc + 5u], w6 = pr.p[pc + 6u];
         float density = mix_w * max(svm_load(pr, stack, svm_lo(w2)), 0.0f);
         if (density > 0.0f && svm_lo(w6) != K_SVM_NONE)
-            density = max(density * svm_volume_grid(sc, svm_lo(w6), s.p), 0.0f);
+            density = max(density * svm_volume_grid(sc, svm_lo(w6), s), 0.0f);
         if (density > 0.0f) {
             vol_push_phase(r.v, a * density, K_PHASE_HG,
                            make_float4(phase_clamp_g(svm_load(pr, stack, svm_hi(w2))), 0.0f, 0.0f, 0.0f));
@@ -133,7 +153,7 @@ K_INLINE uint svm_volume(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* st
             r.v.se += svm_load3(pr, stack, svm_lo(w4)) * (emission * mix_w);
         if (blackbody > 0.0f) {
             float T = svm_load(pr, stack, svm_hi(w5));
-            float3 bb = svm_hi(w6) != K_SVM_NONE ? svm_volume_blackbody_grid(sc, svm_hi(w6), s.p, T, blackbody)
+            float3 bb = svm_hi(w6) != K_SVM_NONE ? svm_volume_blackbody_grid(sc, svm_hi(w6), s.p, T, blackbody, (s.mflags & K_MATF_VOL_CUBIC) != 0u)
                                                  : svm_volume_blackbody(max(T, 0.0f), blackbody);
             r.v.se += svm_load3(pr, stack, svm_lo(w5)) * bb * mix_w;
         }

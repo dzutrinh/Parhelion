@@ -150,7 +150,12 @@ K_INLINE bool lamp_ray_disk(float3 o, float3 d, float tmin, float tmax, float3 c
 
 K_INLINE float lamp_spot_atten(KLight l, float3 from_light)
 {
-    float c = dot(normalize(from_light), l.e1.xyz) - l.e1.w;
+    // Cycles' spot_light_to_local and spot_light_attenuation: the cosine in
+    // the light's scaled frame (e2.z = (|Z| / |X|)^2).
+    float c = dot(normalize(from_light), l.e1.xyz);
+    if (l.e2.z != 1.0f)
+        c /= sqrt(max(c * c + (1.0f - c * c) * l.e2.z, 1e-30f));
+    c -= l.e2.w;
     return l.e2.x > 0.0f ? lamp_smoothstep01(c / l.e2.x) : (c > 0.0f ? 1.0f : 0.0f);
 }
 

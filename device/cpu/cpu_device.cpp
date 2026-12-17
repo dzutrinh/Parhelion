@@ -27,11 +27,37 @@ public:
     {
     }
 
-    std::string name() const override { return "CPU (" + std::to_string(threads_) + " threads)"; }
+    std::string name() const override
+    {
+        return "CPU (" + std::to_string(threads_) + " threads, " + CpuBvh::backend() + ")";
+    }
 
     void set_scene(const PackedScene& scene) override
     {
         scene_ = scene;
+        // Object motion blur is Metal's: here moving instances stay at the
+        // shutter's centre (their KInstance transform), as the BVH has them.
+        // Deforming meshes likewise stay at their centre positions.
+        if ((scene_.features2 & K_FEAT2_MOTION) != 0u) {
+            size_t moving = 0, deforming = 0;
+            for (kernel::KInstance& ki : scene_.instances)
+                if ((ki.pad2 & K_VIS_MOTION) != 0u) {
+                    ki.pad2 &= ~K_VIS_MOTION;
+                    moving++;
+                }
+            for (kernel::KMesh& km : scene_.meshes)
+                if ((km.flags & K_MESH_MOTION) != 0u) {
+                    km.flags &= ~K_MESH_MOTION;
+                    deforming++;
+                }
+            if (moving)
+                std::fprintf(stderr, "cpu device: object motion blur is not supported; %zu moving object(s) are "
+                                     "rendered at the shutter's centre\n", moving);
+            if (deforming)
+                std::fprintf(stderr, "cpu device: deformation motion blur is not supported; %zu deforming mesh(es) "
+                                     "are rendered at the shutter's centre\n", deforming);
+            scene_.features2 &= ~K_FEAT2_MOTION;
+        }
         bvh_.build(scene_);
 #define K_POINT_AT(T, name) ks_.name = data_or_null(scene_.name);
         K_SCENE_ARRAYS(K_POINT_AT)
@@ -56,7 +82,7 @@ public:
         kp.cam = cam;
         kp.width = settings_.width;
         kp.height = settings_.height;
-        kp.sample_offset = samples_;
+        kp.sample_offset = settings_.sample_subset_offset + samples_;
         kp.num_samples = num_samples;
         kp.max_bounces = settings_.max_bounces;
         kp.max_transparent_bounces = settings_.max_transparent_bounces;
@@ -64,6 +90,21 @@ public:
         kp.seed = settings_.seed;
         fill_caustics_params(settings_, kp);
         fill_sampler_params(settings_, kp);
+        // Combined only here: no alpha, so the background stays.
+        if (settings_.film_transparent && !warned_alpha_) {
+            std::fprintf(stderr, "cpu device: Film > Transparent is not supported (no alpha); the background is rendered\n");
+            warned_alpha_ = true;
+        }
+        if (has_extended_passes(settings_) && !warned_passes_) {
+            std::fprintf(stderr, "cpu device: render passes other than Combined are not supported; they are not written\n");
+            warned_passes_ = true;
+        }
+        if ((settings_.passes & K_PASS_CATCHER) != 0u && !warned_catcher_) {
+            std::fprintf(stderr, "cpu device: shadow catchers are not supported; they render as ordinary objects\n");
+            warned_catcher_ = true;
+        }
+        kp.film_transparent = 0u;
+        kp.transparent_roughness_sq = -1.0f;
         fill_lens_params(settings_, kp);
         fill_filter_params(settings_, kp);
         fill_bounce_params(settings_, kp);
@@ -100,6 +141,10 @@ public:
     void read_accum(std::vector<kernel::float4>& out) override { out = accum_; }
 
 private:
+    bool warned_alpha_ = false;
+    bool warned_catcher_ = false;
+    bool warned_passes_ = false;
+
     unsigned threads_;
     RenderSettings settings_;
     PackedScene scene_;

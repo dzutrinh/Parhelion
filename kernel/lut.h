@@ -44,7 +44,9 @@ K_NAMESPACE_BEGIN
 #define K_LUT_SHEEN_LTC 21024
 #define K_LUT_FILTER 24096 // pixel filter importance table (Cycles' filter_table), set by the device
 #define K_LUT_FILTER_SIZE 1024
-#define K_LUT_SIZE 25120
+#define K_LUT_SHUTTER 25120 // shutter curve's inverted CDF (Cycles' shutter_table), set from the camera
+#define K_LUT_SHUTTER_SIZE 256
+#define K_LUT_SIZE 25376
 
 K_INLINE float lut_read(const K_GLOBAL float* t, float x, int offset, int size)
 {
