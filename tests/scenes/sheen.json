@@ -42,7 +42,7 @@
   },
   "seed": 0,
   "materials": "Principled BSDF, GGX, sheen",
-  "blender_version": "5.2.3 LTS",
+  "blender_version": "5.3.1",
   "layout": {
     "grid": "1 row x 6 UV spheres, radius 0.4, spacing 1.0, centred; camera at (0,0,9) looking -Z"
   },
@@ -1051,7 +1051,7 @@
   },
   "graphs": {
     "format": 1,
-    "blender_version": "5.2.3 LTS",
+    "blender_version": "5.3.1",
     "materials": {
       "R1C1_sheen_r0.10": {
         "use_nodes": true,
@@ -1066,6 +1066,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1080,23 +1082,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1144,6 +1129,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1176,17 +1163,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C2_sheen_r0.30": {
@@ -1202,6 +1206,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1216,23 +1222,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1280,6 +1269,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1312,17 +1303,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C3_sheen_r0.50": {
@@ -1338,6 +1346,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1352,23 +1362,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1416,6 +1409,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1448,17 +1443,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C4_sheen_r0.80": {
@@ -1474,6 +1486,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1488,23 +1502,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1552,6 +1549,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1584,17 +1583,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C5_sheen_tint": {
@@ -1610,6 +1626,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1624,23 +1642,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1688,6 +1689,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1720,17 +1723,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C6_sheen_half_coat": {
@@ -1746,6 +1766,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1760,23 +1782,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1824,6 +1829,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 1.0,
                 "Coat Roughness": 0.10000000149011612,
                 "Coat IOR": 1.5,
@@ -1856,19 +1863,252 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       }
+    },
+    "objects": {
+      "Sphere_R1C1_sheen_r0.10": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.8732204034163664,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
+      },
+      "Sphere_R1C2_sheen_r0.30": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.976435784477842,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
+      },
+      "Sphere_R1C3_sheen_r0.50": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.1728706071555779,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
+      },
+      "Sphere_R1C4_sheen_r0.80": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.6058818613192722,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
+      },
+      "Sphere_R1C5_sheen_tint": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.6315750842056179,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
+      },
+      "Sphere_R1C6_sheen_half_coat": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.8380928597967356,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
+      },
+      "Camera": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "pass_index": 0,
+        "random": 0.9627795966721092,
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -1.3435885648505064e-07,
+          -1.0000001192092896,
+          -9.0,
+          0.0,
+          1.0000001192092896,
+          -1.3435885648505064e-07,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
+      }
+    },
+    "scene_time": {
+      "frame": 1.0,
+      "seconds": 0.041666666666666664
     },
     "world": {
       "use_nodes": true,
@@ -1888,35 +2128,17 @@
         "volume_step_size": 1.0,
         "use_shadows": true
       },
+      "cycles_visibility": {
+        "camera": true,
+        "diffuse": true,
+        "glossy": true,
+        "transmission": true,
+        "scatter": true
+      },
       "graph": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputWorld",
-            "name": "World Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
-            "type": "ShaderNodeBackground",
-            "name": "Background",
-            "props": {},
-            "inputs": {
-              "Color": [
-                0.05000000074505806,
-                0.05000000074505806,
-                0.05000000074505806,
-                1.0
-              ],
-              "Strength": 1.0
-            }
-          },
-          {
-            "id": 2,
             "type": "ShaderNodeTexEnvironment",
             "name": "Environment Texture",
             "props": {
@@ -1925,11 +2147,6 @@
                 "source": "FILE",
                 "colorspace": "Linear Rec.709",
                 "alpha_mode": "PREMUL",
-                "size": [
-                  1024,
-                  512
-                ],
-                "file_format": "OPEN_EXR",
                 "packed": false,
                 "file": "forest.exr"
               },
@@ -2002,11 +2219,36 @@
                 0.0
               ]
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeBackground",
+            "name": "Background",
+            "props": {},
+            "inputs": {
+              "Color": [
+                0.05000000074505806,
+                0.05000000074505806,
+                0.05000000074505806,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          },
+          {
+            "id": 2,
+            "type": "ShaderNodeOutputWorld",
+            "name": "World Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            2,
+            0,
             "Color",
             1,
             "Color"
@@ -2014,20 +2256,21 @@
           [
             1,
             "Background",
-            0,
+            2,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 2
       }
-    }
+    },
+    "light_objects": []
   },
-  "render_time_s": 6.54,
+  "render_time_s": 2.46,
   "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
   "mean_rgb": [
-    0.23316139154640494,
-    0.24386962538549825,
-    0.1956204631774292
+    0.23316070806001182,
+    0.24386952151106356,
+    0.19562020525160573
   ],
   "cycles_settings": {
     "engine": "CYCLES",

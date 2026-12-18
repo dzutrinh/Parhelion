@@ -1,4 +1,4 @@
-"""The viewport (docs/PLAN.md 3.14 step 4): a render session per 3D view in Rendered shading.
+"""The viewport: a render session per 3D view in Rendered shading.
 
 ViewportSession owns a server of its own (a final render can run beside it) and a worker
 thread that renders whatever the main thread asked for last:
@@ -12,7 +12,7 @@ The main thread never waits for the server: post() records the newest state and 
 render in flight, and the worker applies it and starts the next render. view_draw shows the
 newest film (the server's shared-memory file, mapped here by FilmView).
 
-No bpy here, so tools/viewport_test.py drives a session without a 3D view.
+No bpy here, so viewport_test.py drives a session without a 3D view.
 """
 
 import mmap
@@ -23,7 +23,7 @@ import time
 
 from .server import HEADER, HEADER_SIZE, Server, ServerDied, ServerError
 
-# PARHELION_VIEWPORT_STATS=1: timings on stdout (the owner's GUI check, docs/PLAN.md 3.14 step 4).
+# PARHELION_VIEWPORT_STATS=1: timings on stdout (the owner's GUI check).
 STATS = os.environ.get("PARHELION_VIEWPORT_STATS") == "1"
 
 

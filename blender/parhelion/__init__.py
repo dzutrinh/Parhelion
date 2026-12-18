@@ -1,15 +1,15 @@
-"""Parhelion for Blender (docs/PLAN.md 3.14, M6): a render engine that drives the Parhelion
-renderer, a separate process (D21), with Cycles' own settings and panels (D23).
+"""Parhelion for Blender: a render engine that drives the Parhelion
+renderer, a separate process, with Cycles' own settings and panels.
 
 Modules: export.py and scene_export.py (the scene from an evaluated depsgraph), graphs.py
 (shader node graphs), server.py (the render server's client), engine.py (the engine),
-sky_bake.py (a headless helper). tools/blend_to_parhelion.py uses the exporter without
+sky_bake.py (a headless helper). blender/parhelion/blend_export.py uses the exporter without
 registering anything.
 """
 
 try:
     import bpy
-except ImportError:   # server.py is used outside Blender too (tools/server_test.py)
+except ImportError:   # server.py is used outside Blender too (server_test.py)
     bpy = None
 
 _patched = []   # panel classes that had "PARHELION" added to COMPAT_ENGINES

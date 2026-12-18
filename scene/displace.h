@@ -1,6 +1,6 @@
 // True displacement (Cycles' Displacement Only and Displacement and Bump):
 // a port of Cycles' GeometryManager::displace (scene/mesh_displace.cpp,
-// Blender Foundation, Apache-2.0; D17).
+// Blender Foundation, Apache-2.0).
 
 #pragma once
 

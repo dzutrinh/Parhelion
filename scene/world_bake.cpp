@@ -93,7 +93,8 @@ float world_volume_majorant(PackedScene& ps, uint32_t mat)
     kernel::KMaterial m = ps.materials[mat];
     kernel::KernelScene ks = host_scene(ps);
     kernel::VolClosure c = kernel::svm_eval_volume(ks, m, mat, kernel::float3{0.0f, 0.0f, 0.0f},
-                                                   kernel::float3{0.0f, 0.0f, -1.0f});
+                                                   kernel::float3{0.0f, 0.0f, -1.0f}, kernel::Camera{},
+                                                   kernel::svm_path_none());
     auto finite_max = [](kernel::float3 v) {
         float x = std::max({v.x, v.y, v.z, 0.0f});
         return std::isfinite(x) ? x : 0.0f;
@@ -206,7 +207,8 @@ float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint
                     float3 f{float(x) / n, float(y) / n, float(z) / n};
                     float3 p = lo + (hi - lo) * f;
                     kernel::VolClosure c = kernel::svm_eval_volume(ks, m, mat, kernel::float3{p.x, p.y, p.z},
-                                                                   kernel::float3{0.0f, 0.0f, -1.0f});
+                                                                   kernel::float3{0.0f, 0.0f, -1.0f}, kernel::Camera{},
+                                                   kernel::svm_path_none());
                     float st = std::max({c.st.x, c.st.y, c.st.z});
                     float se = std::max({c.se.x, c.se.y, c.se.z});
                     st = std::isfinite(st) ? std::max(st, 0.0f) : 0.0f;
@@ -301,7 +303,8 @@ float volume_majorant_grid(PackedScene& ps, uint32_t mat, const std::vector<uint
                         if (simd::any(p + ext < lo) || simd::any(p - ext > hi))
                             continue;
                         kernel::VolClosure c = kernel::svm_eval_volume(ks, m_voxel, mat, kernel::float3{p.x, p.y, p.z},
-                                                                       kernel::float3{0.0f, 0.0f, -1.0f});
+                                                                       kernel::float3{0.0f, 0.0f, -1.0f}, kernel::Camera{},
+                                                   kernel::svm_path_none());
                         float st = std::max({c.st.x, c.st.y, c.st.z});
                         float se = std::max({c.se.x, c.se.y, c.se.z});
                         st = std::isfinite(st) ? std::max(st, 0.0f) : 0.0f;

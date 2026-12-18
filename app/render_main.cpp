@@ -7,7 +7,7 @@
 // --json PATH writes a report of each render (settings, timings, samples,
 // GPU errors, outputs) as one JSON object; "-" writes it to standard output
 // and sends the usual text to standard error. Batch mode reports
-// {"jobs": [...], "failed": N, ...}. tools/analysis.py reads it.
+// {"jobs": [...], "failed": N, ...}. analysis.py reads it.
 //
 // Batch mode renders each manifest (.json) or glTF file in turn on one
 // device, writing dir/<name>.exr (and dir/<name>.png with --png). Options
@@ -49,7 +49,7 @@ static void usage()
                  "              [--view agx|standard] [--exposure x] [--agx-lut file.cube]\n"
                  "              [--distribution ggx|multiggx] [--integrator auto|wavefront|mega]\n"
                  "              [--passes depth,position,normal,denoise|all]\n"
-                 "              [--adaptive-threshold X] [--adaptive-min-samples N] [--light-tree]\n"
+                 "              [--adaptive-threshold X] [--adaptive-min-samples N] [--[no-]light-tree]\n"
                  "              [--denoiser oidn[:path]|metalfx|plugin:lib.dylib|cmd:command]\n"
                  "              [--json report.json|-]\n"
                  "       parhelion --batch a.json b.glb ... --out-dir dir [--png] [options]\n"

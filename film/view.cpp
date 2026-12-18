@@ -119,7 +119,17 @@ kernel::DisplayParams ViewTransform::params(uint32_t width, uint32_t height) con
     simd_float3x3 xyz_to_e = simd_matrix_from_rows(simd_make_float3(1.5250528f, -0.3159135f, -0.1226583f),
                                                    simd_make_float3(-0.5091526f, 1.3333274f, 0.1382844f),
                                                    simd_make_float3(0.0957153f, 0.0508974f, 0.7879558f));
-    simd_float3x3 m = simd_mul(xyz_to_e, simd_inverse(xyz_to_709));
+    // The working space to Rec.709 first (the inverse of its rec709_to_rgb).
+    float w2r[3][3];
+    mat3_inverse(working_space_matrices(working_space).rec709_to_rgb, w2r);
+    simd_float3x3 ws_to_709 = simd_matrix_from_rows(simd_make_float3(w2r[0][0], w2r[0][1], w2r[0][2]),
+                                                    simd_make_float3(w2r[1][0], w2r[1][1], w2r[1][2]),
+                                                    simd_make_float3(w2r[2][0], w2r[2][1], w2r[2][2]));
+    simd_float3x3 m = simd_mul(simd_mul(xyz_to_e, simd_inverse(xyz_to_709)), ws_to_709);
+    if (dp.view != K_VIEW_AGX && working_space != WorkingSpace::Rec709) {
+        m = ws_to_709; // the other views take Rec.709 (K_DISPLAY_IN_MATRIX)
+        dp.edr |= K_DISPLAY_IN_MATRIX;
+    }
     for (int r = 0; r < 3; r++)
         dp.agx_in[r] = kernel::float4{m.columns[0][r], m.columns[1][r], m.columns[2][r], 0.0f};
     return dp;
@@ -129,7 +139,7 @@ std::vector<kernel::float3> ViewTransform::apply(const std::vector<kernel::float
                                                  uint32_t height) const
 {
     kernel::DisplayParams dp = params(width, height);
-    dp.edr = 0;
+    dp.edr &= ~1u;
     std::vector<kernel::float3> out(rgb.size());
     for (size_t i = 0; i < rgb.size(); i++)
         out[i] = kernel::view_transform(dp, lut.data(), rgb[i]);

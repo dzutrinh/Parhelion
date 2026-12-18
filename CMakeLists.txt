@@ -81,7 +81,7 @@ add_library(parhelion_core STATIC
   app/blend.cpp
   ${KERNEL_INC}
   ${KERNEL_MOTION_INC})
-target_compile_definitions(parhelion_core PRIVATE PARHELION_TOOLS_DIR="${CMAKE_SOURCE_DIR}/tools")
+target_compile_definitions(parhelion_core PRIVATE PARHELION_ADDON_DIR="${CMAKE_SOURCE_DIR}/blender/parhelion")
 target_include_directories(parhelion_core
   PUBLIC  ${CMAKE_SOURCE_DIR}
   PRIVATE ${CMAKE_BINARY_DIR}/generated)
@@ -158,21 +158,26 @@ if(PARHELION_VIEWER)
   endif()
 endif()
 
-# ---- Tools ----------------------------------------------------------------
-add_executable(parhelion-probe tools/probe.mm)
-target_link_libraries(parhelion-probe PRIVATE
-  "-framework Metal" "-framework Foundation" "-framework MetalFX")
-
 add_executable(parhelion-denoise app/denoise_main.cpp)
 target_link_libraries(parhelion-denoise PRIVATE parhelion_core)
-add_executable(parhelion-diff tools/exrdiff.cpp)
-target_link_libraries(parhelion-diff PRIVATE parhelion_core)
 
+# ---- Development tools and tests --------------------------------------------
+# The development tools (device probe, image diff, table generator) and the test
+# suite's scripts are kept outside this repository; PARHELION_TOOLS_DIR names
+# their folder. Without it only the renderer, viewer, denoiser and add-on build.
+set(PARHELION_TOOLS_DIR "" CACHE PATH "Folder of Parhelion's development tools (builds them and the tests)")
+if(NOT PARHELION_TOOLS_DIR)
+  return()
+endif()
+add_executable(parhelion-probe ${PARHELION_TOOLS_DIR}/probe.mm)
+target_link_libraries(parhelion-probe PRIVATE
+  "-framework Metal" "-framework Foundation" "-framework MetalFX")
+add_executable(parhelion-diff ${PARHELION_TOOLS_DIR}/exrdiff.cpp)
+target_link_libraries(parhelion-diff PRIVATE parhelion_core)
 # Regenerates scene/bsdf_tables.inc (run by hand; the output is checked in).
-add_executable(parhelion-tables tools/precompute_tables.cpp)
+add_executable(parhelion-tables ${PARHELION_TOOLS_DIR}/precompute_tables.cpp)
 target_include_directories(parhelion-tables PRIVATE ${CMAKE_SOURCE_DIR})
 
-# ---- Tests ----------------------------------------------------------------
 enable_testing()
 set(SCENES ${CMAKE_SOURCE_DIR}/tests/scenes)
 
@@ -181,7 +186,7 @@ target_link_libraries(test_cpu_vs_gpu PRIVATE parhelion_core)
 add_test(NAME cpu_vs_gpu COMMAND test_cpu_vs_gpu ${SCENES})
 
 # --json reports (app/json_writer.h) and the analysis tool's estimators
-# (tools/analysis.py selftest, with Blender's Python for numpy).
+# (analysis.py selftest, with Blender's Python for numpy).
 add_test(NAME json_reports
   COMMAND ${CMAKE_COMMAND}
     -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
@@ -190,7 +195,7 @@ add_test(NAME json_reports
 file(GLOB BLENDER_PYTHON /Applications/Blender.app/Contents/Resources/*/python/bin/python3.*)
 if(BLENDER_PYTHON)
   list(GET BLENDER_PYTHON 0 BLENDER_PYTHON)
-  add_test(NAME analysis_selftest COMMAND ${BLENDER_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/analysis.py selftest)
+  add_test(NAME analysis_selftest COMMAND ${BLENDER_PYTHON} -I ${PARHELION_TOOLS_DIR}/analysis.py selftest)
   # The render server: a glTF manifest, and a .blend
   # through the direct export (step 1).
   foreach(case "cornell|--manifest|${SCENES}/cornell.json|--spp|64|--resolution-percentage|25"
@@ -200,14 +205,14 @@ if(BLENDER_PYTHON)
     string(REPLACE ";" "|" scene_args "${parts}")
     add_test(NAME server_${name}
              COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DPYTHON=${BLENDER_PYTHON}
-                     -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DNAME=${name} "-DSCENE_ARGS=${scene_args}"
+                     -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DTOOLS_DIR=${PARHELION_TOOLS_DIR} -DNAME=${name} "-DSCENE_ARGS=${scene_args}"
                      -P ${CMAKE_SOURCE_DIR}/cmake/server_test.cmake)
   endforeach()
 endif()
 
-# Cycles references (tests/scenes, built by tools/make_reference_scenes.py).
+# Cycles references (tests/scenes, built by make_reference_scenes.py).
 # The tests render at half size against
-# <scene>_cycles_half.exr (tools/make_test_references.py, rerun after a
+# <scene>_cycles_half.exr (make_test_references.py, rerun after a
 # reference changes); the full-size references stay for the benchmarks.
 # `dense` is noisy per sample (caustics through glass in a closed room), so
 # its block threshold follows its own noise floor.
@@ -264,7 +269,7 @@ foreach(scene cornell hdri_spheres material_grid textures lights dense advanced 
       -P ${CMAKE_SOURCE_DIR}/cmake/cycles_test.cmake)
 endforeach()
 
-# Third-party demo scenes (tools/make_demo_scenes.py).
+# Third-party demo scenes (make_demo_scenes.py).
 # bmw27 and classroom are converted but wait for the shader nodes of M5 steps 4-8.
 # .blend input through headless Blender (app/blend.h): the exported scene must
 # match the same scene's Cycles reference. nodes_sky, nodes_sky_ms, nodes_world:
@@ -276,7 +281,14 @@ foreach(scene hdri_spheres caustics_clamp nodes_sky nodes_sky_ms nodes_world)
                    -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
 endforeach()
 
-# The Next Week's final scene as the book has it (tools/make_reference_scenes.py
+# One Weekend's final scene as the book has it (rtiow_cover_dof): 1200 x 675 with the
+# book's defocus blur.
+add_test(NAME blend_rtiow_cover_dof
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=rtiow_cover_dof -DMAX_BLOCK=0.01
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+
+# The Next Week's final scene as the book has it (make_reference_scenes.py
 # rtnw_final_motion): the moving orange sphere under a 1-frame shutter and the
 # global mist; slow (4096 spp of volumes).
 add_test(NAME blend_rtnw_final_motion
@@ -312,7 +324,7 @@ add_test(NAME blend_dof_blades
                  -DSCENES=${SCENES} -DSCENE=dof_blades -DMAX_BLOCK=0.005
                  -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
 
-# Scenes that exist only as .blend files (tools/make_blend_tests.py): each
+# Scenes that exist only as .blend files (make_blend_tests.py): each
 # panoramic projection (kernel/camera.h), a panorama's depth of field with an
 # anamorphic polygon aperture, orthographic cameras (sensor fits, depth of
 # field, Window coordinates), the clip planes of each kind of camera, area
@@ -331,9 +343,9 @@ foreach(scene pano_equirect pano_equidistant pano_equisolid pano_polynomial pano
               cam_shift cam_shift_ortho cam_pixel_aspect dof_bone motion motion_rolling
               particle_hair ca1_lights terminator film_world simplify film_alpha ray_visibility
               motion_object motion_deform motion_curves motion_particle_hair generated_orco points motion_points motion_points_deform subdivision_adaptive displacement vector_displacement hair_huang hair_huang_ribbons eevee_nodes image_sources node_inlining material_settings attribute_types
-              volume_objects shadow_catcher shadow_catcher_alpha
-              dispersion instancer_info texture_mapping image_tiles image_colorspaces emission_sampling world_volume world_volume_graph
-              light_linking shadow_linking fast_gi fast_gi_add world_override environment_off
+              volume_objects volume_data shadow_catcher shadow_catcher_alpha
+              dispersion instancer_info texture_mapping image_tiles image_colorspaces working_space_acescg working_space_rec2020 emission_sampling world_volume world_volume_graph
+              light_linking light_linking_tree shadow_linking fast_gi fast_gi_add world_override environment_off
               camera_motion_steps camera_motion_off velocity_blur curve_attributes
               particle_hair_attributes mesh_attribute_domains tangent_uvmaps smoke_domain)
   set(alpha_arg)
@@ -348,6 +360,10 @@ foreach(scene pano_equirect pano_equidistant pano_equisolid pano_polynomial pano
     set(max_block 0.025)
     set(max_mean 0.005)
   endif()
+  if(scene STREQUAL "working_space_acescg" OR scene STREQUAL "working_space_rec2020")
+    # Noise-limited: two Parhelion seeds differ by 1.2% block (18-Dec-26); 0.09% mean from Cycles.
+    set(max_block 0.012)
+  endif()
   if(scene STREQUAL "world_volume" OR scene STREQUAL "world_volume_graph")
     # Noise-limited: two Parhelion seeds differ by 0.56%/0.72% block (15-Dec-26); the graph
     # medium's mean is 0.2-0.3% off Cycles.
@@ -359,7 +375,7 @@ foreach(scene pano_equirect pano_equidistant pano_equisolid pano_polynomial pano
                    -DSCENES=${SCENES} -DSCENE=${scene} -DMAX_BLOCK=${max_block} -DMAX_MEAN=${max_mean} ${alpha_arg}
                    -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
 endforeach()
-# Render passes (CA3, tools/make_blend_tests.py passes): each pass against Cycles' multilayer EXR,
+# Render passes (CA3, make_blend_tests.py passes): each pass against Cycles' multilayer EXR,
 # "layer|max_mean|max_block" ("abs:X": mean absolute difference, for data passes and the
 # noisiest light passes; Cryptomatte: the fraction of pixels whose first id differs). Measured
 # 16-Dec-26 (Parhelion vs Cycles; seed-to-seed in brackets): Glossy Direct 3.0% mean [7.2%],
@@ -408,11 +424,45 @@ add_test(NAME blend_passes_motion
 # Shadow caustics (MNEE, kernel/mnee.h; CA5): a smooth and a rough glass sphere casting onto
 # a receiver floor from a caustic point and area light. Without MNEE the image is 9.7% (mean)
 # and 65% (blocks) from Cycles; with it 0.63% / 2.95%, inside Cycles' own seed spread
-# (0.29% / 3.7%; Parhelion's seed 7: 0.46% / 3.1%) (16-Dec-26).
+# (0.29% / 3.7%; Parhelion's seed 7: 0.46% / 3.1%) (16-Dec-26). The MNEE tests compare
+# 32 px blocks: over seeds 0-4 the three scenes reach 1.14% (mean) and 2.9% (32 px blocks;
+# 5.5% in 16 px blocks), so these bounds hold for any seed (18-Dec-26).
 add_test(NAME blend_mnee
          COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
-                 -DSCENES=${SCENES} -DSCENE=mnee -DMAX_MEAN=0.01 -DMAX_BLOCK=0.045
+                 -DSCENES=${SCENES} -DSCENE=mnee -DMAX_MEAN=0.015 -DMAX_BLOCK=0.04 -DBLOCK=32
                  -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# With a plane above the floor, under every caster, hidden from camera, shadow and
+# transmission rays: the walks pass it (Cycles traces them with PATH_RAY_VISIBILITY_TRANSMIT).
+# Walks that stop at it: 6.5% (mean) from Cycles (18-Dec-26).
+add_test(NAME blend_mnee_hidden
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=mnee_hidden -DMAX_MEAN=0.015 -DMAX_BLOCK=0.04 -DBLOCK=32
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# The same with the rough sphere's glass dispersive: the caster's IOR at the path's
+# wavelength, the caustic weighted as a spectral path.
+add_test(NAME blend_mnee_dispersion
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=mnee_dispersion -DMAX_MEAN=0.015 -DMAX_BLOCK=0.04 -DBLOCK=32
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# Gaussian splats (kernel/gsplat.h): a cloud under the default splat shader (spherical
+# harmonics) and a transformed one shading "radiance" diffusely, shadows on a floor.
+add_test(NAME blend_gsplats
+         COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                 -DSCENES=${SCENES} -DSCENE=gsplats -DMAX_MEAN=0.01 -DMAX_BLOCK=0.05
+                 -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+# Splat demos: an 80,000-splat galaxy, and a splat bonsai in a still life (mirror floor, glass).
+# The terrarium's caustics (a glass marble under a small spot) are fireflies in both
+# renderers at 1024 spp: its blocks get 0.1.
+foreach(scene gsplat_galaxy gsplat_still_life gsplat_terrarium gsplat_nebula)
+  set(max_block 0.05)
+  if(scene STREQUAL "gsplat_terrarium")
+    set(max_block 0.1)
+  endif()
+  add_test(NAME blend_${scene}
+           COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
+                   -DSCENES=${SCENES} -DSCENE=${scene} -DMAX_MEAN=0.01 -DMAX_BLOCK=${max_block}
+                   -P ${CMAKE_SOURCE_DIR}/cmake/blend_test.cmake)
+endforeach()
 # Shadow rays evaluate graphs without the tracing nodes (Cycles'
 # KERNEL_FEATURE_NODE_MASK_SURFACE_SHADOW, kernel/svm/types.h): spheres made
 # transparent by AO and Raycast outputs cast no shadow. 0.003% (mean) and 0.03%
@@ -464,7 +514,7 @@ if(EXISTS /Applications/Blender.app/Contents/MacOS/Blender)
     endif()
     add_test(NAME addon_${scene}
              COMMAND ${CMAKE_COMMAND} -DPARHELION=$<TARGET_FILE:parhelion> -DDIFF=$<TARGET_FILE:parhelion-diff>
-                     -DBLENDER=${BLENDER} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DSCENES=${SCENES} -DSCENE=${file}
+                     -DBLENDER=${BLENDER} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DTOOLS_DIR=${PARHELION_TOOLS_DIR} -DSCENES=${SCENES} -DSCENE=${file}
                      -DMODE=${mode} -DMAX_BLOCK=0.005
                      -P ${CMAKE_SOURCE_DIR}/cmake/addon_test.cmake)
   endforeach()
@@ -473,16 +523,16 @@ if(EXISTS /Applications/Blender.app/Contents/MacOS/Blender)
   # with unchanged meshes neither exported, read nor rebuilt again.
   add_test(NAME viewport_nodes_textures
            COMMAND ${BLENDER} -b --factory-startup ${SCENES}/blend/nodes_textures.blend --python-exit-code 1
-                   --python ${CMAKE_SOURCE_DIR}/tools/viewport_test.py --
+                   --python ${PARHELION_TOOLS_DIR}/viewport_test.py --
                    --parhelion $<TARGET_FILE:parhelion> --out ${CMAKE_CURRENT_BINARY_DIR}/viewport_nodes_textures)
   set_tests_properties(viewport_nodes_textures PROPERTIES FAIL_REGULAR_EXPRESSION "@@CHECK FAIL;Traceback"
                        ENVIRONMENT PARHELION_CACHE=${CMAKE_CURRENT_BINARY_DIR}/blend_cache)
-  # Baking (Render > Bake through the add-on, tools/bake_test.py): every bake type and the
+  # Baking (Render > Bake through the add-on, bake_test.py): every bake type and the
   # Contributions, a bumped normal, View From Active Camera, alpha and vertex colours, against
   # Cycles' bakes of the same scene.
   add_test(NAME addon_bake
            COMMAND ${BLENDER} -b --factory-startup --python-exit-code 1
-                   --python ${CMAKE_SOURCE_DIR}/tools/bake_test.py -- --parhelion $<TARGET_FILE:parhelion>)
+                   --python ${PARHELION_TOOLS_DIR}/bake_test.py -- --parhelion $<TARGET_FILE:parhelion>)
   set_tests_properties(addon_bake PROPERTIES FAIL_REGULAR_EXPRESSION "@@CHECK FAIL;Traceback"
                        PASS_REGULAR_EXPRESSION "@@BAKE OK")
 endif()
@@ -510,6 +560,10 @@ foreach(scene cornell hdri_spheres material_grid textures lights dense advanced 
   set(graph_tolerance "")
   if(scene STREQUAL "production")
     set(graph_tolerance -DMAX_MEAN=0.001 -DMAX_BLOCK=0.002 -DIGNORE_ABOVE=50)
+  elseif(scene STREQUAL "subsurface" OR scene STREQUAL "volume_grid")
+    # Random walks (subsurface, delta tracking) carry the specialised kernels' rounding
+    # differences between the two modes to whole paths on Metal: 0.002% mean, 0.05% block.
+    set(graph_tolerance -DMAX_MEAN=0.001 -DMAX_BLOCK=0.002)
   endif()
   add_test(NAME graph_${scene}
     COMMAND ${CMAKE_COMMAND}
@@ -602,8 +656,8 @@ endforeach()
 # Wavefront and single-kernel integrators must agree (kernel/wavefront.h).
 # Heterogeneous media (volume stage B): the two kernels round a few
 # operations differently, which flips tracking decisions (majorant cell,
-# real or null collision) in about 1% of pixels. Both match Cycles
-#; the limits stay far below 16 spp noise.
+# real or null collision) in about 1% of pixels. Both match Cycles;
+# the limits stay far below 16 spp noise.
 foreach(scene cornell material_grid textures lights dense advanced sheen carpaint subsurface volumes volume_grid
               production nodes_world nodes_sky nodes_sky_ms nodes_volumes lights_sized production_nodes)
   set(wf_tolerance "")
@@ -677,7 +731,8 @@ set_tests_properties(production PROPERTIES SKIP_RETURN_CODE 77)
 # at 1024 spp, the add-on runs through Blender (addon_hdri_spheres stays as their
 # smoke test) and the coffee maker demo. The per-batch run is `ctest -j1 -LE slow`;
 # run them (`ctest -j1 -L slow`) when their area changes and at milestones.
-set(PARHELION_SLOW_TESTS pipeline_archive production cycles_demo_coffee_maker blend_rtnw_final_motion)
+set(PARHELION_SLOW_TESTS pipeline_archive production cycles_demo_coffee_maker blend_rtnw_final_motion blend_rtiow_cover_dof
+    blend_gsplat_galaxy blend_gsplat_still_life blend_gsplat_terrarium blend_gsplat_nebula)
 if(BLENDER)
   list(APPEND PARHELION_SLOW_TESTS addon_caustics_clamp addon_nodes_sky addon_nodes_sky_ms addon_nodes_world
        addon_dof_blades addon_animation addon_region)

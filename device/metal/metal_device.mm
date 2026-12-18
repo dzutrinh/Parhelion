@@ -41,6 +41,40 @@ const char* const kKernelSourceMotion =
     ;
 
 constexpr NSUInteger kWfThreads = 256; // K_WF_TG in kernel/wavefront.h
+
+// PARHELION_GPU_CAPTURE=<path>.gputrace: the first render() call (one batch of samples) as
+// a GPU trace for Xcode (shader cost, occupancy). Metal records only with MTL_CAPTURE_ENABLED=1
+// in the environment; the trace is written when the call returns.
+struct GpuCapture {
+    bool on = false;
+    GpuCapture(id<MTLDevice> device, bool& done)
+    {
+        const char* path = std::getenv("PARHELION_GPU_CAPTURE");
+        if (!path || done)
+            return;
+        done = true;
+        MTLCaptureManager* cm = [MTLCaptureManager sharedCaptureManager];
+        if (![cm supportsDestination:MTLCaptureDestinationGPUTraceDocument]) {
+            std::fprintf(stderr, "metal: no GPU capture (run with MTL_CAPTURE_ENABLED=1)\n");
+            return;
+        }
+        MTLCaptureDescriptor* d = [MTLCaptureDescriptor new];
+        d.captureObject = device;
+        d.destination = MTLCaptureDestinationGPUTraceDocument;
+        d.outputURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        NSError* err = nil;
+        on = [cm startCaptureWithDescriptor:d error:&err];
+        if (!on)
+            std::fprintf(stderr, "metal: GPU capture failed: %s\n", err ? err.localizedDescription.UTF8String : "?");
+        else
+            std::fprintf(stderr, "metal: capturing the first render call to %s\n", path);
+    }
+    ~GpuCapture()
+    {
+        if (on)
+            [[MTLCaptureManager sharedCaptureManager] stopCapture];
+    }
+};
 constexpr uint32_t kWfMinSplitRange = 1u << 18; // set_dispatch_splits: pixels per range, at least
 constexpr size_t kWfPoolTarget = size_t(1) << 21; // paths in flight per pass (about 350 MB of state)
 
@@ -62,7 +96,7 @@ constexpr uint32_t kWfShMaxRounds = 16; // shadow rounds per iteration at most; 
 // PARHELION_PIPELINE_CACHE_MB caps the directory (default 1024), the least
 // recently used archives deleted first; archives unused for 14 days go too (each
 // kernel change leaves the old source's archives behind).
-// tools/clean_cache.sh empties it. macOS keeps its own cache of compiled shaders,
+// clean_cache.sh empties it. macOS keeps its own cache of compiled shaders,
 // but evicts it (an hour of tests was enough); the archive keeps a scene's
 // kernels until the kernel source changes.
 struct PipelineArchive {
@@ -261,8 +295,12 @@ public:
     using FeatKey = uint64_t;
     // Every feature but motion blur: the generic kernels, from the base
     // library. Sets with K_FEAT2_MOTION come from the motion library.
-    static constexpr FeatKey kFeatAll = ~(FeatKey(K_FEAT2_MOTION) << 32);
+    // Nor K_FEAT2_PTABLE: the generic kernels test points in intersection queries, so
+    // they link no intersection function.
+    static constexpr FeatKey kFeatAll = ~(FeatKey(K_FEAT2_MOTION | K_FEAT2_PTABLE) << 32);
     static bool is_motion(FeatKey f) { return ((f >> 32) & K_FEAT2_MOTION) != 0u; }
+    // Tracing kernels linked with k_isect_point: the motion library's, and point clouds'.
+    static bool is_linked(FeatKey f) { return ((f >> 32) & (K_FEAT2_MOTION | K_FEAT2_PTABLE)) != 0u; }
 
     // The library a feature set's interpreter kernels come from, and the
     // hash naming its archives.
@@ -310,7 +348,7 @@ public:
     struct Pipelines {
         id<MTLComputePipelineState> render, wf_init, wf_args, wf_intersect, wf_sort_prefix, wf_sort_scatter, wf_shade,
             wf_trace_shade, wf_shadow_isect, wf_shadow_shade, wf_sss, wf_accum, render_active, adaptive_check, adaptive_filter_x, adaptive_filter_y,
-            adaptive_count, adaptive_prefix, adaptive_scatter;
+            adaptive_count, adaptive_prefix, adaptive_scatter, wf_mnee;
     };
 
     // With `ar`, the pipeline comes from the archive, or is compiled into
@@ -321,23 +359,23 @@ public:
     {
         static NSSet<NSString*>* const set = [NSSet setWithArray:@[
             @"k_render", @"k_render_active", @"k_wf_intersect", @"k_wf_shade", @"k_wf_trace_shade", @"k_wf_sss",
-            @"k_wf_shadow_isect", @"k_wf_shadow_shade"
+            @"k_wf_shadow_isect", @"k_wf_shadow_shade", @"k_wf_mnee"
         ]];
         return [set containsObject:name];
     }
 
-    // A motion-library tracing kernel linked with the point clouds'
-    // intersection function (kernel.metal k_isect_point; Cycles links its
-    // __intersection__* functions the same way), and its table, kept with
-    // the pipeline (set_pso binds it). Not archived.
+    // A tracing kernel linked with the point clouds' intersection function
+    // (kernel.metal k_isect_point; Cycles links its __intersection__*
+    // functions the same way), and its table, kept with the pipeline
+    // (set_pso binds it). With `ar`, archived as compute_pipeline does.
     id<MTLComputePipelineState> linked_pipeline(id<MTLFunction> fn, id<MTLLibrary> lib, NSString* name,
-                                                std::string* error) const
+                                                std::string* error, PipelineArchive* ar = nullptr) const
     {
         NSError* err = nil;
         id<MTLFunction> isect = [lib newFunctionWithName:@"k_isect_point"];
         if (!isect) {
             if (error)
-                *error = "k_isect_point is missing from the motion library";
+                *error = "k_isect_point is missing from the kernel library";
             return nil;
         }
         MTLComputePipelineDescriptor* pd = [MTLComputePipelineDescriptor new];
@@ -345,10 +383,33 @@ public:
         MTLLinkedFunctions* lf = [MTLLinkedFunctions linkedFunctions];
         lf.functions = @[ isect ];
         pd.linkedFunctions = lf;
-        id<MTLComputePipelineState> pso = [device_ newComputePipelineStateWithDescriptor:pd
-                                                                                 options:MTLPipelineOptionNone
-                                                                              reflection:nil
-                                                                                   error:&err];
+        id<MTLComputePipelineState> pso = nil;
+        if (ar && ar->archive) {
+            pd.binaryArchives = @[ ar->archive ];
+            std::lock_guard<std::mutex> lock(ar->mutex);
+            pso = [device_ newComputePipelineStateWithDescriptor:pd
+                                                         options:MTLPipelineOptionFailOnBinaryArchiveMiss
+                                                      reflection:nil
+                                                           error:nil];
+            if (pso)
+                ar->hits++;
+            pd.binaryArchives = nil;
+        }
+        if (!pso) {
+            pso = [device_ newComputePipelineStateWithDescriptor:pd
+                                                         options:MTLPipelineOptionNone
+                                                      reflection:nil
+                                                           error:&err];
+            if (pso && ar && ar->archive) {
+                std::lock_guard<std::mutex> lock(ar->mutex);
+                NSError* aerr = nil;
+                if ([ar->archive addComputePipelineFunctionsWithDescriptor:pd error:&aerr]) {
+                    ar->dirty = true;
+                    ar->compiled++;
+                } else if (std::getenv("PARHELION_VERBOSE"))
+                    std::fprintf(stderr, "metal: pipeline archive (linked): %s\n", aerr.localizedDescription.UTF8String);
+            }
+        }
         if (!pso) {
             if (error)
                 *error = std::string(name.UTF8String) + " pipeline: " + err.localizedDescription.UTF8String;
@@ -379,12 +440,12 @@ public:
 
     id<MTLComputePipelineState> compute_pipeline(NSString* name, MTLFunctionConstantValues* cv, std::string* error,
                                                  id<MTLLibrary> lib = nil, PipelineArchive* ar = nullptr,
-                                                 bool motion = false) const
+                                                 bool motion = false) const // motion: linked (is_linked)
     {
         NSError* err = nil;
         id<MTLFunction> fn = [(lib ? lib : lib_) newFunctionWithName:name constantValues:cv error:&err];
         if (fn && motion && traces(name))
-            return linked_pipeline(fn, lib ? lib : lib_, name, error);
+            return linked_pipeline(fn, lib ? lib : lib_, name, error, ar);
         id<MTLComputePipelineState> pso = nil;
         if (fn && ar && ar->archive) {
             MTLComputePipelineDescriptor* pd = [MTLComputePipelineDescriptor new];
@@ -494,7 +555,7 @@ public:
         auto t0 = std::chrono::steady_clock::now();
         MTLFunctionConstantValues* cv = feature_constants(features, wf_layout_);
         id<MTLComputePipelineState> pso = compute_pipeline(@"k_wf_shade", cv, error, base_lib(features), nullptr,
-                                                           is_motion(features));
+                                                           is_linked(features));
         if (pso && std::getenv("PARHELION_VERBOSE"))
             std::fprintf(stderr, "metal: k_wf_shade for features 0x%llx: %.0f ms, max threads/group %lu\n",
                          (unsigned long long)features,
@@ -517,7 +578,7 @@ public:
         PipelineArchive* ar = archive.get();
         MTLFunctionConstantValues* cv = feature_constants(features, wf_layout_, gen);
         id<MTLLibrary> from = gen ? lib : base_lib(features);
-        const bool motion = is_motion(features);
+        const bool motion = is_linked(features);
         if (!from) {
             if (error)
                 *error = "motion blur kernels are not compiled";
@@ -545,6 +606,7 @@ public:
             @"k_adaptive_count",
             @"k_adaptive_prefix",
             @"k_adaptive_scatter",
+            @"k_wf_mnee",
         };
         constexpr size_t n_jobs = sizeof(jobs) / sizeof(jobs[0]);
         static_assert(n_jobs == sizeof(Pipelines) / sizeof(id), "every Pipelines member has a job");
@@ -584,8 +646,9 @@ public:
         pl.adaptive_count = built[16];
         pl.adaptive_prefix = built[17];
         pl.adaptive_scatter = built[18];
+        pl.wf_mnee = built[19];
         for (id<MTLComputePipelineState> p : {pl.wf_intersect, pl.wf_sort_scatter, pl.wf_shade, pl.wf_trace_shade,
-                                              pl.wf_shadow_isect, pl.wf_shadow_shade, pl.wf_sss})
+                                              pl.wf_shadow_isect, pl.wf_shadow_shade, pl.wf_sss, pl.wf_mnee})
             if (p.maxTotalThreadsPerThreadgroup < kWfThreads) {
                 if (error)
                     *error = "wavefront kernel cannot run 256 threads per threadgroup";
@@ -702,7 +765,7 @@ public:
         uint32_t num_keys = std::min(scene_.num_shade_classes + 1, kWfMaxKeys);
         bool uber = generic_ || features == kFeatAll || std::getenv("PARHELION_WF_UBERSHADE") != nullptr ||
                     scene_.num_shade_classes + 1 > kWfMaxKeys;
-        for (uint32_t k = 0; k < num_keys && wf_sort_; k++) {
+        for (uint32_t k = 0; k < num_keys && wf_sorts(); k++) {
             if (uber) {
                 wf_shade_by_key_.push_back(pl->wf_shade);
                 continue;
@@ -1466,6 +1529,7 @@ public:
                 render(cam, 1);
             return;
         }
+        GpuCapture capture(device_, capture_done_);
         adopt_pipelines();
         kernel::KernelParams kp{};
         kp.cam = cam;
@@ -1478,6 +1542,9 @@ public:
         kp.max_volume_bounces = settings_.max_volume_bounces;
         kp.seed = settings_.seed;
         kp.passes = settings_.passes;
+        if ((kp.passes & K_PASS_DENOISE) != 0u)
+            kp.passes |= (settings_.denoise_follow_reflections ? 0u : K_PASS_DN_NO_FOLLOW) |
+                         (settings_.denoise_roughness_weighting ? 0u : K_PASS_DN_NO_ROUGH_WEIGHT);
         fill_pass_params(settings_, kp);
         kp.adaptive = settings_.adaptive_threshold > 0.0f ? 1u : 0u;
         fill_caustics_params(settings_, kp);
@@ -1582,6 +1649,10 @@ public:
         return *static_cast<const uint32_t*>(active_count_.contents);
     }
 
+    // Shade sorted by material class (PARHELION_WF_SORT). Not for shadow caustics either
+    // (18-Dec-26, terrarium 480x360 128 spp: 16.8 s sorted with per-class kernels, 14.4 s not).
+    bool wf_sorts() const { return wf_sort_; }
+
     bool use_wavefront() const
     {
         using I = RenderSettings::Integrator;
@@ -1596,7 +1667,7 @@ public:
         // The camera's motion steps past three: path_init reads them in render_sample only.
         // So do the extended passes (written from anywhere in the path: kernel/passes.h).
         return pipes_ && settings_.integrator != I::Megakernel && (settings_.passes & K_PASS_CATCHER) == 0u &&
-               (feat2() & (K_FEAT2_LINKING | K_FEAT2_FAST_GI | K_FEAT2_PASSES | K_FEAT2_MNEE | K_FEAT2_BAKE)) == 0u && !cam_steps_;
+               (feat2() & (K_FEAT2_LINKING | K_FEAT2_FAST_GI | K_FEAT2_PASSES | K_FEAT2_BAKE)) == 0u && !cam_steps_;
     }
 
     // Starts a compute encoder on cb_ with kp, the scene, the film, the
@@ -1671,6 +1742,7 @@ public:
         [enc_ endEncoding];
         profile_commit(cb_);
         cb_ = [queue_ commandBuffer];
+        cb_.label = [NSString stringWithUTF8String:name]; // the stage, in GPU traces
         stage_ = name;
         open_encoder(kp);
     }
@@ -1728,8 +1800,9 @@ public:
         bool ctx = wf_needs_ctx();
         bool lamp = wf_needs_lamp();
         bool ray_self = wf_needs_self();
+        bool mnee = wf_needs_mnee();
         if (wf_pool_ >= pool && (wf_sss_ || !sss) && (wf_ctx_ || !ctx) && (wf_lamp_ || !lamp) && (wf_self_ || !ray_self) &&
-            (wf_shadow_ || !shadow))
+            (wf_shadow_ || !shadow) && (wf_mnee_ || !mnee))
             return;
         finish();
         wf_buffers_ = [NSMutableArray array];
@@ -1760,6 +1833,13 @@ public:
             [wf_buffers_ addObject:b];
             table.push_back(b.gpuAddress);
         }
+        // mn0..mn4, 16 bytes each, and queue_mnee, 4, for shadow caustics only (k_wf_mnee).
+        for (int k = 0; k < 6; k++) {
+            id<MTLBuffer> b = [device_ newBufferWithLength:mnee ? pool * (k < 5 ? 16 : 4) : 16
+                                                   options:MTLResourceStorageModePrivate];
+            [wf_buffers_ addObject:b];
+            table.push_back(b.gpuAddress);
+        }
         wf_table_ = upload(table);
         wf_args_ = [device_ newBufferWithLength:(kWfArgsKey0 + kWfMaxKeys) * sizeof(MTLDispatchThreadgroupsIndirectArguments)
                                         options:MTLResourceStorageModePrivate];
@@ -1769,7 +1849,11 @@ public:
         wf_lamp_ = lamp;
         wf_self_ = ray_self;
         wf_shadow_ = shadow;
+        wf_mnee_ = mnee;
     }
+
+    // The walks ahead of shading (k_wf_mnee) and their state: scenes with shadow caustics.
+    bool wf_needs_mnee() const { return (feat2() & K_FEAT2_MNEE) != 0u; }
 
     // Wavefront passes for num_samples samples per pixel (kernel/wavefront.h)
     // into enc_.
@@ -1793,29 +1877,36 @@ public:
         const bool ctx = wf_needs_ctx();
         const bool lamp = wf_needs_lamp();
         const bool ray_self = wf_needs_self();
+        const bool mnee = wf_needs_mnee();
         const bool shadow = kp.has_alpha != 0u || kp.has_volumes != 0u; // transparent shadows
         if (wf_pool_ < size_t(range) * per_pass || (sss && !wf_sss_) || (ctx && !wf_ctx_) || (lamp && !wf_lamp_) ||
-            (ray_self && !wf_self_) || (shadow && !wf_shadow_)) {
+            (ray_self && !wf_self_) || (shadow && !wf_shadow_) || (mnee && !wf_mnee_)) {
             [enc_ endEncoding]; // ensure_wavefront may wait for the GPU
             enc_ = nil;
             ensure_wavefront(size_t(range) * per_pass, shadow);
             open_encoder(kp);
         }
-        const uint32_t iterations =
-            kp.max_bounces + kp.max_transparent_bounces + 3 + (kp.has_volumes ? K_VOL_MAX_BOUNDS : 0u);
+        // Volume boundaries take a wavefront step each: up to two per volume object on each bounce's
+        // segment (more only with concave boundaries), within K_VOL_MAX_BOUNDS.
+        const uint32_t vol_steps =
+            kp.has_volumes ? std::min<uint32_t>(K_VOL_MAX_BOUNDS, std::max<uint32_t>(16u, uint32_t(scene_.volume_bounds.size()) *
+                                                                                          (kp.max_bounces + 1u)))
+                           : 0u;
+        const uint32_t iterations = kp.max_bounces + kp.max_transparent_bounces + 3 + vol_steps;
         const NSUInteger args_shadow = sizeof(MTLDispatchThreadgroupsIndirectArguments);
         const MTLSize tg = MTLSizeMake(kWfThreads, 1, 1);
         const MTLSize one = MTLSizeMake(1, 1, 1);
 
         WavefrontParams wp{range, 0, 0, 0, 0, 0, 0, 0, list_pixels > 0 ? 1u : 0u, 0};
         wp.num_keys = std::min(scene_.num_shade_classes + 1, kWfMaxKeys);
-        wp.sort = wf_sort_ && scene_.num_shade_classes > 1 ? 1u : 0u;
+        wp.sort = wf_sorts() && scene_.num_shade_classes > 1 ? 1u : 0u;
         // Shadow rounds: enough for a ray's every hit (its transparent budget,
         // the media's boundaries, the hit that ends it), kWfShHits a round, at
         // most kWfShMaxRounds (the last round finishes the rest in place).
         // Without transparent shadows, round 0's search ends every ray.
         {
-            const uint32_t hits = kp.max_transparent_bounces + (kp.has_volumes ? K_VOL_MAX_BOUNDS : 0u) + 2u;
+            const uint32_t hits = kp.max_transparent_bounces +
+                                  (kp.has_volumes ? std::min<uint32_t>(K_VOL_MAX_BOUNDS, uint32_t(scene_.volume_bounds.size()) + 16u) : 0u) + 2u;
             wp.shadow_rounds = shadow ? std::min((hits + kWfShHits - 1u) / kWfShHits, kWfShMaxRounds) : 1u;
         }
         auto params = [&](uint32_t which) {
@@ -1859,9 +1950,15 @@ public:
                 stage("args", kp);
                 args(wp.in_queue, 0); // K_WF_COUNT_A / _B
                 if (wf_fused_ && !wp.sort)
-                    queued("trace+shade", pipes_->wf_trace_shade, 0);
-                else
+                    queued("trace+shade", pipes_->wf_trace_shade, 0); // walks inline there
+                else {
                     queued("intersect", pipes_->wf_intersect, 0);
+                    if (mnee) { // K_WF_COUNT_MNEE, in the shadow rounds' args slot (free until then)
+                        stage("args", kp);
+                        args(7u, args_shadow);
+                        queued("mnee", pipes_->wf_mnee, args_shadow);
+                    }
+                }
                 if (wp.sort) {
                     stage("sort", kp);
                     params(0);
@@ -2220,6 +2317,7 @@ private:
     std::map<std::string, double> profile_ms_;
     std::mutex profile_mutex_;
     id<MTLCommandBuffer> cb_ = nil;           // being encoded by render()
+    bool capture_done_ = false;               // PARHELION_GPU_CAPTURE taken (GpuCapture)
     id<MTLComputeCommandEncoder> enc_ = nil;
     std::map<FeatKey, Pipelines> pipelines_; // node-based: pointers stay valid
     const Pipelines* pipes_ = nullptr;          // for the current scene
@@ -2263,6 +2361,7 @@ private:
     bool wf_lamp_ = false; // K_FEAT2_LIGHTS state allocated
     bool wf_self_ = false; // K_FEAT2_HAIR state allocated
     bool wf_shadow_ = false; // transparent-shadow state allocated (kp.has_alpha or has_volumes)
+    bool wf_mnee_ = false;   // shadow-caustics state allocated (K_FEAT2_MNEE)
     std::function<bool()> abort_check_; // set_abort_check
     uint32_t splits_ = 1;  // set_dispatch_splits
     std::atomic<double> max_cb_ms_{0.0}; // last_max_command_buffer_ms

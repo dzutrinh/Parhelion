@@ -28,9 +28,14 @@ struct PackedSceneInfo {
     uint32_t num_light_nodes = 0; // 0: no light tree (light_cdf only)
     bool light_tree_nee = false;  // surfaces pick lights with the tree too (else only media segments)
     float env_select_prob = 0.0f;
+    float4 world_sun{0, 0, 1, 0};
+    float world_sun_weight = 0.0f;
+    float world_map_weight = 1.0f;
     uint32_t world_lamp = 0xFFFFu << 16; // KernelParams::world_lamp (K_LF_* of the world)
     bool has_alpha = false;
     bool has_volumes = false; // some instance has a material with a volume
+    // World bounds (lo, hi pairs) of the instances with a volume, for the camera-inside test.
+    std::vector<kernel::float4> volume_bounds;
     // K_FEAT_* the kernel needs for this scene (kernel/features.h).
     uint32_t features = 0;
     // Distinct material feature sets (KMaterial::shade_class < this).
@@ -88,6 +93,10 @@ struct PackedScene : kernel::SceneArrays, PackedSceneInfo {
 // shading_only: stop once the instances are packed (no lights, light tree,
 // world map or majorants): enough to run surface programs on the host
 // (scene/displace.cpp).
+// The kernel's tables (kernel/lut.h) for host-side evaluation outside a packed scene:
+// BSDF tables, the default shutter curve and the working space's colour tables.
+std::vector<float> host_lut(WorkingSpace ws);
+
 PackedScene pack_scene(const Scene& scene, bool light_tree = false, bool cycles_pick = false,
                        bool shading_only = false);
 

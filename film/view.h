@@ -3,6 +3,7 @@
 // Display view transforms on the host: loads Blender's AgX LUT and applies
 // the same code as the viewer (kernel/display.h) for PNG output.
 
+#include "scene/colorspace.h"
 #include "kernel/types.h"
 
 #include <string>
@@ -19,6 +20,9 @@ inline const char* view_name(View v)
 
 struct ViewTransform {
     View view = View::standard;
+    // The render's colour space: converted to Rec.709 before the view (Blender's display
+    // transforms start from scene linear).
+    WorkingSpace working_space = WorkingSpace::Rec709;
     float exposure = 1.0f;
     bool edr = false;
     std::vector<kernel::float4> lut; // AgX, empty when not loaded

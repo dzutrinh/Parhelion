@@ -1,7 +1,7 @@
-"""Exports Blender shader node trees as PARHELION graph JSON (docs/PLAN.md 3.10).
+"""Exports Blender shader node trees as PARHELION graph JSON.
 
-Part of the add-on (M6); tools/export_scene.py is a script and module front for
-the tools (tools/make_reference_scenes.py). Call export_graphs(scene, base_dir).
+Part of the add-on (M6); blender/parhelion/graphs.py is a script and module front for
+the development tools. Call export_graphs(scene, base_dir).
 
 render_safe=True (the add-on's render callback, where no datablock may be made
 and no render started): packed and generated images are written from their
@@ -41,7 +41,7 @@ generated), colour space and alpha mode.
 Sky Texture nodes of type Multiple Scattering carry "cycles_bake": Cycles'
 own sky table for the node's settings, rendered here through an OSL camera
 that aims one ray at each texel centre (sky/<hash>.exr, Rec.709 RGB), and the
-sun disc's colour at its bottom and top edge (docs/PLAN.md, Sky Texture).
+sun disc's colour at its bottom and top edge.
 """
 
 import hashlib
@@ -94,6 +94,22 @@ def _simple_props(obj, skip=()):
 # The colour spaces the renderer reads itself (as Cycles stores them): others are converted
 # by the export.
 _CYCLES_DIRECT_SPACES = {"sRGB", "Linear Rec.709", "Non-Color"}
+
+
+def working_space():
+    """The file's working colour space (Cycles' scene linear): "Linear Rec.709",
+    "Linear Rec.2020" or "ACEScg"."""
+    import bpy
+    cs = getattr(bpy.data, "colorspace", None)
+    return getattr(cs, "working_space", "Linear Rec.709") or "Linear Rec.709"
+
+
+def scene_linear_name():
+    """The colour space name for pixels in scene linear (Blender's float pixels, converted
+    images): Linear Rec.709 when that is the working space, else "Scene Linear", which the
+    renderer reads as the working space."""
+    ws = working_space()
+    return "Linear Rec.709" if ws == "Linear Rec.709" else "Scene Linear"
 
 
 class _Images:
@@ -177,7 +193,7 @@ class _Images:
             # colour space the image names; Cycles reads the same pixels.
             if img.is_float and not img.colorspace_settings.is_data:
                 rec["colorspace_source"] = rec["colorspace"]
-                rec["colorspace"] = "Linear Rec.709"
+                rec["colorspace"] = scene_linear_name()
         cs = rec["colorspace"]
         if (cs and cs not in _CYCLES_DIRECT_SPACES and "colorspace_source" not in rec and
                 self.base_dir is not None and img.source in {"FILE", "GENERATED"} and
@@ -194,7 +210,7 @@ class _Images:
                 self.saved[key] = str(dst)
             path = self.saved[key]
             rec["colorspace_source"] = cs
-            rec["colorspace"] = "Linear Rec.709"
+            rec["colorspace"] = scene_linear_name()
         if path:
             p = Path(path).resolve()
             if self.base_dir is not None:
@@ -493,11 +509,14 @@ def bake_sky(node, base_dir, render_safe=False):
         return _bake_sky_elsewhere(settings, key, base_dir)
     d = Path(base_dir) / "sky"
     d.mkdir(parents=True, exist_ok=True)
-    lut = d / ("ms_%s.exr" % key)
+    # Cycles renders the table in this file's working space (a headless bake: Linear Rec.709).
+    ws = working_space()
+    tag = "" if ws == "Linear Rec.709" else "_" + ws.replace(" ", "").replace(".", "")
+    lut = d / ("ms_%s%s.exr" % (key, tag))
     if not lut.exists():
         _sky_render(node, SKY_BAKE_SIZE, _SKY_LUT_CAMERA, lut, False)
     rec = {"file": os.path.relpath(lut.resolve(), Path(base_dir).resolve()), "size": list(SKY_BAKE_SIZE),
-           "blender_version": bpy.app.version_string}
+           "blender_version": bpy.app.version_string, "working_space": ws}
     if node.sun_disc and node.sun_intensity > 0.0 and node.sun_size > 0.0:
         # Cycles' disc (sky_radiance_nishita): at offset k * half from the centre along the
         # vertical diameter, radiance = mix(bottom, top, (1 + k) / 2) * intensity * limb(|k|)
@@ -845,8 +864,9 @@ def prepare_attributes(scene):
         rec = {"texspace_location": list(me.texspace_location), "texspace_size": list(me.texspace_size),
                "uv_render": "", "color_render": "", "attributes": {}}
         meshes[me.name] = rec
-        if not any(s.material and s.material.use_nodes and _tree_reads_attributes(s.material.node_tree)
-                   for s in ob.material_slots):
+        ov = getattr(bpy.context.view_layer, "material_override", None)
+        if not any(m and m.use_nodes and _tree_reads_attributes(m.node_tree)
+                   for m in ([ov] if ov is not None else [s.material for s in ob.material_slots])):
             continue
         for uv in me.uv_layers:
             if uv.active_render:
@@ -957,9 +977,12 @@ def objects_record(scene, depsgraph=None):
         # not the add-on's left-over object.cycles one; kernel/light/sample.h shadow_ray_offset)
         out[ob.name]["shadow_terminator_geometry_offset"] = getattr(ob, "shadow_terminator_geometry_offset", 0.1)
         out[ob.name]["shadow_terminator_shading_offset"] = getattr(ob, "shadow_terminator_shading_offset", 0.0)
-        # Cycles' object holdout (blender/object.cpp: BASE_HOLDOUT or OB_HOLDOUT)
-        if ob.is_holdout or ob.name in held:
+        # Cycles' object holdout (blender/object.cpp): the object's own OB_HOLDOUT, or its base's
+        # BASE_HOLDOUT (a collection set to Holdout), which an instance takes from its instancer.
+        if ob.is_holdout:
             out[ob.name]["holdout"] = True
+        if ob.name in held:
+            out[ob.name]["base_holdout"] = True
         ll = links.record(ob)
         if ll is not None:
             out[ob.name]["light_linking"] = ll
@@ -1011,9 +1034,10 @@ def _light_instances(scene, depsgraph=None):
     collection instances (Cycles lights both). With a depsgraph, its instances (evaluated)."""
     if depsgraph is not None:
         seen = {}
+        from .export import viewport_hidden
         for inst in depsgraph.object_instances:
             ob = inst.object
-            if ob.type != "LIGHT":
+            if ob.type != "LIGHT" or viewport_hidden(inst):
                 continue
             name = inst.parent.name + "/" + ob.name if inst.is_instance else ob.name
             n = seen.get(name, 0)
@@ -1089,6 +1113,10 @@ def export_graphs(scene, base_dir=None, meshes=None, depsgraph=None, render_safe
                 lights[_light_key(ob.data)] = g
     for ob in scene.objects:
         slot_materials += [slot.material for slot in getattr(ob, "material_slots", [])]
+    # The view layer's Material Override (export.py object_materials) is every object's material.
+    vl = depsgraph.view_layer if depsgraph is not None else bpy.context.view_layer
+    if getattr(vl, "material_override", None) is not None:
+        slot_materials.append(vl.material_override)
     for m in slot_materials + [bpy.data.materials.get(n) for n in materials]:
         if m is None or m.name in mats:
             continue

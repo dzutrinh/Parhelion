@@ -1,11 +1,11 @@
-"""The PARHELION render engine (docs/PLAN.md 3.14 step 3): final renders through the render
+"""The PARHELION render engine: final renders through the render
 server (server.py, `parhelion --serve`).
 
 render() exports the depsgraph Blender hands it (scene_export.py) to a directory of its own,
 loads it into the server (started on first use, restarted if it died), renders with the
 image updated every progress event (test_break cancels), and writes Combined and the passes
 the view layer asks for (Depth, Normal, Position, Denoising Albedo and Normal) into the
-render result. Settings come from Cycles (D23); those PARHELION cannot follow are reported
+render result. Settings come from Cycles; those PARHELION cannot follow are reported
 as warnings.
 
 The renderer binary: the add-on preferences' path, else $PARHELION_BINARY, else the path
@@ -119,9 +119,9 @@ def _crypto_names(depsgraph, view_layer):
         ob = inst.object
         objects.add(ob.name)
         assets.add(passes.asset_name(ob))
-        for slot in getattr(ob, "material_slots", ()):
-            if slot.material is not None:
-                materials.add(slot.material.name)
+        for m in export.object_materials(ob, view_layer):
+            if m is not None:
+                materials.add(m.name)
     names = {"object": objects, "material": materials, "asset": assets}
     return [(t, names[t]) for t in types]
 
@@ -143,7 +143,7 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
         for name, chans, kind in passes.pass_list(renderlayer):   # Cycles' list_render_passes
             self.register_pass(scene, renderlayer, name, len(chans), chans.upper(), kind)
 
-    # -- viewport (docs/PLAN.md 3.14 step 4) -------------------------------------------
+    # -- viewport -------------------------------------------
     _vp = None
     _vp_files = None
     _vp_dir = None
@@ -151,6 +151,8 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
     _vp_gen = None
     _vp_warned = None
     _vp_dicing_key = None
+    _vp_shading_key = None
+    _vp_hidden = frozenset()
 
     def __del__(self):
         vp = getattr(self, "_vp", None)
@@ -192,6 +194,27 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
         cam = getattr(c, "dicing_camera", None)
         return (c.preview_dicing_rate, c.max_subdivisions, cam.name if cam else "", c.offscreen_dicing_scale)
 
+    @staticmethod
+    def _hidden_in_view(context, scene):
+        """The scene's objects the 3D view does not show (local view, hidden in the viewport):
+        a change exports again, as Cycles syncs the objects again."""
+        space = getattr(context, "space_data", None)
+        if space is None or getattr(space, "type", "") != "VIEW_3D":
+            return frozenset()
+        return frozenset(o.name for o in scene.objects if not o.visible_in_viewport_get(space))
+
+    @staticmethod
+    def _shading_settings(context):
+        """The 3D view's Rendered shading settings Cycles' viewport reads
+        (BlenderViewportParameters::shader_modified): a change exports again."""
+        sh = getattr(getattr(context, "space_data", None), "shading", None)
+        if sh is None or sh.type != "RENDERED":
+            return None
+        if sh.use_scene_world_render:
+            return (True, sh.use_scene_lights_render)
+        return (False, sh.use_scene_lights_render, sh.selected_studio_light.path, sh.studiolight_rotate_z,
+                sh.studiolight_intensity, sh.studiolight_background_alpha)
+
     def _vp_export(self, depsgraph, context=None):
         """The viewport's export. Adaptive subdivision dices for the view (Cycles' sync_view sets
         the dicing camera from the 3D view, at the region's full size, on every draw): the view
@@ -211,7 +234,15 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
                 print("Parhelion: viewport:", msg, flush=True)
             warned.add(msg)
 
-        path = scene_export.export_scene(depsgraph, self._vp_dir, warn, files=self._vp_files, dicing=dicing)
+        space = getattr(context, "space_data", None)
+        shading = getattr(space, "shading", None)
+        rp = getattr(getattr(shading, "cycles", None), "render_pass", "COMBINED")
+        if rp != "COMBINED":
+            warn(f"the viewport's Render Pass {rp} is not supported; Combined is shown")
+        self._vp_shading_key = self._shading_settings(context)
+        self._vp_hidden = self._hidden_in_view(context, depsgraph.scene)
+        path = scene_export.export_scene(depsgraph, self._vp_dir, warn, files=self._vp_files, dicing=dicing,
+                                         shading=shading, space=space if shading is not None else None)
         self._vp_warned = warned
         self._vp_export_s = time.monotonic() - t0
         if STATS:
@@ -237,7 +268,9 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
             kinds = (bpy.types.Material, bpy.types.World, bpy.types.Light, bpy.types.NodeTree,
                      bpy.types.Image, bpy.types.Texture, bpy.types.Mesh, bpy.types.Collection)
             updates = list(depsgraph.updates)
-            dicing_changed = self._vp_dicing_key != self._dicing_settings(scene)
+            dicing_changed = (self._vp_dicing_key != self._dicing_settings(scene)
+                              or self._vp_shading_key != self._shading_settings(context)
+                              or self._vp_hidden != self._hidden_in_view(context, scene))
             if not dicing_changed and not any(u.is_updated_geometry or u.is_updated_transform or u.is_updated_shading
                                               or isinstance(u.id, kinds) for u in updates):
                 self._vp.post(samples=samples, denoise=dn, adaptive=viewport_adaptive(scene))
@@ -256,6 +289,8 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
         if vp is None:
             return
         region, rv3d = context.region, context.region_data
+        if getattr(self, "_vp_shading_key", None) != self._shading_settings(context):
+            self.tag_update()   # Scene World/Lights or the studio light changed: export again
         cam = view_camera(rv3d, depsgraph)
         # Render Properties > Performance > Pixel Size, as Cycles (blender/sync.cpp): Automatic
         # is 2 above a UI scale of 1.5 (Retina), so it renders at half resolution in each axis.
@@ -359,13 +394,7 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
         cs = scene.cycles
         self._time_limit = cs.time_limit   # Cycles: final renders only
         if cs.use_denoising and getattr(view_layer.cycles, "use_denoising", True):
-            if cs.denoiser == "OPENIMAGEDENOISE":
-                # Cycles' Quality, Prefilter and Passes (blender/sync.cpp get_denoise_params).
-                args += ["--denoiser", "oidn", "--denoise-quality", cs.denoising_quality.lower(),
-                         "--denoise-prefilter", cs.denoising_prefilter.lower(),
-                         "--denoise-guides", cs.denoising_input_passes.lower()]
-            else:
-                self._warn(f"denoiser {cs.denoiser} is not supported; the image is not denoised")
+            args += self._denoise_args(cs)
         device = getattr(getattr(scene, "parhelion", None), "device", "METAL").lower()
 
         try:
@@ -406,6 +435,16 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
             msg += f", denoised ({rr['denoiser']}, {rr['denoise_ms']:.0f} ms)"
         print(msg, flush=True)
         self.update_stats("", msg)
+
+    def _denoise_args(self, cs):
+        """The server's denoiser arguments for the scene's render denoiser settings (Cycles'
+        Quality, Prefilter and Passes, blender/sync.cpp get_denoise_params)."""
+        if cs.denoiser == "OPENIMAGEDENOISE":
+            return ["--denoiser", "oidn", "--denoise-quality", cs.denoising_quality.lower(),
+                    "--denoise-prefilter", cs.denoising_prefilter.lower(),
+                    "--denoise-guides", cs.denoising_input_passes.lower()]
+        self._warn(f"denoiser {cs.denoiser} is not supported; the image is not denoised")
+        return []
 
     def bake(self, depsgraph, obj, pass_type, pass_filter, width, height):
         """Cycles' bake (blender/session.cpp BlenderSession::bake): Blender gives each texel of the
@@ -453,8 +492,13 @@ class ParhelionRenderEngine(bpy.types.RenderEngine):
             if seed is not None:
                 args.append("--bake-seed")
             cs = scene.cycles
-            if cs.use_denoising:
-                self._warn("baked images are not denoised yet (Cycles denoises the passes that support it)")
+            # Cycles denoises a bake whose pass supports it (BlenderSession::bake_pass: of the
+            # bakeable passes only Combined), with the render's denoiser settings and the
+            # baked surfaces' albedo and normal as guides, over the bake image.
+            vl = depsgraph.view_layer
+            if (cs.use_denoising and pass_type == "COMBINED"
+                    and getattr(getattr(vl, "cycles", None), "use_denoising", True)):
+                args += self._denoise_args(cs)
             device = getattr(getattr(scene, "parhelion", None), "device", "METAL").lower()
             if device != "metal":
                 self.report({"ERROR"}, "Parhelion: baking needs the Metal device")

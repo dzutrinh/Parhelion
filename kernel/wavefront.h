@@ -50,7 +50,7 @@
 //   hit      t, u, v, instance (bits); hit_prim: primitive, ~0 for a miss
 //   sh_o / sh_d / sh_c   shadow ray: origin + tmax, direction + budget | indirect << 31,
 //                        contribution + ratio-tracking seed
-//   vol      volume stack (2 words), vbounce | vbounds << 16, K_PATH_VOL_DONE (volumes only)
+//   vol      volume stack (3 words), vbounce | vbounds << 15 | K_PATH_VOL_DONE << 31 (volumes only)
 //   sh_vol   shadow ray's volume stack (volumes only)
 //   ctx      dP, dD (bits), depths, lp | tofs (K_FEAT2_CTX only: Light Path, differentials;
 //            lp in the low 8 bits, K_PATH_SPECTRAL in bit 8, tofs with its low 9 mantissa bits dropped above)
@@ -83,6 +83,7 @@
 #define K_WF_COUNT_SSS_B 4u // then rounds alternate A -> B -> A ...
 #define K_WF_COUNT_SH_SHADE 5u // shadow rays with hits to shade (k_wf_shadow_isect -> _shade)
 #define K_WF_COUNT_SH_CONT 6u  // shadow rays that go on (k_wf_shadow_shade -> next round's _isect)
+#define K_WF_COUNT_MNEE 7u     // hits on caustic receivers (k_wf_intersect -> k_wf_mnee)
 #define K_WF_NO_HIT 0xFFFFFFFFu
 #define K_WF_MAX_KEYS 64u
 #define K_WF_KEY_COUNTS 16u                     // counters[]: per-key counts
@@ -140,6 +141,15 @@ struct WfState {
     device float4* sh_t;
     device uint* queue_sh_shade;
     device uint* queue_sh_cont;
+    // Shadow caustics (K_FEAT2_MNEE; else stubs): k_wf_mnee's walk for the path's hit
+    // (MneePre): mn0 wo + sh_tmax, mn1 throughput + light, mn2 sh_o + info, mn3 sh_dir,
+    // mn4 sh_self (inst, prim, time bits).
+    device float4* mn0;
+    device float4* mn1;
+    device float4* mn2;
+    device float4* mn3;
+    device uint4* mn4;
+    device uint* queue_mnee; // the paths k_wf_mnee walks (Cycles' INTERSECT_MNEE queue)
 };
 
 // Transparent hits a shadow ray records per round (Cycles'
@@ -189,6 +199,7 @@ inline PathState wf_load(WfState w, uint p)
     if (K_HAS2(K_FEAT2_LIGHTS))
         ps.flags |= w.lamp[p] << K_PATH_LAMP_SHIFT;
     ps.feat_tp = K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u ? w.feat[p].xyz : one3();
+    ps.feat_d = K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u ? w.feat[p].w : 0.0f;
     float4 rad = *wf_field(w, 3u, p);
     ps.radiance = rad.xyz;
     ps.min_ray_pdf = rad.w;
@@ -197,15 +208,17 @@ inline PathState wf_load(WfState w, uint p)
     ps.mis_n = as_type<uint>(m.w);
     ps.vs0 = K_VOL_STACK_EMPTY;
     ps.vs1 = K_VOL_STACK_EMPTY;
+    ps.vs2 = K_VOL_STACK_EMPTY;
     ps.vbounce = 0u;
     ps.vbounds = 0u;
     if (K_HAS(K_FEAT_VOLUME)) {
         uint4 v = w.vol[p];
         ps.vs0 = v.x;
         ps.vs1 = v.y;
-        ps.vbounce = v.z & 0xFFFFu;
-        ps.vbounds = v.z >> 16u;
-        ps.flags |= v.w & K_PATH_VOL_DONE;
+        ps.vs2 = v.z;
+        ps.vbounce = v.w & 0x7FFFu;
+        ps.vbounds = (v.w >> 15u) & 0x7FFFu;
+        ps.flags |= (v.w >> 31u) != 0u ? K_PATH_VOL_DONE : 0u;
     }
     ps.depths = 0u;
     ps.lp = K_LP_CAMERA;
@@ -223,11 +236,13 @@ inline PathState wf_load(WfState w, uint p)
     }
     ps.self = ray_self_none(0.5f);
     ps.link = 0u; // linking runs on the single-kernel integrator
+    ps.pflags = 0u; // the extended passes run on the single-kernel integrator
     if (K_HAS2(K_FEAT2_SELF)) {
         uint4 v = w.self[p];
         ps.self.inst = v.x;
         ps.self.prim = v.y;
         ps.self.time = as_type<float>(v.z);
+        ps.pflags = v.w; // the MNEE flags (K_PP_MNEE_*)
     }
     return ps;
 }
@@ -242,10 +257,11 @@ inline void wf_store(WfState w, uint p, PathState ps)
     *wf_field(w, 3u, p) = float4(ps.radiance, ps.min_ray_pdf);
     *wf_field(w, 4u, p) = float4(ps.mis_origin, as_type<float>(ps.mis_n));
     if (K_HAS(K_FEAT_PASSES) && (ps.flags & K_PATH_FEATURES) != 0u)
-        w.feat[p] = float4(ps.feat_tp, 0.0f);
+        w.feat[p] = float4(ps.feat_tp, ps.feat_d);
     if (K_HAS(K_FEAT_VOLUME))
-        w.vol[p] = uint4(ps.vs0, ps.vs1, min(ps.vbounce, 0xFFFFu) | (min(ps.vbounds, 0xFFFFu) << 16u),
-                         ps.flags & K_PATH_VOL_DONE);
+        w.vol[p] = uint4(ps.vs0, ps.vs1, ps.vs2,
+                         min(ps.vbounce, 0x7FFFu) | (min(ps.vbounds, 0x7FFFu) << 15u) |
+                             ((ps.flags & K_PATH_VOL_DONE) != 0u ? 0x80000000u : 0u));
     if (K_HAS2(K_FEAT2_LIGHTS))
         w.lamp[p] = ps.flags >> K_PATH_LAMP_SHIFT;
     if (K_HAS2(K_FEAT2_CTX))
@@ -253,7 +269,8 @@ inline void wf_store(WfState w, uint p, PathState ps)
                          (as_type<uint>(ps.tofs) & ~0x1FFu) | (ps.lp & 0xFFu) |
                              ((ps.flags & K_PATH_SPECTRAL) != 0u ? 0x100u : 0u));
     if (K_HAS2(K_FEAT2_SELF))
-        w.self[p] = uint4(ps.self.inst, ps.self.prim, as_type<uint>(ps.self.time), 0u);
+        w.self[p] = uint4(ps.self.inst, ps.self.prim, as_type<uint>(ps.self.time),
+                          ps.pflags & (K_PP_MNEE_VALID | K_PP_MNEE_RECV | K_PP_MNEE_CULL));
 }
 
 inline void wf_store_shadow(WfState w, uint p, ShadowRay sh)
@@ -262,7 +279,7 @@ inline void wf_store_shadow(WfState w, uint p, ShadowRay sh)
     w.sh_d[p] = float4(sh.dir, as_type<float>(sh.budget | (sh.indirect << 31u)));
     w.sh_c[p] = float4(sh.contrib, as_type<float>(sh.seed));
     if (K_HAS(K_FEAT_VOLUME))
-        w.sh_vol[p] = uint4(sh.vs0, sh.vs1, 0u, 0u);
+        w.sh_vol[p] = uint4(sh.vs0, sh.vs1, sh.vs2, 0u);
     if (K_HAS2(K_FEAT2_SELF))
         w.sh_self[p] = uint4(sh.self.inst, sh.self.prim, as_type<uint>(sh.self.time), 0u);
 }
@@ -285,10 +302,12 @@ inline ShadowRay wf_load_shadow(WfState w, uint p)
     sh.seed = as_type<uint>(c.w);
     sh.vs0 = K_VOL_STACK_EMPTY;
     sh.vs1 = K_VOL_STACK_EMPTY;
+    sh.vs2 = K_VOL_STACK_EMPTY;
     if (K_HAS(K_FEAT_VOLUME)) {
         uint4 v = w.sh_vol[p];
         sh.vs0 = v.x;
         sh.vs1 = v.y;
+        sh.vs2 = v.z;
     }
     sh.self = ray_self_none(0.5f);
     if (K_HAS2(K_FEAT2_SELF)) {
@@ -491,12 +510,45 @@ inline void wf_store_walk_shadow(WfState w, uint p, ShadowWalk sw, uint found, b
 }
 
 // Where the next round's search starts (k_wf_shadow_shade, for a ray that goes on).
+inline void wf_store_mnee(WfState w, uint p, MneePre m)
+{
+    w.mn2[p].w = as_type<float>(m.info);
+    if ((m.info & K_MNEE_PRE_OK) == 0u)
+        return;
+    w.mn0[p] = float4(m.res.wo, m.res.sh_tmax);
+    w.mn1[p] = float4(m.res.throughput, as_type<float>(m.light));
+    w.mn2[p] = float4(m.res.sh_o, as_type<float>(m.info));
+    w.mn3[p] = float4(m.res.sh_dir, 0.0f);
+    w.mn4[p] = uint4(m.res.sh_self.inst, m.res.sh_self.prim, as_type<uint>(m.res.sh_self.time), 0u);
+}
+
+inline MneePre wf_load_mnee(WfState w, uint p)
+{
+    MneePre m = mnee_pre_none();
+    float4 c = w.mn2[p];
+    m.info = as_type<uint>(c.w);
+    if ((m.info & K_MNEE_PRE_OK) == 0u)
+        return m;
+    float4 a = w.mn0[p], b = w.mn1[p], d = w.mn3[p];
+    uint4 e = w.mn4[p];
+    m.res.wo = a.xyz;
+    m.res.sh_tmax = a.w;
+    m.res.throughput = b.xyz;
+    m.light = as_type<uint>(b.w);
+    m.res.sh_o = c.xyz;
+    m.res.sh_dir = d.xyz;
+    m.res.sh_self.inst = e.x;
+    m.res.sh_self.prim = e.y;
+    m.res.sh_self.time = as_type<float>(e.z);
+    return m;
+}
+
 inline void wf_store_shadow_resume(WfState w, uint p, ShadowWalk sw)
 {
     w.sh_o[p] = float4(sw.o, sw.tmax);
     w.sh_c[p].w = as_type<float>(sw.rng);
     if (K_HAS(K_FEAT_VOLUME))
-        w.sh_vol[p] = uint4(sw.s0, sw.s1, 0u, 0u);
+        w.sh_vol[p] = uint4(sw.s0, sw.s1, sw.s2, 0u);
     if (K_HAS2(K_FEAT2_SELF))
         w.sh_self[p] = uint4(sw.self.inst, sw.self.prim, as_type<uint>(sw.self.time), 0u);
 }

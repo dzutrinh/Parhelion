@@ -89,6 +89,16 @@ void append_extended_passes(ExrImage& im, Device& dev, const std::vector<kernel:
                 return w > 0.0f ? comp(at(i, l.fpass[K_FP_MOTION]), c) / w : 0.0f;
             });
     }
+    // Cycles' Denoising Data beyond Albedo and Normal: averages over the samples.
+    if (bits & (1u << K_FP_DN_SPEC)) {
+        static const char* ch[3] = {"R", "G", "B"};
+        for (int c = 0; c < 3; c++)
+            add(std::string("Denoising Specular Albedo.") + ch[c], [&](size_t i) { return comp(at(i, l.fpass[K_FP_DN_SPEC]), c) * inv(i); });
+    }
+    if (bits & (1u << K_FP_DN_RD)) {
+        add("Denoising Roughness.X", [&](size_t i) { return at(i, l.fpass[K_FP_DN_RD]).x * inv(i); });
+        add("Denoising Depth.Z", [&](size_t i) { return at(i, l.fpass[K_FP_DN_RD]).y * inv(i); });
+    }
     if (bits & (1u << K_FP_MIST))
         add("Mist.Z", [&](size_t i) { return std::clamp(1.0f - at(i, l.fpass[K_FP_MIST]).x * inv(i), 0.0f, 1.0f); });
     if (bits & (1u << K_FP_UV)) {

@@ -1343,7 +1343,7 @@
             "source": 1
           },
           "image": {
-            "bufferView": 26,
+            "bufferView": 27,
             "mimeType": "image/png",
             "name": "rt_planet"
           },
@@ -3687,6 +3687,13 @@
     },
     "light_objects": []
   },
+  "render_time_s": 194.66,
+  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
+  "mean_rgb": [
+    0.43548635747946973,
+    0.4595285093956758,
+    0.4401364163641483
+  ],
   "cycles_settings": {
     "engine": "CYCLES",
     "cycles": {
@@ -3865,12 +3872,5 @@
       "angle_y": 0.6981316804885864,
       "angle_x": 0.9994651675224304
     }
-  },
-  "render_time_s": 199.18,
-  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
-  "mean_rgb": [
-    0.43548608552878504,
-    0.45952808931950423,
-    0.4401361314593596
-  ]
+  }
 }

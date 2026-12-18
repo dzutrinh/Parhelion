@@ -4,6 +4,7 @@
 #define PARHELION_KERNEL_GEOMETRY_H
 
 #include "scene_data.h"
+#include "gsplat.h"
 
 K_NAMESPACE_BEGIN
 
@@ -292,17 +293,30 @@ K_INLINE Surface surface_from_point_hit(KernelScene sc, Hit h, float3 ro, float3
     Surface s;
     s.curve = false;
     s.p = ro + rd * h.t;
-    float3 d = s.p - xform_point(inst, c.xyz);
-    s.ng = dot(d, d) > 0.0f ? normalize(d) : -normalize(rd);
+    s.backfacing = false; // only the sphere's front is hit
+    if ((mesh.flags & K_MESH_GSPLAT) != 0u) {
+        // Cycles' gsplat_normal through object_normal_transform, then shader_setup_from_ray's
+        // backfacing test (Ng towards the incoming ray).
+        float3 nb = gsplat_normal(sc, inst.mesh, sc.indices[prim * 3u]);
+        float3 nw = xform_normal(inst, gs_from_blender(nb));
+        s.ng = dot(nw, nw) > 0.0f ? normalize(nw) : -normalize(rd);
+        if (dot(s.ng, rd) > 0.0f) {
+            s.ng = -s.ng;
+            s.backfacing = true;
+        }
+    } else {
+        float3 d = s.p - xform_point(inst, c.xyz);
+        s.ng = dot(d, d) > 0.0f ? normalize(d) : -normalize(rd);
+    }
     s.ns = s.ng;
-    // Object space: M^T n is along the object-space normal (n = M^-T n_obj).
-    float3 no = inst.xform[0].xyz * s.ng.x + inst.xform[1].xyz * s.ng.y + inst.xform[2].xyz * s.ng.z;
-    s.n_obj = dot(no, no) > 0.0f ? normalize(no) : s.ng;
+    // Object space: M^T n is along the object-space normal (n = M^-T n_obj); authored side.
+    const float3 na = s.backfacing ? -s.ng : s.ng;
+    float3 no = inst.xform[0].xyz * na.x + inst.xform[1].xyz * na.y + inst.xform[2].xyz * na.z;
+    s.n_obj = dot(no, no) > 0.0f ? normalize(no) : na;
     s.t_obj = make_float3(0.0f, 0.0f, 0.0f);
     s.t_sign = 1.0f;
     s.instance = h.instance;
     s.uv = make_float2(0.0f, 0.0f);
-    s.backfacing = false; // only the sphere's front is hit
     s.material = sc.tri_material[prim];
     s.mflags = sc.materials[s.material].flags;
     s.rand_wavelength = 0.0f;

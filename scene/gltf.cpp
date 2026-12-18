@@ -484,7 +484,7 @@ private:
             }
             uint32_t base = uint32_t(m.positions.size());
             size_t nv = pos.size() / 3;
-            // Node-graph attributes (tools/export_scene.py writes them as
+            // Node-graph attributes (blender/parhelion/graphs.py writes them as
             // "_HX_<n>"; the manifest names them). Raw Blender values.
             for (const auto& [key, acc] : attr.members()) {
                 if (key.rfind("_HX_", 0) != 0)

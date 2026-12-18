@@ -42,7 +42,7 @@
   },
   "seed": 0,
   "materials": "Node-graph materials, one per sphere (see graphs); the glTF materials are the exporter's placeholders",
-  "blender_version": "5.2.3 LTS",
+  "blender_version": "5.3.1",
   "layout": {
     "grid": "8 rows x 6 UV spheres (64 x 32), radius 0.4, spacing 1.0, centred; camera at (0,0,13) looking -Z",
     "spheres": [
@@ -1420,7 +1420,7 @@
   },
   "graphs": {
     "format": 1,
-    "blender_version": "5.2.3 LTS",
+    "blender_version": "5.3.1",
     "materials": {
       "R1C1_diffuse_lambert": {
         "use_nodes": true,
@@ -1435,6 +1435,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1449,23 +1451,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -1483,17 +1468,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C2_diffuse_on_0.5": {
@@ -1509,6 +1511,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1523,23 +1527,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -1557,17 +1544,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C3_diffuse_on_1.0": {
@@ -1583,6 +1587,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1597,23 +1603,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -1631,17 +1620,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C4_translucent": {
@@ -1657,6 +1663,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1671,23 +1679,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfTranslucent",
               "name": "Translucent BSDF",
               "props": {},
@@ -1704,17 +1695,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C5_toon_diffuse": {
@@ -1730,6 +1738,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1744,23 +1754,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfToon",
               "name": "Toon BSDF",
               "props": {
@@ -1781,17 +1774,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R1C6_toon_glossy": {
@@ -1807,6 +1817,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1821,23 +1833,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfToon",
               "name": "Toon BSDF",
               "props": {
@@ -1858,17 +1853,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R2C1_glossy_ggx_r0.2": {
@@ -1884,6 +1896,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1898,23 +1912,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -1941,17 +1938,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R2C2_glossy_beckmann_r0.3": {
@@ -1967,6 +1981,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1981,23 +1997,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -2024,17 +2023,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R2C3_glossy_ashikhmin_r0.3": {
@@ -2050,6 +2066,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2064,23 +2082,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -2107,17 +2108,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R2C4_glossy_mggx_r0.5_tint": {
@@ -2133,6 +2151,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2147,23 +2167,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -2190,17 +2193,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R2C5_glossy_ggx_aniso0.7": {
@@ -2216,6 +2236,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2230,23 +2252,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -2273,17 +2278,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R2C6_glossy_beckmann_aniso-0.5": {
@@ -2299,6 +2321,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2313,23 +2337,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -2356,17 +2363,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R3C1_glass_ggx_r0": {
@@ -2382,6 +2406,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2396,6 +2422,38 @@
           "nodes": [
             {
               "id": 0,
+              "type": "ShaderNodeBsdfGlass",
+              "name": "Glass BSDF",
+              "props": {
+                "distribution": "GGX"
+              },
+              "inputs": {
+                "Color": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Roughness": 0.0,
+                "Anisotropy": 0.0,
+                "Rotation": 0.0,
+                "IOR": 1.5,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            },
+            {
+              "id": 1,
               "type": "ShaderNodeOutputMaterial",
               "name": "Material Output",
               "props": {
@@ -2410,42 +2468,17 @@
                 ],
                 "Thickness": 0.0
               }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeBsdfGlass",
-              "name": "Glass BSDF",
-              "props": {
-                "distribution": "GGX"
-              },
-              "inputs": {
-                "Color": [
-                  1.0,
-                  1.0,
-                  1.0,
-                  1.0
-                ],
-                "Roughness": 0.0,
-                "IOR": 1.5,
-                "Normal": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thin Film Thickness": 0.0,
-                "Thin Film IOR": 1.3300000429153442
-              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R3C2_glass_mggx_r0.3_tint": {
@@ -2461,6 +2494,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2475,6 +2510,38 @@
           "nodes": [
             {
               "id": 0,
+              "type": "ShaderNodeBsdfGlass",
+              "name": "Glass BSDF",
+              "props": {
+                "distribution": "MULTI_GGX"
+              },
+              "inputs": {
+                "Color": [
+                  0.800000011920929,
+                  0.8999999761581421,
+                  1.0,
+                  1.0
+                ],
+                "Roughness": 0.30000001192092896,
+                "Anisotropy": 0.0,
+                "Rotation": 0.0,
+                "IOR": 1.4500000476837158,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            },
+            {
+              "id": 1,
               "type": "ShaderNodeOutputMaterial",
               "name": "Material Output",
               "props": {
@@ -2489,42 +2556,17 @@
                 ],
                 "Thickness": 0.0
               }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeBsdfGlass",
-              "name": "Glass BSDF",
-              "props": {
-                "distribution": "MULTI_GGX"
-              },
-              "inputs": {
-                "Color": [
-                  0.800000011920929,
-                  0.8999999761581421,
-                  1.0,
-                  1.0
-                ],
-                "Roughness": 0.30000001192092896,
-                "IOR": 1.4500000476837158,
-                "Normal": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thin Film Thickness": 0.0,
-                "Thin Film IOR": 1.3300000429153442
-              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R3C3_glass_beckmann_r0.2": {
@@ -2540,6 +2582,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2554,6 +2598,38 @@
           "nodes": [
             {
               "id": 0,
+              "type": "ShaderNodeBsdfGlass",
+              "name": "Glass BSDF",
+              "props": {
+                "distribution": "BECKMANN"
+              },
+              "inputs": {
+                "Color": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Roughness": 0.20000000298023224,
+                "Anisotropy": 0.0,
+                "Rotation": 0.0,
+                "IOR": 1.5,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thin Film Thickness": 0.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            },
+            {
+              "id": 1,
               "type": "ShaderNodeOutputMaterial",
               "name": "Material Output",
               "props": {
@@ -2568,42 +2644,17 @@
                 ],
                 "Thickness": 0.0
               }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeBsdfGlass",
-              "name": "Glass BSDF",
-              "props": {
-                "distribution": "BECKMANN"
-              },
-              "inputs": {
-                "Color": [
-                  1.0,
-                  1.0,
-                  1.0,
-                  1.0
-                ],
-                "Roughness": 0.20000000298023224,
-                "IOR": 1.5,
-                "Normal": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thin Film Thickness": 0.0,
-                "Thin Film IOR": 1.3300000429153442
-              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R3C4_refraction_ggx_r0.1": {
@@ -2619,6 +2670,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2633,23 +2686,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfRefraction",
               "name": "Refraction BSDF",
               "props": {
@@ -2670,17 +2706,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R3C5_refraction_beckmann_r0.3": {
@@ -2696,6 +2749,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2710,23 +2765,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfRefraction",
               "name": "Refraction BSDF",
               "props": {
@@ -2747,17 +2785,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R3C6_glass_film_400": {
@@ -2773,6 +2828,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2787,6 +2844,38 @@
           "nodes": [
             {
               "id": 0,
+              "type": "ShaderNodeBsdfGlass",
+              "name": "Glass BSDF",
+              "props": {
+                "distribution": "GGX"
+              },
+              "inputs": {
+                "Color": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "Roughness": 0.05000000074505806,
+                "Anisotropy": 0.0,
+                "Rotation": 0.0,
+                "IOR": 1.5,
+                "Normal": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Tangent": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thin Film Thickness": 400.0,
+                "Thin Film IOR": 1.3300000429153442
+              }
+            },
+            {
+              "id": 1,
               "type": "ShaderNodeOutputMaterial",
               "name": "Material Output",
               "props": {
@@ -2801,42 +2890,17 @@
                 ],
                 "Thickness": 0.0
               }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeBsdfGlass",
-              "name": "Glass BSDF",
-              "props": {
-                "distribution": "GGX"
-              },
-              "inputs": {
-                "Color": [
-                  1.0,
-                  1.0,
-                  1.0,
-                  1.0
-                ],
-                "Roughness": 0.05000000074505806,
-                "IOR": 1.5,
-                "Normal": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thin Film Thickness": 400.0,
-                "Thin Film IOR": 1.3300000429153442
-              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R4C1_metal_f82_ggx_r0.3": {
@@ -2852,6 +2916,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2866,23 +2932,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfMetallic",
               "name": "Metallic BSDF",
               "props": {
@@ -2918,17 +2967,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R4C2_metal_f82_mggx_aniso0.6": {
@@ -2944,6 +3010,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -2958,23 +3026,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfMetallic",
               "name": "Metallic BSDF",
               "props": {
@@ -3010,17 +3061,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R4C3_metal_gold_ggx_r0.2": {
@@ -3036,6 +3104,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3050,23 +3120,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfMetallic",
               "name": "Metallic BSDF",
               "props": {
@@ -3100,17 +3153,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R4C4_metal_conductor_mggx_r0.5": {
@@ -3126,6 +3196,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3140,23 +3212,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfMetallic",
               "name": "Metallic BSDF",
               "props": {
@@ -3190,17 +3245,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R4C5_metal_f82_beckmann_r0.3": {
@@ -3216,6 +3288,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3230,23 +3304,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfMetallic",
               "name": "Metallic BSDF",
               "props": {
@@ -3282,17 +3339,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R4C6_metal_f82_film_300": {
@@ -3308,6 +3382,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3322,23 +3398,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfMetallic",
               "name": "Metallic BSDF",
               "props": {
@@ -3374,17 +3433,34 @@
                 "Thin Film Thickness": 300.0,
                 "Thin Film IOR": 1.5
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R5C1_sheen_microfiber": {
@@ -3400,6 +3476,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3414,30 +3492,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeAddShader",
-              "name": "Add Shader",
-              "props": {},
-              "inputs": {}
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -3457,7 +3511,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfSheen",
               "name": "Sheen BSDF",
               "props": {
@@ -3477,29 +3531,53 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeAddShader",
+              "name": "Add Shader",
+              "props": {},
+              "inputs": {}
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R5C2_sheen_velvet": {
@@ -3515,6 +3593,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3529,30 +3609,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeAddShader",
-              "name": "Add Shader",
-              "props": {},
-              "inputs": {}
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -3572,7 +3628,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfSheen",
               "name": "Sheen BSDF",
               "props": {
@@ -3592,29 +3648,53 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeAddShader",
+              "name": "Add Shader",
+              "props": {},
+              "inputs": {}
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R5C3_sss_random_walk": {
@@ -3630,6 +3710,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3644,23 +3726,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeSubsurfaceScattering",
               "name": "Subsurface Scattering",
               "props": {
@@ -3688,17 +3753,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSSRDF",
               0,
+              "BSSRDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R5C4_sss_skin": {
@@ -3714,6 +3796,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3728,23 +3812,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeSubsurfaceScattering",
               "name": "Subsurface Scattering",
               "props": {
@@ -3771,17 +3838,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSSRDF",
               0,
+              "BSSRDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R5C5_emission": {
@@ -3797,6 +3881,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3811,6 +3897,21 @@
           "nodes": [
             {
               "id": 0,
+              "type": "ShaderNodeEmission",
+              "name": "Emission",
+              "props": {},
+              "inputs": {
+                "Color": [
+                  1.0,
+                  0.5,
+                  0.10000000149011612,
+                  1.0
+                ],
+                "Strength": 2.0
+              }
+            },
+            {
+              "id": 1,
               "type": "ShaderNodeOutputMaterial",
               "name": "Material Output",
               "props": {
@@ -3825,32 +3926,17 @@
                 ],
                 "Thickness": 0.0
               }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeEmission",
-              "name": "Emission",
-              "props": {},
-              "inputs": {
-                "Color": [
-                  1.0,
-                  0.5,
-                  0.10000000149011612,
-                  1.0
-                ],
-                "Strength": 2.0
-              }
             }
           ],
           "links": [
             [
-              1,
-              "Emission",
               0,
+              "Emission",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R5C6_transparent_tint": {
@@ -3866,6 +3952,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3880,6 +3968,20 @@
           "nodes": [
             {
               "id": 0,
+              "type": "ShaderNodeBsdfTransparent",
+              "name": "Transparent BSDF",
+              "props": {},
+              "inputs": {
+                "Color": [
+                  0.8999999761581421,
+                  0.5,
+                  0.30000001192092896,
+                  1.0
+                ]
+              }
+            },
+            {
+              "id": 1,
               "type": "ShaderNodeOutputMaterial",
               "name": "Material Output",
               "props": {
@@ -3894,31 +3996,17 @@
                 ],
                 "Thickness": 0.0
               }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeBsdfTransparent",
-              "name": "Transparent BSDF",
-              "props": {},
-              "inputs": {
-                "Color": [
-                  0.8999999761581421,
-                  0.5,
-                  0.30000001192092896,
-                  1.0
-                ]
-              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R6C1_mix_diffuse_glossy": {
@@ -3934,6 +4022,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -3948,32 +4038,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeMixShader",
-              "name": "Mix Shader",
-              "props": {},
-              "inputs": {
-                "Fac": 0.30000001192092896
-              }
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -3993,7 +4057,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -4020,29 +4084,55 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeMixShader",
+              "name": "Mix Shader",
+              "props": {},
+              "inputs": {
+                "Fac": 0.30000001192092896
+              }
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R6C2_add_diffuse_glossy": {
@@ -4058,6 +4148,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -4072,30 +4164,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeAddShader",
-              "name": "Add Shader",
-              "props": {},
-              "inputs": {}
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -4115,7 +4183,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -4142,29 +4210,53 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeAddShader",
+              "name": "Add Shader",
+              "props": {},
+              "inputs": {}
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R6C3_mix_principled_transparent": {
@@ -4180,6 +4272,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -4194,32 +4288,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeMixShader",
-              "name": "Mix Shader",
-              "props": {},
-              "inputs": {
-                "Fac": 0.5
-              }
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -4267,6 +4335,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -4301,7 +4371,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfTransparent",
               "name": "Transparent BSDF",
               "props": {},
@@ -4313,29 +4383,55 @@
                   1.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeMixShader",
+              "name": "Mix Shader",
+              "props": {},
+              "inputs": {
+                "Fac": 0.5
+              }
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R6C4_mix_varying_fac": {
@@ -4351,6 +4447,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -4365,32 +4463,15 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
+              "type": "ShaderNodeTexCoord",
+              "name": "Texture Coordinate",
               "props": {
-                "is_active_output": true,
-                "target": "ALL"
+                "from_instancer": false
               },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
+              "inputs": {}
             },
             {
               "id": 1,
-              "type": "ShaderNodeMixShader",
-              "name": "Mix Shader",
-              "props": {},
-              "inputs": {
-                "Fac": 0.5
-              }
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeSeparateXYZ",
               "name": "Separate XYZ",
               "props": {},
@@ -4403,16 +4484,7 @@
               }
             },
             {
-              "id": 3,
-              "type": "ShaderNodeTexCoord",
-              "name": "Texture Coordinate",
-              "props": {
-                "from_instancer": false
-              },
-              "inputs": {}
-            },
-            {
-              "id": 4,
+              "id": 2,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -4432,7 +4504,7 @@
               }
             },
             {
-              "id": 5,
+              "id": 3,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -4459,41 +4531,67 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 4,
+              "type": "ShaderNodeMixShader",
+              "name": "Mix Shader",
+              "props": {},
+              "inputs": {
+                "Fac": 0.5
+              }
+            },
+            {
+              "id": 5,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              3,
+              0,
               "Generated",
-              2,
+              1,
               "Vector"
             ],
             [
-              2,
-              "Z",
               1,
+              "Z",
+              4,
               "Fac"
             ],
             [
-              4,
+              2,
               "BSDF",
-              1,
+              4,
               "Shader"
             ],
             [
-              5,
+              3,
               "BSDF",
-              1,
+              4,
               "Shader_001"
             ],
             [
-              1,
+              4,
               "Shader",
-              0,
+              5,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 5
         }
       },
       "R6C5_add_emission_diffuse": {
@@ -4509,6 +4607,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -4523,30 +4623,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeAddShader",
-              "name": "Add Shader",
-              "props": {},
-              "inputs": {}
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeEmission",
               "name": "Emission",
               "props": {},
@@ -4561,7 +4637,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -4579,29 +4655,53 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeAddShader",
+              "name": "Add Shader",
+              "props": {},
+              "inputs": {}
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "Emission",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R6C6_mix_holdout": {
@@ -4617,6 +4717,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -4631,32 +4733,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeMixShader",
-              "name": "Mix Shader",
-              "props": {},
-              "inputs": {
-                "Fac": 0.5
-              }
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeBsdfDiffuse",
               "name": "Diffuse BSDF",
               "props": {},
@@ -4676,34 +4752,60 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeHoldout",
               "name": "Holdout",
               "props": {},
               "inputs": {}
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeMixShader",
+              "name": "Mix Shader",
+              "props": {},
+              "inputs": {
+                "Fac": 0.5
+              }
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "Holdout",
               1,
+              "Holdout",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R7C1_principled_diffuse_rough": {
@@ -4719,6 +4821,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -4733,23 +4837,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -4797,6 +4884,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -4829,17 +4918,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R7C2_principled_thin_glass": {
@@ -4855,6 +4961,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -4869,23 +4977,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -4933,6 +5024,8 @@
                   0.0
                 ],
                 "Transmission Weight": 1.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -4965,17 +5058,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R7C3_principled_thin_glass_rough": {
@@ -4991,6 +5101,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5005,23 +5117,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -5069,6 +5164,8 @@
                   0.0
                 ],
                 "Transmission Weight": 1.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -5101,17 +5198,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R7C4_principled_thin_sss": {
@@ -5127,6 +5241,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5141,23 +5257,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -5205,6 +5304,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -5237,17 +5338,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R7C5_ray_portal": {
@@ -5263,6 +5381,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5277,23 +5397,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfRayPortal",
               "name": "Ray Portal BSDF",
               "props": {},
@@ -5315,17 +5418,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R7C6_mix_principled_alpha_glossy": {
@@ -5341,6 +5461,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5355,32 +5477,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeMixShader",
-              "name": "Mix Shader",
-              "props": {},
-              "inputs": {
-                "Fac": 0.4000000059604645
-              }
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -5428,6 +5524,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -5462,7 +5560,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -5489,29 +5587,55 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeMixShader",
+              "name": "Mix Shader",
+              "props": {},
+              "inputs": {
+                "Fac": 0.4000000059604645
+              }
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R8C1_sss_burley": {
@@ -5527,6 +5651,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5541,23 +5667,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeSubsurfaceScattering",
               "name": "Subsurface Scattering",
               "props": {
@@ -5582,17 +5691,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSSRDF",
               0,
+              "BSSRDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R8C2_sss_burley_wide": {
@@ -5608,6 +5734,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5622,23 +5750,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeSubsurfaceScattering",
               "name": "Subsurface Scattering",
               "props": {
@@ -5663,17 +5774,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSSRDF",
               0,
+              "BSSRDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R8C3_principled_burley": {
@@ -5689,6 +5817,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5703,23 +5833,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -5767,6 +5880,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -5799,17 +5914,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R8C4_principled_burley_half": {
@@ -5825,6 +5957,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5839,23 +5973,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -5903,6 +6020,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -5935,17 +6054,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "R8C5_mix_burley_glossy": {
@@ -5961,6 +6097,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -5975,32 +6113,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
-              "type": "ShaderNodeMixShader",
-              "name": "Mix Shader",
-              "props": {},
-              "inputs": {
-                "Fac": 0.30000001192092896
-              }
-            },
-            {
-              "id": 2,
               "type": "ShaderNodeSubsurfaceScattering",
               "name": "Subsurface Scattering",
               "props": {
@@ -6027,7 +6139,7 @@
               }
             },
             {
-              "id": 3,
+              "id": 1,
               "type": "ShaderNodeBsdfAnisotropic",
               "name": "Glossy BSDF",
               "props": {
@@ -6054,29 +6166,55 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 2,
+              "type": "ShaderNodeMixShader",
+              "name": "Mix Shader",
+              "props": {},
+              "inputs": {
+                "Fac": 0.30000001192092896
+              }
+            },
+            {
+              "id": 3,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              2,
+              0,
               "BSSRDF",
-              1,
+              2,
               "Shader"
             ],
             [
-              3,
-              "BSDF",
               1,
+              "BSDF",
+              2,
               "Shader_001"
             ],
             [
-              1,
+              2,
               "Shader",
-              0,
+              3,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 3
         }
       },
       "R8C6_sss_burley_tiny_radius": {
@@ -6092,6 +6230,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -6106,23 +6246,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeSubsurfaceScattering",
               "name": "Subsurface Scattering",
               "props": {
@@ -6147,17 +6270,34 @@
                   0.0
                 ]
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSSRDF",
               0,
+              "BSSRDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       }
     },
@@ -6188,7 +6328,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R1C2_diffuse_on_0.5": {
         "color": [
@@ -6216,7 +6358,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R1C3_diffuse_on_1.0": {
         "color": [
@@ -6244,7 +6388,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R1C4_translucent": {
         "color": [
@@ -6272,7 +6418,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R1C5_toon_diffuse": {
         "color": [
@@ -6300,7 +6448,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R1C6_toon_glossy": {
         "color": [
@@ -6328,7 +6478,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R2C1_glossy_ggx_r0.2": {
         "color": [
@@ -6356,7 +6508,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R2C2_glossy_beckmann_r0.3": {
         "color": [
@@ -6384,7 +6538,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R2C3_glossy_ashikhmin_r0.3": {
         "color": [
@@ -6412,7 +6568,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R2C4_glossy_mggx_r0.5_tint": {
         "color": [
@@ -6440,7 +6598,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R2C5_glossy_ggx_aniso0.7": {
         "color": [
@@ -6468,7 +6628,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R2C6_glossy_beckmann_aniso-0.5": {
         "color": [
@@ -6496,7 +6658,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R3C1_glass_ggx_r0": {
         "color": [
@@ -6524,7 +6688,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R3C2_glass_mggx_r0.3_tint": {
         "color": [
@@ -6552,7 +6718,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R3C3_glass_beckmann_r0.2": {
         "color": [
@@ -6580,7 +6748,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R3C4_refraction_ggx_r0.1": {
         "color": [
@@ -6608,7 +6778,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R3C5_refraction_beckmann_r0.3": {
         "color": [
@@ -6636,7 +6808,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R3C6_glass_film_400": {
         "color": [
@@ -6664,7 +6838,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R4C1_metal_f82_ggx_r0.3": {
         "color": [
@@ -6692,7 +6868,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R4C2_metal_f82_mggx_aniso0.6": {
         "color": [
@@ -6720,7 +6898,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R4C3_metal_gold_ggx_r0.2": {
         "color": [
@@ -6748,7 +6928,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R4C4_metal_conductor_mggx_r0.5": {
         "color": [
@@ -6776,7 +6958,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R4C5_metal_f82_beckmann_r0.3": {
         "color": [
@@ -6804,7 +6988,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R4C6_metal_f82_film_300": {
         "color": [
@@ -6832,7 +7018,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R5C1_sheen_microfiber": {
         "color": [
@@ -6860,7 +7048,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R5C2_sheen_velvet": {
         "color": [
@@ -6888,7 +7078,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R5C3_sss_random_walk": {
         "color": [
@@ -6916,7 +7108,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R5C4_sss_skin": {
         "color": [
@@ -6944,7 +7138,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R5C5_emission": {
         "color": [
@@ -6972,7 +7168,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R5C6_transparent_tint": {
         "color": [
@@ -7000,7 +7198,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R6C1_mix_diffuse_glossy": {
         "color": [
@@ -7028,7 +7228,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R6C2_add_diffuse_glossy": {
         "color": [
@@ -7056,7 +7258,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R6C3_mix_principled_transparent": {
         "color": [
@@ -7084,7 +7288,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R6C4_mix_varying_fac": {
         "color": [
@@ -7112,7 +7318,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R6C5_add_emission_diffuse": {
         "color": [
@@ -7140,7 +7348,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R6C6_mix_holdout": {
         "color": [
@@ -7168,7 +7378,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R7C1_principled_diffuse_rough": {
         "color": [
@@ -7196,7 +7408,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R7C2_principled_thin_glass": {
         "color": [
@@ -7224,7 +7438,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R7C3_principled_thin_glass_rough": {
         "color": [
@@ -7252,7 +7468,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R7C4_principled_thin_sss": {
         "color": [
@@ -7280,7 +7498,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R7C5_ray_portal": {
         "color": [
@@ -7308,7 +7528,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R7C6_mix_principled_alpha_glossy": {
         "color": [
@@ -7336,7 +7558,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R8C1_sss_burley": {
         "color": [
@@ -7364,7 +7588,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R8C2_sss_burley_wide": {
         "color": [
@@ -7392,7 +7618,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R8C3_principled_burley": {
         "color": [
@@ -7420,7 +7648,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R8C4_principled_burley_half": {
         "color": [
@@ -7448,7 +7678,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R8C5_mix_burley_glossy": {
         "color": [
@@ -7476,7 +7708,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sphere_R8C6_sss_burley_tiny_radius": {
         "color": [
@@ -7504,7 +7738,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Camera": {
         "color": [
@@ -7532,8 +7768,14 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       }
+    },
+    "scene_time": {
+      "frame": 1.0,
+      "seconds": 0.041666666666666664
     },
     "world": {
       "use_nodes": true,
@@ -7553,35 +7795,17 @@
         "volume_step_size": 1.0,
         "use_shadows": true
       },
+      "cycles_visibility": {
+        "camera": true,
+        "diffuse": true,
+        "glossy": true,
+        "transmission": true,
+        "scatter": true
+      },
       "graph": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputWorld",
-            "name": "World Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
-            "type": "ShaderNodeBackground",
-            "name": "Background",
-            "props": {},
-            "inputs": {
-              "Color": [
-                0.05000000074505806,
-                0.05000000074505806,
-                0.05000000074505806,
-                1.0
-              ],
-              "Strength": 1.0
-            }
-          },
-          {
-            "id": 2,
             "type": "ShaderNodeTexEnvironment",
             "name": "Environment Texture",
             "props": {
@@ -7590,11 +7814,6 @@
                 "source": "FILE",
                 "colorspace": "Linear Rec.709",
                 "alpha_mode": "PREMUL",
-                "size": [
-                  1024,
-                  512
-                ],
-                "file_format": "OPEN_EXR",
                 "packed": false,
                 "file": "forest.exr"
               },
@@ -7667,11 +7886,36 @@
                 0.0
               ]
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeBackground",
+            "name": "Background",
+            "props": {},
+            "inputs": {
+              "Color": [
+                0.05000000074505806,
+                0.05000000074505806,
+                0.05000000074505806,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          },
+          {
+            "id": 2,
+            "type": "ShaderNodeOutputWorld",
+            "name": "World Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            2,
+            0,
             "Color",
             1,
             "Color"
@@ -7679,20 +7923,21 @@
           [
             1,
             "Background",
-            0,
+            2,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 2
       }
-    }
+    },
+    "light_objects": []
   },
-  "render_time_s": 34.63,
+  "render_time_s": 32.95,
   "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
   "mean_rgb": [
-    0.3472781306236945,
-    0.306396501565277,
-    0.25224828961683676
+    0.34798759023451015,
+    0.3066624096516509,
+    0.2523395593695529
   ],
   "cycles_settings": {
     "engine": "CYCLES",

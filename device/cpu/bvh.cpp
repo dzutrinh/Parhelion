@@ -27,6 +27,11 @@ float3 xform_point(const kernel::KInstance& in, float3 p)
                   simd::dot(in.xform[2].xyz, p) + in.xform[2].w};
 }
 
+float3 xform_normal(const kernel::KInstance& in, float3 n)
+{
+    return float3{simd::dot(in.nxform[0].xyz, n), simd::dot(in.nxform[1].xyz, n), simd::dot(in.nxform[2].xyz, n)};
+}
+
 float area(float3 lo, float3 hi)
 {
     float3 d = simd::max(hi - lo, float3{0, 0, 0});
@@ -111,6 +116,28 @@ void CpuBvh::build(const PackedScene& ps)
             float3 c0{in.xform[0].x, in.xform[1].x, in.xform[2].x}, c1{in.xform[0].y, in.xform[1].y, in.xform[2].y},
                 c2{in.xform[0].z, in.xform[1].z, in.xform[2].z};
             float scale = std::cbrt(std::fabs(simd::dot(simd::cross(c0, c1), c2)));
+            // Splats are not transformed in Cycles: their bound scales by the transform's
+            // largest stretch, its largest singular value: the square root of M^T M's largest
+            // eigenvalue (closed form for symmetric 3x3), padded by 1e-4 against rounding.
+            const bool gsplat = (m.flags & K_MESH_GSPLAT) != 0u;
+            if (gsplat) {
+                const double a = simd::dot(c0, c0), b = simd::dot(c1, c1), c = simd::dot(c2, c2);
+                const double d = simd::dot(c0, c1), e = simd::dot(c1, c2), f = simd::dot(c0, c2);
+                const double q = (a + b + c) / 3.0;
+                const double p1 = d * d + e * e + f * f;
+                const double p2 = (a - q) * (a - q) + (b - q) * (b - q) + (c - q) * (c - q) + 2.0 * p1;
+                double lmax = q;
+                if (p2 > 0.0) {
+                    const double pp = std::sqrt(p2 / 6.0);
+                    const double ba = (a - q) / pp, bb = (b - q) / pp, bc = (c - q) / pp, bd = d / pp,
+                                 be = e / pp, bf = f / pp;
+                    const double det = ba * (bb * bc - be * be) - bd * (bd * bc - be * bf) + bf * (bd * be - bb * bf);
+                    const double phi = std::acos(std::clamp(det / 2.0, -1.0, 1.0)) / 3.0;
+                    lmax = q + 2.0 * pp * std::cos(phi);
+                }
+                scale = float(std::sqrt(std::max(lmax, 0.0)) * 1.0001);
+            }
+            const kernel::KMeshAttr* gma = gsplat ? &ps.mesh_attrs.at(in.mesh) : nullptr;
             for (uint32_t t = 0; t < m.num_triangles; t++) {
                 uint32_t pi = ps.indices[(m.first_triangle + t) * 3];
                 kernel::float4 p = ps.positions[m.first_vertex + pi];
@@ -118,6 +145,21 @@ void CpuBvh::build(const PackedScene& ps)
                 Seg sg;
                 sg.c[0] = sg.c[1] = sg.c[2] = sg.c[3] = kernel::float4{w.x, w.y, w.z, p.w * scale};
                 sg.flags = K_MESH_POINTS;
+                if (gsplat) {
+                    // The rows of S^-1 R^T B M^-1: world vectors into the splat's unit space
+                    // (B: glTF to Blender axes; (B M^-1)^T r = M^-T B^T r).
+                    auto attr = [&](uint32_t slot) {
+                        return ps.attr_data[ps.attr_descs[gma->attr_first + slot].offset + pi];
+                    };
+                    kernel::float4 so = attr(K_GSPLAT_SO);
+                    float3 r[3];
+                    kernel::gsplat_unit_rows(so, attr(K_GSPLAT_ROT), r[0], r[1], r[2]);
+                    for (int k = 0; k < 3; k++) {
+                        float3 a = xform_normal(in, kernel::gs_from_blender(r[k]));
+                        sg.c[k + 1] = kernel::float4{a.x, a.y, a.z, k == 0 ? so.w : 0.0f};
+                    }
+                    sg.flags |= K_MESH_GSPLAT;
+                }
                 sg.curve = pi;
                 float r = p.w * scale;
                 tris_.push_back(Tri{w - r, float3{2 * r, 2 * r, 2 * r}, float3{0, 0, 0}, i, t, mask, uint32_t(segs_.size())});

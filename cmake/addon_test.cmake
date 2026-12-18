@@ -1,5 +1,5 @@
 # The Blender add-on: `blender -b scene.blend -E PARHELION -f 1`
-# with the add-on registered by tools/addon_render.py. Its image must be the CLI's
+# with the add-on registered by addon_render.py. Its image must be the CLI's
 # (`parhelion scene.blend`), pixel for pixel, and so match the scene's Cycles reference; the
 # passes it fills into Blender's render result must be the CLI's too. Half size, as
 # cmake/blend_test.cmake.
@@ -13,7 +13,7 @@ set(OUT ${CMAKE_CURRENT_BINARY_DIR}/addon_${SCENE})
 file(REMOVE_RECURSE ${OUT})
 file(MAKE_DIRECTORY ${OUT})
 set(BLEND ${SCENES}/blend/${SCENE}.blend)
-set(BLENDER_ARGS -b --factory-startup ${BLEND} --python-exit-code 1 --python ${SOURCE_DIR}/tools/addon_render.py
+set(BLENDER_ARGS -b --factory-startup ${BLEND} --python-exit-code 1 --python ${TOOLS_DIR}/addon_render.py
                  -E PARHELION)
 
 function(blender)
@@ -35,7 +35,8 @@ endfunction()
 
 if(NOT MODE STREQUAL "animation")
   execute_process(COMMAND ${PARHELION} ${BLEND} --reexport --resolution-percentage 50
-                          --passes depth,normal,position,denoise --exr ${OUT}/cli.exr
+                          --passes depth,normal,position,denoise,denoising_specular_albedo,denoising_roughness,denoising_depth
+                          --exr ${OUT}/cli.exr
                   RESULT_VARIABLE rc OUTPUT_QUIET)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "parhelion failed on ${SCENE}.blend")
@@ -56,14 +57,14 @@ if(NOT MODE STREQUAL "animation")
 endif()
 
 # Region: the whole frame, then a render region cropped and pasted; the region's pixels
-# must be the whole frame's (tools/check_region.py).
+# must be the whole frame's (check_region.py).
 if(MODE STREQUAL "region")
   set(border 0.13 0.21 0.71 0.86)
   blender(LOG full ARGS -o "${OUT}/full_####" -f 1 -- --percentage 25 --samples 16)
   blender(LOG crop ARGS -o "${OUT}/crop_####" -f 1 -- --percentage 25 --samples 16 --border ${border} --crop)
   blender(LOG paste ARGS -o "${OUT}/paste_####" -f 1 -- --percentage 25 --samples 16 --border ${border})
   execute_process(COMMAND ${BLENDER} -b --factory-startup --python-exit-code 1
-                          --python ${SOURCE_DIR}/tools/check_region.py --
+                          --python ${TOOLS_DIR}/check_region.py --
                           ${OUT}/full_0001.exr ${OUT}/crop_0001.exr ${OUT}/paste_0001.exr ${border}
                   OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0 OR NOT out MATCHES "@@REGION ok")

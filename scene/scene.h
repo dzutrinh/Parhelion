@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scene/colorspace.h"
 #include "kernel/types.h"
 
 #include <simd/simd.h>
@@ -52,7 +53,13 @@ struct Mesh {
     // tri_material its material.
     std::vector<float> point_radius;
     bool is_points() const { return !point_radius.empty(); }
-    // Node-graph data (tools/export_scene.py "meshes"; else Blender's
+    // Gaussian splats (Cycles' PointCloudType::GSplat; kernel/gsplat.h), per point in
+    // Blender's object axes: scale and opacity, rotation (x y z w), radiance base and the
+    // number of SH coefficients, the coefficients (quantised as Cycles stores them).
+    bool gsplat = false;
+    std::vector<float4> gsplat_so, gsplat_rot, gsplat_rad;
+    std::vector<std::vector<float4>> gsplat_sh;
+    // Node-graph data (blender/parhelion/graphs.py "meshes"; else Blender's
     // automatic texture space from the bounds, Blender axes).
     std::vector<MeshAttribute> attributes;
     std::string render_uv;    // attribute holding the default UV map, if any
@@ -108,7 +115,8 @@ struct Instance {
     simd_float4x4 xform; // object -> world
     uint32_t mesh;
     std::string name; // glTF node (Blender object) name
-    // Object Info node values (tools/export_scene.py "objects").
+    std::string instancer{}; // the instancing object's name (Cycles' base_parent), empty: none
+    // Object Info node values (blender/parhelion/graphs.py "objects").
     float4 color{1, 1, 1, 1};
     float pass_index = 0.0f;
     float random = 0.0f;
@@ -116,7 +124,7 @@ struct Instance {
     // parent's names) and the object's light group (a name; Scene::light_groups gives its index).
     float crypto_object = 0.0f;
     float crypto_asset = 0.0f;
-    std::string lightgroup;
+    std::string lightgroup{};
     uint32_t visibility = K_VIS_ALL; // Cycles' ray visibility (kernel/types.h K_VIS_*)
     // Cycles' Shadow Terminator Geometry Offset (Blender's Object property):
     // set from the export (apply_object_settings, Blender's default 0.1);
@@ -284,6 +292,8 @@ struct Light {
     // space, which bounds sampling (> 1: spot_cos_outer).
     float spot_k = 1.0f;
     float spot_cos_spread = 2.0f;
+    float spot_k_y = 0.0f;       // (|Z| / |Y|)^2 when it differs from spot_k (an elliptical cone), else 0
+    float3 spot_axis_x{0, 0, 0}; // with spot_k_y: the light's X axis (unit)
 
     // Lights from the manifest (graphs.light_objects, M5 step 8); glTF
     // lights leave these at their defaults (no frame).
@@ -310,6 +320,14 @@ struct Light {
 };
 
 // Equirectangular radiance, already scaled by strength. Row 0 is the top.
+// A light portal (an area light with Cycles' is_portal): where the world is seen from inside.
+struct Portal {
+    float3 centre{0, 0, 0};
+    float3 extent_u{1, 0, 0}, extent_v{0, 1, 0}; // full edge vectors
+    float3 dir{0, 0, -1};                        // toward the inside (the light's -Z)
+    bool ellipse = false;
+};
+
 struct Environment {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -388,6 +406,12 @@ struct Scene {
     // its shadow rays test nothing.
     uint32_t world_max_bounces = 1024;
     bool world_cast_shadow = true;
+    // The working colour space (scene/colorspace.h): the scene's colours are in it.
+    WorkingSpace working_space = WorkingSpace::Rec709;
+    bool world_mis = true; // world.cycles.sampling_method != NONE: the world is sampled as a light
+    bool world_sun_guiding = false; // one Sky Texture sun: sampled as a cone too (world_sun)
+    float4 world_sun{0, 0, 1, 0};   // its direction and half angle
+    std::vector<Portal> portals;    // light portals
     bool world_caustics = false; // World > Shadow Caustics (Cycles' background light use_caustics)
     bool world_visible_camera = true; // world.cycles_visibility.camera (Cycles' SHADER_EXCLUDE_CAMERA)
     uint32_t world_excl = 0;          // K_EXCL_*: its other ray types off (SHADER_EXCLUDE_*)

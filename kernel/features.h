@@ -42,7 +42,7 @@
 #define K_FEAT_SVM_NMAP 33554432u  // Normal Map, Tangent
 #define K_FEAT_SVM_IMAGE_X 67108864u // images with Closest or Cubic filtering, or Box, Sphere, Tube projection
 #define K_FEAT_CAUSTICS 134217728u // Filter Glossy, sample clamping or a caustics toggle is in use
-                                   //; set by the device, not by the scene
+                                   // (set by the device, not by the scene)
 // M5 step 4: node closures.
 #define K_FEAT_CL_EXTRA 268435456u     // closure-list types beyond Lambert, GGX and sheen (kernel/bsdf.h)
 #define K_FEAT_SVM_CLOSURE 536870912u  // closure nodes, Mix and Add Shader in the interpreter (kernel/svm/closure.h)
@@ -70,14 +70,20 @@
 #define K_FEAT2_TERMINATOR 1024u // a shadow terminator offset (geometry or shading) on some instance
 #define K_FEAT2_HOLDOUT 2048u    // object holdouts, Holdout closures or Film > Transparent: K_PATH_TRANSPARENT_BG
 #define K_FEAT2_POINTS 8192u     // point clouds (K_MESH_POINTS): bounding-box geometry, intersection queries
-#define K_FEAT2_SELF (K_FEAT2_HAIR | K_FEAT2_MOTION | K_FEAT2_POINTS) // RaySelf kept in the wavefront state
+// RaySelf kept in the wavefront state; with MNEE also the path's MNEE flags (a manifold walk's
+// shadow ray leaves a caster's surface).
+#define K_FEAT2_SELF (K_FEAT2_HAIR | K_FEAT2_MOTION | K_FEAT2_POINTS | K_FEAT2_MNEE)
 #define K_FEAT2_CATCHER 16384u   // shadow catcher objects (K_VIS_CATCHER): the path split and its passes
 #define K_FEAT2_LIGHT_OPTS 4096u // lights or world with Cast Shadow or MIS off, Max Bounces, ray visibility
 #define K_FEAT2_DISPERSION 32768u // Principled dispersion (kernel/spectral.h): the path's spectral flag in ctx
 #define K_FEAT2_LINKING 65536u   // light or shadow linking (kp.linking): the single render kernel only
 #define K_FEAT2_FAST_GI 131072u  // Fast GI (kp.ao_bounces): the single render kernel only
 #define K_FEAT2_PASSES 262144u   // extended passes (kp.fpass, AOVs, Cryptomatte, light groups): the single render kernel only
-#define K_FEAT2_MNEE 524288u     // shadow caustics (kernel/mnee.h, kp.use_caustics): the single render kernel only
+#define K_FEAT2_MNEE 524288u     // shadow caustics (kernel/mnee.h, kp.use_caustics)
+// Point clouds through the pipeline's intersection function table (kernel.metal k_isect_point,
+// as Cycles): set with K_FEAT2_POINTS, never in the generic kernels (device/metal kFeatAll),
+// whose pipelines stay archivable; those test points in an intersection query.
+#define K_FEAT2_PTABLE 2097152u
 #define K_FEAT2_BAKE 1048576u    // baking (kp.bake): paths start on the bake target; the single render kernel only
 #define K_FEAT2_CTX (K_FEAT2_LIGHT_PATH | K_FEAT2_DIFF | K_FEAT2_BOUNCES | K_FEAT2_DISPERSION) // path state kept in the wavefront ctx array
 #define K_FEAT2_ALL 0xffffffffu

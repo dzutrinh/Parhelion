@@ -1,16 +1,18 @@
-"""A whole PARHELION scene from an evaluated depsgraph (docs/PLAN.md 3.14 steps 1 and 3):
+"""A whole PARHELION scene from an evaluated depsgraph:
 OUT/scene.json (the manifest the app reads: Cycles' settings, the world, the geometry's
 index, the node graphs) and the files beside it (geometry.bin, volume grids, images).
 
 Safe inside a render callback: it reads Blender's data and writes files, never makes
 datablocks or starts renders (graphs.py's render_safe). Used by the add-on's engine and,
-through export.run_in_render, by tools/blend_to_parhelion.py.
+through export.run_in_render, by blender/parhelion/blend_export.py.
 
 Settings PARHELION cannot follow are passed to warn() and listed under "blend_warnings".
 """
 
 import itertools
+import os
 import json
+import math
 import re
 from pathlib import Path
 
@@ -69,7 +71,8 @@ def world_keys(world):
         img = src.image
         path = Path(bpy.path.abspath(img.filepath, library=img.library)) if img.filepath else None
         if path and path.suffix.lower() == ".exr" and path.is_file() and not img.packed_file \
-                and img.colorspace_settings.name in ("Linear Rec.709", "Linear", "Non-Color"):
+                and img.colorspace_settings.name in ("Linear Rec.709", "Linear", "Non-Color") \
+                and graphs.working_space() == "Linear Rec.709":
             return dict(hdri=str(path), hdri_strength=strength, world_color=None, world_strength=strength)
     # Anything else (an image that is not a linear EXR file, a mapped or mirror-ball
     # Environment Texture, a Sky Texture, any other graph): the app compiles the graph.
@@ -106,6 +109,58 @@ def _gl_to_blender():
     return Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 
 
+# Cycles' default volume shader (scene/shader.cpp): a Principled Volume at its defaults, for
+# volume objects with no material.
+DEFAULT_VOLUME = "\x1fdefault_volume"
+DEFAULT_VOLUME_GRAPH = {
+    "nodes": [{"id": 0, "type": "ShaderNodeVolumePrincipled", "name": "Principled Volume", "props": {},
+               "inputs": {"Color": [0.5, 0.5, 0.5, 1.0], "Color Attribute": "", "Density": 1.0,
+                          "Density Attribute": "density", "Anisotropy": 0.0,
+                          "Absorption Color": [0.0, 0.0, 0.0, 1.0], "Emission Strength": 0.0,
+                          "Emission Color": [1.0, 1.0, 1.0, 1.0], "Blackbody Intensity": 0.0,
+                          "Blackbody Tint": [1.0, 1.0, 1.0, 1.0], "Temperature": 1000.0,
+                          "Temperature Attribute": "temperature"}},
+              {"id": 1, "type": "ShaderNodeOutputMaterial", "name": "Material Output",
+               "props": {"is_active_output": True, "target": "ALL"}, "inputs": {}}],
+    "links": [[0, "Volume", 1, "Volume"]], "output": 1}
+
+
+class _VolumeMaterial:
+    """A volume object's own material name, when its grids cannot go under the material's:
+    the material is shared with another volume, the object is an instance, or it has none
+    (Cycles' default volume shader). The renderer compiles the graph of `graph_of`."""
+
+    def __init__(self, name, mat):
+        self.name = name
+        self.graph_of = mat.name if mat is not None else DEFAULT_VOLUME
+        self.diffuse_color = tuple(mat.diffuse_color) if mat is not None else (0.8, 0.8, 0.8, 1.0)
+        self.metallic = getattr(mat, "metallic", 0.0)
+        self.roughness = getattr(mat, "roughness", 0.5)
+        self.pass_index = getattr(mat, "pass_index", 0)
+        self.crypto_name = mat.name if mat is not None else "default_volume"
+        self.cycles = getattr(mat, "cycles", None)
+
+
+def _volume_material(mat, records, owner):
+    """The material a volume's box carries (mat, or a _VolumeMaterial for owner)."""
+    if mat is not None and mat.name not in records:
+        return mat
+    base = mat.name if mat is not None else DEFAULT_VOLUME
+    name, k = f"{base}\x1f{owner}", 1
+    while name in records:
+        k += 1
+        name = f"{base}\x1f{owner}.{k}"
+    return _VolumeMaterial(name, mat)
+
+
+def _volume_record(mat, grids):
+    rec = dict(unrepresentable_in_gltf=[], gltf_material={"name": mat.name},
+               parhelion_volume=dict(no_surface=True, grids=grids))
+    if isinstance(mat, _VolumeMaterial):
+        rec["graph_of"] = mat.graph_of
+    return rec
+
+
 def volumes(depsgraph, out, warn):
     """Each visible volume object's float grids as OUT/volume_<object>_<grid>.raw (float32,
     x fastest, over the grid's active box). Returns (material records, boxes): the grids keyed
@@ -117,59 +172,82 @@ def volumes(depsgraph, out, warn):
 
     G = _gl_to_blender()
     records, boxes = {}, []
+    if not export.layer_filters(depsgraph.view_layer)[2]:
+        return records, boxes   # the view layer's Volumes filter is off
+    override = export.material_override(depsgraph.view_layer)
     for inst in depsgraph.object_instances:
         ob = inst.object
+        if export.viewport_hidden(inst):
+            continue
         if inst.show_self and export.fluid_gas_domain(ob) is not None:
             _smoke_domain(depsgraph, inst, out, warn, records, boxes)
             continue
         if ob.type != "VOLUME" or not inst.show_self:
             continue
-        if inst.is_instance:
-            warn(f"volume object {ob.name}: instanced volumes are not supported yet; skipped")
-            continue
         vd = ob.data
-        mat = vd.materials[0] if len(vd.materials) else None
-        if mat is None:
-            warn(f"volume object {ob.name}: no material; skipped")
-            continue
-        if mat.name in records:
-            warn(f"volume object {ob.name}: material {mat.name} is shared with another volume; skipped")
-            continue
-        if len(ob.original.modifiers):
-            warn(f"volume object {ob.name}: modifiers are ignored")
+        owner = f"{inst.parent.name}/{ob.name}" if inst.is_instance and inst.parent is not None else ob.name
+        mat = _volume_material(override or (vd.materials[0] if len(vd.materials) else None), records,
+                               owner if inst.is_instance else ob.name)
         mw = inst.matrix_world.copy()
         sc_ = mw.to_scale()
         if vd.render.space == "OBJECT" and max(abs(abs(x) - 1.0) for x in sc_) > 1e-4:
             warn(f"volume object {ob.name}: Object space on a scaled object ({tuple(round(x, 4) for x in sc_)}): "
                  "Cycles rescales its density by the scale, PARHELION does not (use World space)")
-        if vd.is_sequence:
-            warn(f"volume object {ob.name}: a VDB sequence; the file as named is used")
-        path = bpy.path.abspath(vd.filepath, library=vd.library)
+        path = bpy.path.abspath(vd.filepath, library=vd.library) if vd.filepath else ""
+        if len(ob.original.modifiers) or vd.is_sequence or not path or not os.path.isfile(path):
+            # The evaluated grids (modifiers, Geometry Nodes, a sequence's frame), as Cycles
+            # reads them from the evaluated volume (blender/volume.cpp): saved by Blender.
+            safe_ob = re.sub(r"[^A-Za-z0-9_.-]", "_", owner)
+            path = str(out / f"volume_{safe_ob}_evaluated.vdb")
+            try:
+                vd.grids.load()
+                if not vd.grids.save(path):
+                    raise RuntimeError("no grids")
+            except Exception as e:  # noqa: BLE001
+                warn(f"volume object {ob.name}: cannot save its evaluated grids ({e}); skipped")
+                continue
         try:
             in_file = {g.name: g for g in openvdb.readAll(path)[0]}
         except Exception as e:  # noqa: BLE001
             warn(f"volume object {ob.name}: cannot read {path} ({e}); skipped")
             continue
         vd.grids.load()
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", ob.name)
+        if (depsgraph.mode == "RENDER" and depsgraph.scene.render.use_motion_blur
+                and getattr(getattr(ob, "cycles", None), "use_motion_blur", True)
+                and any(g.name in (vd.velocity_grid, "velocity") for g in vd.grids)):
+            warn(f"volume object {ob.name}: velocity motion blur of volumes is not supported yet; the volume is still")
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", mat.name if isinstance(mat, _VolumeMaterial) else ob.name)
         rec, corners = {}, []
         for bg in vd.grids:
             g = in_file.get(bg.name)
-            if bg.data_type != "FLOAT" or g is None:
-                warn(f"volume object {ob.name}: grid {bg.name} ({bg.data_type}) is not a float grid; skipped")
+            channels = {"FLOAT": 1, "DOUBLE": 1, "INT": 1, "BOOLEAN": 1, "MASK": 1,
+                        "VECTOR_FLOAT": 3, "VECTOR_DOUBLE": 3, "VECTOR_INT": 3}.get(bg.data_type)
+            if channels is None or g is None:
+                warn(f"volume object {ob.name}: grid {bg.name} ({bg.data_type}) is not supported; skipped")
                 continue
             lo, hi = g.evalActiveVoxelBoundingBox()
             dims = [int(h - l + 1) for l, h in zip(lo, hi)]
             if min(dims) <= 0:
                 continue
-            a = np.zeros(dims, np.float32)
-            g.copyToArray(a, ijk=lo)
-            raw = out / f"volume_{safe}_{re.sub(r'[^A-Za-z0-9_.-]', '_', bg.name)}.raw"
-            a.transpose(2, 1, 0).astype("<f4").tofile(str(raw))   # x fastest
+            a = np.zeros(dims + ([3] if channels == 3 else []),
+                         np.float32 if bg.data_type in ("FLOAT", "VECTOR_FLOAT") else np.float64)
+            try:
+                g.copyToArray(a, ijk=lo)
+            except Exception as e:  # noqa: BLE001
+                warn(f"volume object {ob.name}: cannot read grid {bg.name} ({e}); skipped")
+                continue
             bg.load()
             index_to_world = mw @ bg.matrix_object @ Matrix.Translation(Vector(lo))
-            rec[bg.name] = dict(file=raw.name, dims=dims, format="float32 little-endian, x fastest",
-                                world_to_index=[list(r) for r in index_to_world.inverted() @ G])
+            w2i = [list(r) for r in index_to_world.inverted() @ G]
+            gname = re.sub(r'[^A-Za-z0-9_.-]', '_', bg.name)
+            # A vector grid by channel ("name\x1f0".."\x1f2"), as the renderer's Attribute reads it.
+            for c in range(channels):
+                key = bg.name if channels == 1 else f"{bg.name}\x1f{c}"
+                raw = out / (f"volume_{safe}_{gname}.raw" if channels == 1 else f"volume_{safe}_{gname}_{c}.raw")
+                ch = a if channels == 1 else a[..., c]
+                ch.transpose(2, 1, 0).astype("<f4").tofile(str(raw))   # x fastest
+                rec[key] = dict(file=raw.name, dims=dims, format="float32 little-endian, x fastest",
+                                world_to_index=w2i)
             # Values are zero outside the index box [0, n-1]; the boundary takes [-1, n], or
             # [-2, n + 1] with cubic interpolation (Cycles' VolumeMeshBuilder pad_size).
             pad = 2.0 if getattr(getattr(mat, "cycles", None), "volume_interpolation", "LINEAR") == "CUBIC" else 1.0
@@ -183,36 +261,25 @@ def volumes(depsgraph, out, warn):
         hi = [max(c[k] for c in corners) for k in range(3)]
         # In object space under the object's transform, as Cycles' volume mesh: Object Info,
         # Object coordinates, ray visibility and the object's properties are the volume object's.
-        boxes.append((f"{ob.name}_parhelion_bounds", lo, hi, mat, ob.name, mw))
-        records[mat.name] = dict(unrepresentable_in_gltf=[], gltf_material={"name": mat.name},
-                                 parhelion_volume=dict(no_surface=True, grids=rec))
+        if inst.is_instance:   # a world-space box at the instance's transform
+            boxes.append((f"{owner}_parhelion_bounds", *_world_box(lo, hi, mw), mat))
+        else:
+            boxes.append((f"{ob.name}_parhelion_bounds", lo, hi, mat, ob.name, mw))
+        records[mat.name] = _volume_record(mat, rec)
     return records, boxes
+
+
+def _world_box(lo, hi, mw):
+    """An object-space box's world-space bounds under mw."""
+    from mathutils import Vector
+    pts = [mw @ Vector(c) for c in itertools.product(*zip(lo, hi))]
+    return [min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)]
 
 
 # Smoke domain grids as Cycles names them (Attribute::standard_name), with their channels; heat
 # is always at the base resolution (blender/volume.cpp BlenderSmokeLoader).
 _SMOKE_GRIDS = (("density", "density_grid", 1), ("flame", "flame_grid", 1), ("heat", "heat_grid", 1),
                 ("temperature", "temperature_grid", 1), ("color", "color_grid", 4), ("velocity", "velocity_grid", 3))
-
-
-def _volume_grid_reads(tree, seen=None):
-    """Grid names a volume material reads (Attribute nodes, Principled Volume attributes)."""
-    seen = set() if seen is None else seen
-    if tree is None or tree.name in seen:
-        return set()
-    seen.add(tree.name)
-    out = set()
-    for n in tree.nodes:
-        if n.type == "ATTRIBUTE" and n.attribute_type == "GEOMETRY":
-            out.add(n.attribute_name)
-        elif n.type == "PRINCIPLED_VOLUME":
-            for k in ("Density Attribute", "Color Attribute", "Temperature Attribute"):
-                sock = n.inputs.get(k)
-                if sock is not None and getattr(sock, "default_value", ""):
-                    out.add(sock.default_value)
-        elif n.type == "GROUP" and n.node_tree is not None:
-            out |= _volume_grid_reads(n.node_tree, seen)
-    return out
 
 
 def _smoke_domain(depsgraph, inst, out, warn, records, boxes):
@@ -228,21 +295,15 @@ def _smoke_domain(depsgraph, inst, out, warn, records, boxes):
     if inst.is_instance:
         warn(f"smoke domain {ob.name}: instanced domains are not supported yet; skipped")
         return
-    mat = ob.material_slots[0].material if len(ob.material_slots) else None
+    mat = export.material_override(depsgraph.view_layer) or (
+        ob.material_slots[0].material if len(ob.material_slots) else None)
     if mat is None:
         return   # Cycles' default surface shader has no volume: nothing renders
-    if mat.name in records:
-        warn(f"smoke domain {ob.name}: material {mat.name} is shared with another volume; skipped")
-        return
+    mat = _volume_material(mat, records, ob.name)
     scene = depsgraph.scene
     frame = scene.frame_current
     if not (dom.cache_frame_start <= frame <= dom.cache_frame_end):
         return   # Cycles clears the grids outside the cache's frames
-    reads = _volume_grid_reads(mat.node_tree) if mat.use_nodes else set()
-    vector = sorted(reads & {"color", "velocity"})
-    if vector:
-        warn(f"smoke domain {ob.name}: material {mat.name} reads the {', '.join(vector)} grid; "
-             "vector and colour grids are not supported yet (zero)")
     if scene.render.use_motion_blur and getattr(getattr(ob, "cycles", None), "use_motion_blur", True):
         warn(f"smoke domain {ob.name}: velocity motion blur of smoke is not supported yet; the smoke is still")
     res = [int(x) for x in dom.domain_resolution]
@@ -257,22 +318,24 @@ def _smoke_domain(depsgraph, inst, out, warn, records, boxes):
     G = _gl_to_blender()
     rec, corners = {}, []
     for name, prop, ch in _SMOKE_GRIDS:
-        if ch != 1:
-            continue
         a_ = 1 if name == "heat" else amp
         dims = [r * a_ for r in res]
         vals = np.asarray(getattr(dom, prop), np.float32)
-        if vals.size != dims[0] * dims[1] * dims[2]:
+        if vals.size != dims[0] * dims[1] * dims[2] * ch:
             continue
-        vals = vals.copy()
-        vals[np.abs(vals) <= dom.clipping] = 0.0   # copyFromDense with the clipping as tolerance
-        raw = out / f"volume_{safe}_{name}.raw"
-        vals.astype("<f4").tofile(str(raw))   # Mantaflow's order: x fastest
+        vals = vals.reshape(-1, ch).copy()
+        if ch == 1:
+            vals[np.abs(vals) <= dom.clipping] = 0.0   # copyFromDense with the clipping as tolerance
         index_to_object = (Matrix.Translation(L - S)
                            @ Matrix.Diagonal(Vector([2.0 * S[k] / dims[k] for k in range(3)] + [1.0]))
                            @ Matrix.Translation(Vector((0.5, 0.5, 0.5))))
-        rec[name] = dict(file=raw.name, dims=dims, format="float32 little-endian, x fastest",
-                         world_to_index=[list(r) for r in (mw @ index_to_object).inverted() @ G])
+        w2i = [list(r) for r in (mw @ index_to_object).inverted() @ G]
+        # Colour (RGBA) and velocity by channel, "name\x1f0".., as the renderer's Attribute reads them.
+        for c in range(ch):
+            key = name if ch == 1 else f"{name}\x1f{c}"
+            raw = out / (f"volume_{safe}_{name}.raw" if ch == 1 else f"volume_{safe}_{name}_{c}.raw")
+            np.ascontiguousarray(vals[:, c]).astype("<f4").tofile(str(raw))   # Mantaflow's order: x fastest
+            rec[key] = dict(file=raw.name, dims=dims, format="float32 little-endian, x fastest", world_to_index=w2i)
         for c in itertools.product(*[(-pad, n - 1.0 + pad) for n in dims]):
             corners.append(index_to_object @ Vector(c))
     if not rec:
@@ -280,15 +343,13 @@ def _smoke_domain(depsgraph, inst, out, warn, records, boxes):
     lo = [min(c[k] for c in corners) for k in range(3)]
     hi = [max(c[k] for c in corners) for k in range(3)]
     boxes.append((f"{ob.name}_parhelion_bounds", lo, hi, mat, ob.name, mw))
-    records[mat.name] = dict(unrepresentable_in_gltf=[], gltf_material={"name": mat.name},
-                             parhelion_volume=dict(no_surface=True, grids=rec))
+    records[mat.name] = _volume_record(mat, rec)
 
 
 # Cycles settings Parhelion does not follow yet that change the image (or its noise), with
-# Cycles' defaults (docs/CYCLES_SETTINGS.md); a changed one warns.
+# Cycles' defaults; a changed one warns.
 UNFOLLOWED_SCENE = {
-    "direct_light_sampling_type": "MULTIPLE_IMPORTANCE_SAMPLING",
-    "min_transparent_bounces": 0, "volume_biased": False,
+    "volume_biased": False,
     "use_pixel_jitter": False, "shading_system": False,
 }
 UNFOLLOWED_LIGHT = {}
@@ -411,8 +472,40 @@ def sample_subset(scene, samples):
     return c.sample_offset, max(min(c.sample_offset + c.sample_subset_length, samples) - c.sample_offset, 0)
 
 
+def adaptive_min_samples(c, final, aa_samples, first, subset):
+    """Cycles' Integrator::get_adaptive_sampling min_samples (scene/integrator.cpp): the set
+    value, or from the threshold (scaled for a Sample Subset), at least 4."""
+    thr = c.adaptive_threshold if final else c.preview_adaptive_threshold
+    mn = c.adaptive_min_samples if final else c.preview_adaptive_min_samples
+    if aa_samples > 0 and thr == 0.0:
+        thr = max(0.001, 1.0 / aa_samples)
+    if final and c.use_sample_subset and aa_samples > 0:
+        thr *= math.sqrt(subset / aa_samples)
+    if thr > 0.0 and mn == 0:
+        return max(4, math.ceil(16.0 / thr ** 0.3))
+    return max(4, mn)
+
+
+def scrambling_distance(scene, final, first, subset):
+    """Cycles' Scrambling Distance as blender/sync.cpp sets it: Automatic scales it by
+    4 / sqrt(samples) (the adaptive minimum when adaptive); only for Tabulated Sobol, and in the
+    viewport only with its Viewport option."""
+    c = scene.cycles
+    if c.sampling_pattern != "TABULATED_SOBOL" or (not final and not c.preview_scrambling_distance):
+        return 1.0
+    d = c.scrambling_distance
+    if c.auto_scrambling_distance:
+        n = c.samples if final else c.preview_samples
+        if n == 0:
+            n = 4096
+        if c.use_adaptive_sampling if final else c.use_preview_adaptive_sampling:
+            n = min(n, adaptive_min_samples(c, final, c.samples if final else c.preview_samples, first, subset))
+        d *= 4.0 / math.sqrt(n)
+    return d
+
+
 def settings(scene, warn, view_layer=None, final=True):
-    """Cycles' render settings as manifest keys (D23: the add-on reads Cycles' own).
+    """Cycles' render settings as manifest keys (the add-on reads Cycles' own).
     final: the final render's (else the viewport's) texture limit and sample subset."""
     c, r = scene.cycles, scene.render
     tex_limit, tex_res = texture_limit(scene, final)
@@ -423,7 +516,7 @@ def settings(scene, warn, view_layer=None, final=True):
         samples = 1
     # The view for parhelion's own PNGs and window (Blender applies its own to
     # the add-on's render result). Settings beyond plain AgX or Standard are
-    # baked into a LUT by tools/blend_to_parhelion.py (bake_view_lut).
+    # baked into a LUT by blender/parhelion/blend_export.py (bake_view_lut).
     if scene.camera is not None and getattr(scene.camera.data, "type", "") == "CUSTOM":
         # Cycles runs a Custom camera's OSL script (CPU and OptiX only); Parhelion has no OSL.
         warn(f"camera {scene.camera.name}: a Custom (OSL) camera is not supported; "
@@ -458,11 +551,24 @@ def settings(scene, warn, view_layer=None, final=True):
         "sampling_pattern": c.sampling_pattern,
         "film_exposure": c.film_exposure,
         "film_transparent": r.film_transparent,
+        "working_space": graphs.working_space(),
         # Cycles shows the matte alone for Combined when the Shadow Catcher pass is on.
         "use_pass_shadow_catcher": bool(getattr(getattr(view_layer, "cycles", None), "use_pass_shadow_catcher", False)),
+        "denoising_pass_follow_reflections": bool(getattr(getattr(view_layer, "cycles", None),
+                                                          "denoising_pass_follow_reflections", True)),
+        "denoising_pass_use_albedo_roughness_weighting": bool(getattr(
+            getattr(view_layer, "cycles", None), "denoising_pass_use_albedo_roughness_weighting", True)),
         "film_transparent_glass": c.film_transparent_glass,
         "film_transparent_roughness": c.film_transparent_roughness,
+        "scrambling_distance": scrambling_distance(scene, final, first, samples),
+        "min_transparent_bounces": c.min_transparent_bounces,
+        # Cycles' Light Threshold (used without the light tree).
+        "light_sampling_threshold": c.light_sampling_threshold,
     }
+    if final and c.use_sample_subset:
+        # The whole render's samples: the subset is a part of their sequence (and scales the
+        # adaptive threshold, scene/integrator.cpp).
+        keys["samples_total"] = render_samples(scene, view_layer)
     if c.use_adaptive_sampling:
         # 0 is Cycles' automatic threshold, max(0.001, 1 / samples) (scene/integrator.cpp:494)
         keys["adaptive_threshold"] = c.adaptive_threshold or max(0.001, 1.0 / max(c.samples, 1))
@@ -554,12 +660,127 @@ def _views_dof(depsgraph, camera):
             v.update(camera_dof(ob.evaluated_get(depsgraph), m))
 
 
-def export_scene(depsgraph, out, warn=print, progress=None, files=None, engine=None, dicing=None):
+def _image_files(rec, out):
+    """Every image file a graphs record names (image props' "file")."""
+    if isinstance(rec, dict):
+        f = rec.get("file")
+        if isinstance(f, str) and "source" in rec:
+            out.add(f)
+        for v in rec.values():
+            _image_files(v, out)
+    elif isinstance(rec, list):
+        for v in rec:
+            _image_files(v, out)
+    return out
+
+
+def _is_mipmapped(path):
+    """A tiled, mip-mapped file (.tx, tiled EXR or TIFF): Cycles' ImageMetaData::is_tx_file."""
+    if Path(path).suffix.lower() not in {".tx", ".exr", ".tif", ".tiff"}:
+        return False
+    try:
+        import OpenImageIO as oiio
+    except ImportError:
+        return False
+    inp = oiio.ImageInput.open(str(path))
+    if inp is None:
+        return False
+    try:
+        levels = 1
+        while inp.seek_subimage(0, levels):
+            levels += 1
+        return inp.spec().tile_width > 0 and levels > 1
+    finally:
+        inp.close()
+
+
+def texture_cache_notes(scene, graph_rec, base, note):
+    """Cycles' texture cache (Render > Performance > Texture Cache, on by default): images with a
+    tiled, mip-mapped version (a .tx in blender_tx beside them or in the cache directory, or a
+    tiled mip-mapped file itself) are sampled at the mip level of the ray's footprint, which
+    the renderer does not do (it reads the full resolution)."""
+    r = scene.render
+    if not getattr(r, "use_texture_cache", False):
+        return
+    if getattr(r, "use_auto_generate_texture_cache", False):
+        note("Texture Cache with Auto Generate: Cycles samples generated mip maps; full-resolution "
+             "images are used")
+        return
+    prefs = getattr(bpy.context, "preferences", None)
+    cachedir = getattr(getattr(prefs, "filepaths", None), "texture_cachedir", "") if prefs else ""
+    for f in sorted(_image_files(graph_rec, set())):
+        p = Path(f) if Path(f).is_absolute() else Path(base) / f
+        dirs = [p.parent / "blender_tx"]
+        if cachedir:
+            c = Path(bpy.path.abspath(cachedir))
+            dirs.append(c if c.is_absolute() else p.parent / c)
+        tx = any(d.is_dir() and any(x.name.startswith(p.name) and x.suffix == ".tx" for x in d.iterdir())
+                 for d in dirs)
+        if tx or (p.is_file() and _is_mipmapped(p)):
+            note(f"image {p.name}: Cycles samples its mip-mapped texture cache version; the "
+                 "full resolution is used")
+
+
+def studio_world_graph(shading, world):
+    """Cycles' viewport world with Scene World off (blender/shader.cpp sync_world): the
+    studio light's image, rotated about Z and scaled by its intensity, lights the scene;
+    camera rays see it blended over the world's viewport colour by World Opacity."""
+    color = list(world.color) + [1.0] if world is not None else [0.0, 0.0, 0.0, 1.0]
+    k = shading.studiolight_intensity
+    path = shading.selected_studio_light.path
+
+    def mix(i, blend, fac, a, b):
+        return {"id": i, "type": "ShaderNodeMix", "name": f"Mix{i}",
+                "props": {"data_type": "RGBA", "factor_mode": "UNIFORM", "blend_type": blend,
+                          "clamp_factor": True, "clamp_result": False},
+                "inputs": {"Factor_Float": fac, "A_Color": a, "B_Color": b}}
+    mapping = {"vector_type": "VECTOR", "translation": [0.0, 0.0, 0.0],
+               "rotation": [0.0, 0.0, shading.studiolight_rotate_z], "scale": [1.0, 1.0, 1.0],
+               "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0], "use_min": False, "use_max": False,
+               "mapping_x": "X", "mapping_y": "Y", "mapping_z": "Z", "mapping": "FLAT"}
+    image = {"name": Path(path).name, "source": "FILE", "colorspace": graphs.scene_linear_name(),
+             "alpha_mode": "PREMUL", "packed": False, "file": path}
+    nodes = [
+        {"id": 0, "type": "ShaderNodeLightPath", "name": "Light Path", "props": {}, "inputs": {}},
+        {"id": 1, "type": "ShaderNodeTexCoord", "name": "Texture Coordinate", "props": {"from_instancer": False},
+         "inputs": {}},
+        {"id": 2, "type": "ShaderNodeTexEnvironment", "name": "Environment Texture",
+         "props": {"image": image, "texture_mapping": mapping, "projection": "EQUIRECTANGULAR",
+                   "interpolation": "Linear"}, "inputs": {"Vector": [0.0, 0.0, 0.0]}},
+        mix(3, "MULTIPLY", 1.0, [0.0, 0.0, 0.0, 1.0], [k, k, k, 1.0]),
+        mix(4, "MIX", shading.studiolight_background_alpha, color, [0.0, 0.0, 0.0, 1.0]),
+        mix(5, "MIX", 0.0, [0.0, 0.0, 0.0, 1.0], color),
+        {"id": 6, "type": "ShaderNodeBackground", "name": "Background", "props": {},
+         "inputs": {"Color": [0.0, 0.0, 0.0, 1.0], "Strength": 1.0}},
+        {"id": 7, "type": "ShaderNodeOutputWorld", "name": "World Output",
+         "props": {"is_active_output": True, "target": "ALL"}, "inputs": {}},
+    ]
+    links = [[1, "Generated", 2, "Vector"], [2, "Color", 3, "A_Color"], [3, "Result_Color", 4, "B_Color"],
+             [0, "Is Camera Ray", 5, "Factor_Float"], [3, "Result_Color", 5, "A_Color"],
+             [4, "Result_Color", 5, "B_Color"], [5, "Result_Color", 6, "Color"], [6, "Background", 7, "Surface"]]
+    return {"nodes": nodes, "links": links, "output": 7}
+
+
+def export_scene(depsgraph, out, warn=print, progress=None, files=None, engine=None, dicing=None,
+                 shading=None, space=None):
+    """See _export_scene. space: the 3D view (a viewport export), whose visibility (local
+    view, objects hidden in the viewport) filters the objects as Cycles' viewport does."""
+    export.VIEW_SPACE = space
+    try:
+        return _export_scene(depsgraph, out, warn, progress, files, engine, dicing, shading)
+    finally:
+        export.VIEW_SPACE = None
+
+
+def _export_scene(depsgraph, out, warn=print, progress=None, files=None, engine=None, dicing=None,
+                  shading=None):
     """Writes the scene of `depsgraph` to the directory `out`; returns the manifest's path.
     files: an export.MeshFiles (in `out`) keeping meshes between exports (the viewport).
     engine: the final render's RenderEngine, for camera motion blur (its frame_set); the
     viewport has none, as Cycles' viewport has no motion blur. dicing: the viewport's dicing
-    camera (export.view_dicing_record); else the scene's."""
+    camera (export.view_dicing_record); else the scene's. shading: the 3D view's shading in
+    Rendered mode (Cycles' BlenderViewportParameters): Scene Lights off drops the lights,
+    Scene World off puts the studio light in the world's place."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     progress = progress or (lambda pct, stage: None)
@@ -580,7 +801,9 @@ def export_scene(depsgraph, out, warn=print, progress=None, files=None, engine=N
 
     # Motion blur: as Cycles, the scene at the shutter's centre (moved by Motion Position),
     # the camera also at shutter open and close, objects at their motion steps.
-    blur = engine is not None and scene.render.use_motion_blur
+    # The view layer's Motion Blur toggle turns it off too (Cycles' sync_view_layer).
+    blur = (engine is not None and scene.render.use_motion_blur
+            and (depsgraph.view_layer is None or getattr(depsgraph.view_layer, "use_motion_blur", True)))
     frame = (scene.frame_current, scene.frame_subframe)
     # The Vector pass without motion blur (Cycles' MOTION_PASS): the frame before and after.
     mpass = (engine is not None and not blur and depsgraph.view_layer is not None
@@ -616,8 +839,26 @@ def export_scene(depsgraph, out, warn=print, progress=None, files=None, engine=N
     }
     progress(80, "exporting node graphs")
     manifest["material_records"] = records
+    graph_of = {r["graph_of"] for r in records.values() if r.get("graph_of")}
     manifest["graphs"] = graphs.export_graphs(scene, out, None, depsgraph, render_safe=True,
-                                              materials=[m["name"] for m in geometry["materials"]])
+                                              materials=[m["name"] for m in geometry["materials"]] + sorted(graph_of))
+    if DEFAULT_VOLUME in graph_of:
+        manifest["graphs"]["materials"][DEFAULT_VOLUME] = {"use_nodes": True, "graph": DEFAULT_VOLUME_GRAPH}
+    if any(m["name"] == export.DEFAULT_GSPLAT_MATERIAL.name for m in geometry["materials"]):
+        manifest["graphs"]["materials"][export.DEFAULT_GSPLAT_MATERIAL.name] = {
+            "use_nodes": True, "graph": export.DEFAULT_GSPLAT_GRAPH}
+    texture_cache_notes(scene, manifest["graphs"], out, note)
+    if shading is not None and shading.type == "RENDERED":
+        g = manifest["graphs"]
+        if not shading.use_scene_lights_render:
+            g["light_objects"] = []   # Cycles' sync_objects: show_lights (emissive meshes stay)
+        if not shading.use_scene_world_render:
+            world = render_world(scene, depsgraph.view_layer)[0]
+            w = g.get("world") or {"use_nodes": True, "color": list(world.color) if world else [0.0, 0.0, 0.0]}
+            w["use_nodes"] = True
+            w["graph"] = studio_world_graph(shading, world)
+            g["world"] = w
+            manifest.update(hdri=None, world_color=None, world_strength=1.0)
     manifest["blend_warnings"] = warnings
     path = out / "scene.json"
     path.write_text(json.dumps(manifest, indent=1) + "\n")

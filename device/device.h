@@ -23,9 +23,9 @@ static_assert(sizeof(kernel::KCurve) == 16, "KCurve layout must match MSL");
 static_assert(sizeof(kernel::KInstance) == 112, "KInstance layout must match MSL");
 static_assert(sizeof(kernel::KMaterial) == 304, "KMaterial layout must match MSL");
 static_assert(sizeof(kernel::KTexture) == 16, "KTexture layout must match MSL");
-static_assert(sizeof(kernel::KLight) == 64, "KLight layout must match MSL");
+static_assert(sizeof(kernel::KLight) == 80, "KLight layout must match MSL");
 static_assert(sizeof(kernel::Camera) == 224, "Camera layout must match MSL");
-static_assert(sizeof(kernel::KernelParams) == 576, "KernelParams layout must match MSL");
+static_assert(sizeof(kernel::KernelParams) == 624, "KernelParams layout must match MSL");
 static_assert(sizeof(kernel::DisplayParams) == 80, "DisplayParams layout must match MSL");
 
 struct RenderSettings {
@@ -68,6 +68,10 @@ struct RenderSettings {
     Integrator integrator = Integrator::Auto;
     // K_PASS_* (kernel/passes.h): passes besides Combined. Metal only.
     uint32_t passes = 0;
+    // Cycles' view layer denoising_pass_follow_reflections and
+    // denoising_pass_use_albedo_roughness_weighting (the denoising feature passes).
+    bool denoise_follow_reflections = true;
+    bool denoise_roughness_weighting = true;
     // Extended passes (K_FEAT2_PASSES; Metal's single render kernel): 1 << K_FP_* bits, the
     // AOV outputs (name, colour), Cryptomatte (K_CRYPTO_* types and Cycles' levels / 2
     // slots per type), light groups, and the film settings they read.
@@ -116,6 +120,12 @@ struct RenderSettings {
     // Blue-Noise (first), 2 Automatic: first for interactive renders (the
     // viewport), else pure.
     uint8_t blue_noise_first = 2;
+    // Cycles' Tabulated Sobol: each pixel its own scrambled Sobol sequence (rather than a part of
+    // one blue-noise sequence), and its Scrambling Distance (blender/sync.cpp's final value).
+    bool tabulated_sobol = false;
+    float light_threshold = 0.0f; // Cycles' Light Threshold (light_sampling_threshold); 0: off
+    uint32_t min_transparent_bounces = 0; // Cycles' Min Transparent Bounces
+    float scrambling_distance = 1.0f;
     bool interactive = false; // set by the viewport's server (render "interactive")
     // Depth of field, in Cycles' terms (its camera sync): aperture radius in
     // scene units (focal length / (2 f-stop)), 0 = pinhole; focus distance
@@ -353,7 +363,15 @@ inline void fill_sampler_params(const RenderSettings& s, kernel::KernelParams& k
     kp.full_height = s.full_width ? s.full_height : 0u;
     kp.full_x = s.full_width ? s.full_x : 0u;
     kp.full_y = s.full_width ? s.full_y : 0u;
-    kp.sobol_first = s.sobol && (s.blue_noise_first == 1 || (s.blue_noise_first == 2 && s.interactive)) ? 1u : 0u;
+    kp.sobol_pixel_seed = s.sobol && s.tabulated_sobol ? 1u : 0u;
+    // Cycles' Integrator::device_update (the kernel uses it only without the light tree).
+    kp.light_inv_rr_threshold = s.light_threshold > 0.0f ? s.film_exposure / s.light_threshold : 0.0f;
+    kp.min_transparent_bounce = s.min_transparent_bounces;
+    kp.scrambling_distance = kp.sobol_pixel_seed != 0u ? s.scrambling_distance : 1.0f;
+    kp.sobol_first = s.sobol && !s.tabulated_sobol &&
+                             (s.blue_noise_first == 1 || (s.blue_noise_first == 2 && s.interactive))
+                         ? 1u
+                         : 0u;
     // Cycles' Integrator::device_update: no AO bounces without an AO factor.
     kp.ao_bounces = s.ao_factor != 0.0f ? s.ao_bounces : 0u;
     kp.ao_additive = s.ao_additive_factor != 0.0f ? 1u : 0u;

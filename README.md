@@ -11,14 +11,15 @@ A Cycles-class physically-based path tracer for Apple Silicon. The goal is a fas
 - [x] Cycles' shader nodes for surfaces, volumes, the world and lights: every BSDF, texture, input and utility node, Bump, true displacement and adaptive subdivision (OpenSubdiv)
 - [x] Principled BSDF ported from Cycles: metal, glass, coat, sheen, anisotropy, thin film, dispersion, random-walk subsurface
 - [x] Point, spot, area, sun, mesh and world lights, with size, spread, IES and node-graph emission; light tree, light and shadow linking, light groups
-- [x] Hair (particle hair and Curves objects, as ribbons or 3D curves) with Cycles' hair BSDFs; point clouds
+- [x] Hair (particle hair and Curves objects, as ribbons or 3D curves) with Cycles' hair BSDFs; point clouds and Gaussian splats
 - [x] Homogeneous and heterogeneous volumes: OpenVDB grids, smoke domains, world volumes
 - [x] Motion blur: camera (rolling shutter, shutter curve), object and deformation motion on meshes, curves, hair and point clouds
 - [x] Perspective, orthographic and panoramic cameras (all seven Cycles projections), clip planes, lens shift, non-square pixels, depth of field with blades and an anamorphic ratio (focus on an object or bone), stereo 3D and multi-view (spherical stereo with pole merge)
-- [x] Caustics as Cycles renders them: Filter Glossy, sample clamping, shadow caustics (MNEE)
+- [x] Caustics as Cycles renders them: Filter Glossy, sample clamping, shadow caustics (MNEE, dispersive glass included)
 - [x] Cycles' render passes: light, data, AOV, Cryptomatte, light-group and shadow-catcher passes; Film Transparent, holdouts
 - [x] Adaptive sampling, blue-noise Sobol sampling and Cycles' pixel filters; denoising (Open Image Denoise, MetalFX or a plugin)
 - [x] AgX and Standard views, EDR viewer, multi-layer EXR output
+- [x] Blender's working colour spaces (Linear Rec.709, Linear Rec.2020, ACEScg); EXR output stays in the working space
 - [x] Scene-specialised kernels and a wavefront integrator (shader graphs optionally compiled to Metal code); faster than Cycles on every reference scene
 - [x] Matched against Cycles reference renders in the test suite (about 250 tests)
 - [ ] CPU device on a par with Metal: it lacks the extended passes, baking and volume motion blur (each reported)
@@ -44,16 +45,27 @@ sampling and Open Image Denoise (the command is under Run).
 | ![Random-walk subsurface](images/subsurface.png) | ![Volumes](images/volumes.png) |
 | Random-walk subsurface scattering | Fog, absorbing and scattering glass, emissive smoke |
 
+Gaussian splats, as Blender 5.3's point clouds carry them: procedural
+scenes built for these tests and matched against Cycles.
+
+| | |
+|---|---|
+| ![A spiral galaxy of Gaussian splats](images/gsplat_galaxy.png) | ![A splat bonsai among path-traced objects](images/gsplat_still_life.png) |
+| 80,000 splats with view-dependent colour (spherical harmonics) | A splat bonsai casting shadows, refracted by glass |
+| ![A splat terrarium under a glass dome](images/gsplat_terrarium.png) | ![A splat nebula in a dispersive crystal ball](images/gsplat_nebula.png) |
+| A splat garden under a glass dome, before a mirror, with shadow caustics | A splat nebula upside down in a dispersive crystal ball, with bokeh |
+
 The final scenes of Peter Shirley's *Ray Tracing in One Weekend* books
-(CC0), rebuilt in Blender and matched against Cycles:
+(CC0), rebuilt in Blender and matched against Cycles. *The Next Week* is
+the book's scene as written: the orange sphere moves under motion blur and a
+thin mist fills the world.
 
 | | | |
 |---|---|---|
 | ![Ray Tracing in One Weekend](images/rtiow_cover.png) | ![Ray Tracing: The Next Week](images/rtnw_final.png) | ![Ray Tracing: The Rest of Your Life](images/rtrol_cornell.png) |
 | *In One Weekend* | *The Next Week* | *The Rest of Your Life* |
 
-Third-party demo scenes, converted with `tools/make_demo_scenes.py` and
-matched against Cycles:
+Third-party demo scenes, matched against Cycles:
 
 | | |
 |---|---|
@@ -112,15 +124,11 @@ leave the renderer out (then set its path in the add-on's preferences or
 |---|---|
 | `build/parhelion-view [scene.glb] [--edr]` | Interactive viewer. Drag to orbit, wheel to dolly, `R` restart, `S` save `render.png`, `+`/`-` exposure, `V` AgX/Standard view, `E` EDR on/off, Esc quit |
 | `build/parhelion [scene.glb]` | Command-line render to PNG and/or EXR |
-| `build/parhelion scene.blend [--reexport]` | Renders a `.blend` with its own Cycles settings: headless Blender exports it (`tools/blend_to_parhelion.py`, with a progress bar) into `~/Library/Caches/parhelion/blend/`, reused while the file is unchanged. Settings Parhelion cannot follow are reported as warnings. `PARHELION_BLENDER` / `PARHELION_CACHE` override the paths (app/blend.h) |
+| `build/parhelion scene.blend [--reexport]` | Renders a `.blend` with its own Cycles settings: headless Blender exports it with the add-on's exporter (`blender/parhelion/blend_export.py`, with a progress bar) into `~/Library/Caches/parhelion/blend/`, reused while the file is unchanged. Settings Parhelion cannot follow are reported as warnings. `PARHELION_BLENDER` / `PARHELION_CACHE` / `PARHELION_ADDON` override the paths (app/blend.h) |
 | `build/parhelion --batch a.json b.glb ... --out-dir dir [--png]` | Renders each manifest or glTF file to `dir/<name>.exr` (and `.png`) |
-| `build/parhelion-diff a.exr b.exr [--block N] [--max-mean X] [--max-block X] [--heatmap d.png]` | Compares two renders (image and block means); exits non-zero past the limits. `--layer`/`--ref-layer` compare pass layers, with `--max-abs`, `--gltf-to-blender` and `--ignore-above` (tools/exrdiff.cpp) |
-| `... --json report.json` (or `--json -`) | `parhelion` and `parhelion-diff` also write their numbers as one JSON object: settings, timings, samples, GPU errors and outputs for a render; means, block error and pass/fail for a diff. `-` puts it alone on standard output and the usual text on standard error |
+| `... --json report.json` (or `--json -`) | `parhelion` also writes its numbers as one JSON object: settings, timings, samples, GPU errors and outputs. `-` puts it alone on standard output and the usual text on standard error |
 | `build/parhelion-denoise in.exr out.exr [--denoiser NAME]` | Denoises an EXR written with `--passes denoise` (or `--color/--albedo/--normal/--output` files) |
-| `build/parhelion-probe` | Prints GPU capabilities (ray tracing, Metal 4, MetalFX) |
-| `build/parhelion-tables [out.inc]` | Recomputes the BSDF lookup tables in `scene/bsdf_tables.inc` (about 2.5 min) |
 | `build/parhelion --serve socket` | The render server the Blender add-on talks to (app/serve.h) |
-| `ctest --test-dir build -LE slow` | CPU-vs-GPU and integrator agreement, Cycles reference, `.blend`, add-on, pass, bake, adaptive and denoiser tests (`-L slow` for the long ones; run one at a time, `-j1`) |
 
 Scene options, shared by `parhelion` and `parhelion-view`:
 
@@ -134,7 +142,7 @@ Scene options, shared by `parhelion` and `parhelion-view`:
 | `--width`, `--height`, `--spp`, `--bounces`, `--seed` | Render settings; `--bounces` counts as in Cycles |
 | `--volume-bounces N` | Volume scattering bounces, as Cycles' Volume bounces (0 = single scattering; default 0, or the manifest's) |
 | `--adaptive-threshold x`, `--adaptive-min-samples N` | Adaptive sampling with Cycles' noise estimate (0.01 is Cycles' default; minimum 0 = automatic) |
-| `--light-tree` | Picks lights for next-event estimation with a light tree instead of by power (slower per sample) |
+| `--light-tree`, `--no-light-tree` | Picks lights for next-event estimation with the light tree, or by power. Default: the scene's Cycles setting (on unless the scene turns it off) |
 | `--view agx\|standard\|filmic`, `--exposure x` | Display view for the window and PNGs (default AgX, or the scene's view); `filmic` is Hejl and Burgess-Dawson's curve, as Tungsten's renders use; EXR is always linear |
 | `--agx-lut file.cube` | AgX LUT; by default read from the installed Blender (or `$PARHELION_AGX_LUT`) |
 | `--materials auto\|graph\|svm\|gltf\|compare` | Where materials come from when the manifest has node graphs: `auto` (default) takes a material's graph through the fixed Principled path when it can, else compiles it to bytecode, else uses glTF; `graph` fails on a graph neither can render; `svm` tries bytecode first; `compare` keeps glTF and prints how each graph material differs |
@@ -143,7 +151,7 @@ Scene options, shared by `parhelion` and `parhelion-view`:
 | `--integrator auto\|wavefront\|mega` | Metal integrator; `auto` (the default) is the wavefront, as Cycles on Metal, except where a feature needs the megakernel (light passes, baking, light linking, Fast GI, MNEE, shadow catchers); `mega` forces the megakernel |
 | `--blur-glossy X`, `--clamp-direct X`, `--clamp-indirect X`, `--caustics all\|none\|reflective\|refractive` | Cycles' Filter Glossy, sample clamping and caustics settings |
 | `--device metal\|cpu`, `--out x.png`, `--exr x.exr` | `parhelion` only |
-| `--passes depth,position,normal,denoise\|all` | `parhelion` only: extra EXR layers (Depth, Position, Normal, Denoising Albedo, Denoising Normal), as Cycles names them |
+| `--passes depth,position,normal,denoise\|all` | `parhelion` only: extra EXR layers (Depth, Position, Normal, Denoising Albedo, Denoising Normal), as Cycles names them; `denoising_specular_albedo`, `denoising_roughness` and `denoising_depth` add the rest of Cycles' Denoising Data, and the light, data and other passes take Cycles' names in lower case (`diffuse_direct`, `mist`, `vector`, ...) |
 | `--denoiser oidn[:lib]\|metalfx\|plugin:lib.dylib\|cmd:command` | `parhelion` only: denoises the image; the EXR keeps the input as "Noisy Image" |
 | `--denoise-quality high\|balanced\|fast`, `--denoise-prefilter accurate\|fast\|none`, `--denoise-guides albedo_normal\|albedo\|color` | Cycles' denoising Quality, Prefilter and Passes (defaults: the first of each) |
 
@@ -164,7 +172,7 @@ Environment variables for measurement:
 Materials come from glTF (`KHR_materials_*` for transmission, IOR,
 specular, clearcoat, sheen, iridescence, anisotropy, emissive strength).
 Inputs glTF cannot carry come from a manifest's `material_records`, the
-format `tools/make_reference_scenes.py` writes:
+format the reference scenes use:
 - Blender Principled inputs by name (`inputs_set`), e.g. "Subsurface
   Weight", "Subsurface Radius", "Thin Film Thickness", "Coat Tint";
 - `parhelion_flakes`: car-paint flakes (`scale`, `density`, `spread`,
@@ -177,7 +185,7 @@ format `tools/make_reference_scenes.py` writes:
   `world_to_index`) for a density grid.
 
 Manifests also carry Blender's node graphs (`graphs`: every material, the
-world, and lights with nodes), written by `tools/export_scene.py`: groups
+world, and lights with nodes), written by the add-on's exporter (`blender/parhelion/graphs.py`): groups
 flattened, reroutes and muted nodes removed, Blender's node and socket
 identifiers. In M5 step 1 a graph that is a Principled
 BSDF (and Principled Volume) with glTF-style image textures replaces the
@@ -185,12 +193,7 @@ glTF material. Since step 3 other graphs compile to bytecode for the
 kernel's interpreter (input and utility nodes, Image and Environment
 Texture, Normal Map); graphs with nodes not yet
 supported, such as the flake paints' Voronoi, still use glTF and
-`material_records`. To add graphs to a manifest from a saved scene:
-
-```bash
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup tests/scenes/blend/cornell.blend \
-    --python tools/export_scene.py -- --manifest tests/scenes/cornell.json
-```
+`material_records`.
 
 Denoisers (`--denoiser`, `parhelion-denoise`):
 - `oidn`: Open Image Denoise, loaded at run time from `$PARHELION_OIDN`, else
@@ -209,49 +212,14 @@ build/parhelion --manifest tests/scenes/production.json --adaptive-threshold 0.0
     --denoiser oidn --passes all --exr production.exr --out production.png
 ```
 
-`tools/bench.py [--cycles]` measures speed on the reference scenes, with
-Cycles' steady-state rate from headless Blender.
-
-`tools/pbrt_to_blend.py` converts a pbrt-v4 scene into a `.blend` that
-Cycles and Parhelion both render (what is approximate or skipped is
-printed as `@@WARN`):
-
-```bash
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 \
-    --python tools/pbrt_to_blend.py -- scene.pbrt out/scene.blend
-build/parhelion out/scene.blend --spp 64
-```
-
-`tools/analysis.py` measures noise and bias from seed pairs: variance,
-squared bias and firefly share against a reference, per block or named
-region, optionally with fireflies clamped; `pairs` renders seed pairs for
-several builds and compares them. It needs numpy and OpenImageIO, which
-Blender's Python has:
-
-```bash
-PY=/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13
-$PY -I tools/analysis.py pairs tests/scenes/volume_grid.json --build new=build/parhelion \
-    --build old=../old/build/parhelion --out-dir /tmp/pairs --spp 64
-```
-
-Example, reproducing a Cycles reference and comparing:
+Example, rendering a scene whose Cycles reference is `tests/scenes/cornell_cycles.exr`:
 
 ```bash
 build/parhelion --manifest tests/scenes/cornell.json --exr cornell.exr
-build/parhelion-diff cornell.exr tests/scenes/cornell_cycles.exr --heatmap diff.png
 ```
 
-Reference scenes are regenerated with headless Blender 5.3:
-
-```bash
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/make_reference_scenes.py
-```
-
-Each run also saves the Blender scenes, with their Cycles settings, to
-`tests/scenes/blend/*.blend`. Add `-- --blend-only` to save only those
-and leave the exported scenes and references alone, `-- --no-render` to
-skip the Cycles render, and `-- --scenes a b` to build only some. The
-scenes:
+The reference scenes (`tests/scenes/`, with their Blender scenes and Cycles settings in
+`tests/scenes/blend/*.blend`):
 
 | Scene | Contents |
 |---|---|
@@ -263,12 +231,13 @@ scenes:
 | `volumes`, `volume_grid` | Fog, absorbing and scattering glass, emissive smoke; an OpenVDB grid |
 | `production` | The M4 still: all of the above in one hazy room, 1280x720 |
 | `rtiow_cover`, `rtnw_final`, `rtrol_cornell` | Final scenes of the *Ray Tracing in One Weekend* books (raytracing.github.io, CC0); no defocus or motion blur, generated textures instead of the books' image files |
+| `rtiow_cover_dof` (`.blend`) | *One Weekend* as the book has it: 1200 x 675 with the book's defocus blur (0.6 degrees, focused at 10) |
+| `rtnw_final_motion` (`.blend`) | *The Next Week* as the book has it: the moving sphere under a 1-frame shutter and the global mist |
 | `nodes_inputs` | 133 emission probes, one per output of the M5 step 3 nodes |
 
 Scenes that only make sense as `.blend` files (the glTF path cannot carry
-a panoramic camera) come from `tools/make_blend_tests.py`, which saves each
-to `tests/scenes/blend/` and renders its full and half-size Cycles
-references: one per panoramic projection (`pano_equirect`,
+a panoramic camera) are in `tests/scenes/blend/`, with their full and
+half-size Cycles references: one per panoramic projection (`pano_equirect`,
 `pano_equidistant`, `pano_equisolid`, `pano_polynomial`,
 `pano_mirrorball`, `pano_cubeface`, `pano_cylindrical`), a panorama's depth
 of field with an anamorphic polygon aperture (`pano_dof`), orthographic
@@ -281,16 +250,10 @@ lens shift and non-square pixels (`cam_shift`, `cam_shift_ortho`,
 multi-view (`multiview`), each view its own reference
 (`<name>_cycles_<view>.exr`), camera, object and deformation motion blur,
 hair, point clouds, displacement and subdivision, passes, light linking,
-shadow catchers, MNEE, shadow node evaluation (`shadow_nodes`) and more;
-the tool's docstring lists every scene:
+shadow catchers, MNEE, shadow node evaluation (`shadow_nodes`) and more.
 
-```bash
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 --python tools/make_blend_tests.py -- [scene ...]
-```
-
-Third-party demo scenes live in `tests/scenes/demo/`, built by
-`tools/make_demo_scenes.py` (same options) from the downloads in
-`external/scenes/` (git-ignored). Depth of field is turned off and the reference
+Third-party demo scenes live in `tests/scenes/demo/`, converted from the
+downloads in `external/scenes/` (git-ignored). Depth of field is turned off and the reference
 settings replace the files' own:
 
 | Scene | Contents |
@@ -308,7 +271,7 @@ film/     PNG and EXR output, EXR input, display views, denoisers
 app/      viewer, command-line renderer, shared options
 blender/  parhelion/: the Blender add-on (render engine, viewport, baking, exporter)
 subd/     adaptive subdivision (Cycles' DiagSplit and EdgeDice on OpenSubdiv)
-tools/    device probe, image diff, BSDF table generator, Blender reference-scene script, benchmarks
+tools/    install_addon.sh and package_addon.sh: install or package the Blender add-on
 tests/    CPU vs. GPU test; scenes/ holds the Cycles references, scenes/blend/ the .blend files
 cmake/    flattens kernel/ into one MSL string at build time
 ```

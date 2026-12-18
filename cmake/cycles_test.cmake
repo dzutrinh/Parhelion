@@ -1,7 +1,7 @@
 # Renders tests/scenes/${SCENE}.json with PARHELION and compares it with the
 # Cycles reference. Both at half size
 # (--resolution-percentage 50, ${SCENE}_cycles_half.exr from
-# tools/make_test_references.py): the same samples per pixel, so the 16x16
+# make_test_references.py): the same samples per pixel, so the 16x16
 # block metric has the full-size noise floor at a quarter of the cost.
 # FULL_SIZE=1: full size against ${SCENE}_cycles.exr, for scenes whose block
 # error is fireflies (fewer blocks make it swing more between seeds).

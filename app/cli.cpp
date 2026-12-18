@@ -58,7 +58,10 @@ static uint32_t extended_pass_id(const std::string& w)
                  {"mist", K_FP_MIST},
                  {"object_index", K_FP_OBJECT_ID},
                  {"material_index", K_FP_MATERIAL_ID},
-                 {"uv", K_FP_UV}};
+                 {"uv", K_FP_UV},
+                 {"denoising_specular_albedo", K_FP_DN_SPEC},
+                 {"denoising_roughness", K_FP_DN_RD},
+                 {"denoising_depth", K_FP_DN_RD}};
     for (const auto& t : table)
         if (w == t.name)
             return t.id;
@@ -136,10 +139,13 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
     o.render.blur_glossy = float(m["blur_glossy"].num(o.render.blur_glossy));
     o.render.clamp_direct = float(m["sample_clamp_direct"].num(o.render.clamp_direct));
     o.render.clamp_indirect = float(m["sample_clamp_indirect"].num(o.render.clamp_indirect));
-    o.cycles_distribution = m["use_light_tree"].type() == json::Value::Type::Bool && !m["use_light_tree"].boolean();
+    if (m["use_light_tree"].type() == json::Value::Type::Bool) { // Cycles' default: on
+        o.light_tree = m["use_light_tree"].boolean();
+        o.cycles_distribution = !o.light_tree;
+    }
     o.render.caustics_reflective = m["caustics_reflective"].boolean(o.render.caustics_reflective);
     o.render.caustics_refractive = m["caustics_refractive"].boolean(o.render.caustics_refractive);
-    // Depth of field (Cycles' camera sync; tools/make_reference_scenes.py camera_dof); absent = pinhole.
+    // Depth of field (Cycles' camera sync; make_reference_scenes.py camera_dof); absent = pinhole.
     o.render.aperture = float(m["dof_aperture_size"].num(o.render.aperture));
     o.render.focus_distance = float(m["dof_focus_distance"].num(o.render.focus_distance));
     o.render.blades = uint32_t(m["dof_blades"].num(o.render.blades));
@@ -163,7 +169,13 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
     o.render.film_exposure = float(m["film_exposure"].num(o.render.film_exposure));
     o.render.min_light_bounces = uint32_t(std::max(0.0, m["min_light_bounces"].num(0.0)));
     o.render.film_transparent = m["film_transparent"].boolean(false);
+    if (m["working_space"].type() == json::Value::Type::String &&
+        !working_space_from_name(m["working_space"].str(), o.working_space))
+        std::fprintf(stderr, "%s: unknown working_space %s; Linear Rec.709 used\n", path.c_str(),
+                     m["working_space"].str().c_str());
     o.render.shadow_catcher_pass = m["use_pass_shadow_catcher"].boolean(false);
+    o.render.denoise_follow_reflections = m["denoising_pass_follow_reflections"].boolean(true);
+    o.render.denoise_roughness_weighting = m["denoising_pass_use_albedo_roughness_weighting"].boolean(true);
     // The view layer's passes beyond Combined (blender/parhelion/passes.py manifest_passes).
     if (const json::Value& pp = m["passes"]; pp.is_object()) {
         for (size_t i = 0; i < pp["passes"].size(); i++) {
@@ -176,9 +188,11 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
                 o.render.vector_pass = true;
             else if (w == "shadow_catcher")
                 o.render.shadow_catcher_pass = true;
-            else if (uint32_t fp = extended_pass_id(w); fp != K_FP_UNUSED)
+            else if (uint32_t fp = extended_pass_id(w); fp != K_FP_UNUSED) {
                 o.render.fpasses |= 1u << fp;
-            else
+                if (fp == K_FP_DN_SPEC || fp == K_FP_DN_RD)
+                    o.render.passes |= K_PASS_DENOISE; // the features they come with
+            } else
                 std::fprintf(stderr, "%s: unknown pass %s\n", path.c_str(), w.c_str());
         }
         o.render.pass_alpha_threshold = float(pp["pass_alpha_threshold"].num(o.render.pass_alpha_threshold));
@@ -218,11 +232,16 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
     if (m["film_transparent_glass"].boolean(false))
         o.render.transparent_glass_roughness = float(m["film_transparent_roughness"].num(0.1));
     o.render.sample_subset_offset = uint32_t(std::max(0.0, m["sample_offset"].num(0.0)));
+    // Sample Subset: the render's full sample count (Cycles' aa_samples), which sizes the sample
+    // sequence and scales the adaptive threshold; 0: the subset is the render.
+    o.samples_total = uint32_t(std::max(0.0, m["samples_total"].num(0.0)));
     o.texture_limit = uint32_t(std::max(0.0, m["texture_limit"].num(0.0)));
     o.texture_resolution = float(m["texture_resolution"].num(1.0));
     if (m["sampling_pattern"].type() == json::Value::Type::String) { // Cycles' enum (blender/sync.cpp)
         const std::string sp = m["sampling_pattern"].str();
-        if (sp == "AUTOMATIC")
+        if (sp == "TABULATED_SOBOL")
+            o.render.tabulated_sobol = true;
+        else if (sp == "AUTOMATIC")
             o.render.blue_noise_first = 2;
         else if (sp == "BLUE_NOISE_FIRST")
             o.render.blue_noise_first = 1;
@@ -236,6 +255,11 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
         }
     }
     o.render.adaptive_min_samples = uint32_t(m["adaptive_min_samples"].num(o.render.adaptive_min_samples));
+    // Scrambling Distance: the exporter's final value (Cycles' blender/sync.cpp: Automatic scales
+    // it by 4 / sqrt(samples); 1 unless Tabulated Sobol).
+    o.render.scrambling_distance = std::max(0.0f, float(m["scrambling_distance"].num(1.0)));
+    o.render.light_threshold = std::max(0.0f, float(m["light_sampling_threshold"].num(0.0)));
+    o.render.min_transparent_bounces = uint32_t(std::clamp(m["min_transparent_bounces"].num(0.0), 0.0, 1024.0));
     if (!m["hdri"].is_null()) {
         o.hdri_path = (dir / m["hdri"].str()).string();
         o.hdri_strength = float(m["hdri_strength"].num(1.0));
@@ -252,6 +276,8 @@ static bool apply_manifest(const std::string& path, CliOptions& o)
         for (const auto& [name, rec] : m["material_records"].members()) {
             const json::Value& mat = rec["gltf_material"];
             std::string key = mat.has("name") ? mat["name"].str() : name;
+            if (rec["graph_of"].type() == json::Value::Type::String)
+                o.material_graph_of[key] = rec["graph_of"].str();
             if (rec.has("distribution"))
                 o.material_multiscatter[key] = rec["distribution"].str() == "MULTI_GGX";
             // Unlinked inputs only: a linked input comes from a texture.
@@ -406,6 +432,8 @@ static bool bake_settings(CliOptions& o)
         rs.fpasses |= 1u << K_FP_BACKGROUND;
     }
     rs.bake = type | (o.bake_camera ? K_BAKE_USE_CAMERA : 0u) | (o.bake_seed ? K_BAKE_SEED : 0u);
+    if (o.bake_seed) // Cycles' sync: vertex colours are unrelated "pixels", Tabulated Sobol
+        rs.tabulated_sobol = true;
     rs.bake_filter_blender = f;
     rs.bake_filter = (direct ? 0u : K_BAKE_NO_DIRECT) | (emission ? 0u : K_BAKE_NO_EMISSION) |
                      (diffuse ? 0u : K_EXCL_DIFFUSE) | (glossy ? 0u : K_EXCL_GLOSSY) |
@@ -566,7 +594,9 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
         } else if (a == "--closure-list") {
             o.closure_list = true;
         } else if (a == "--light-tree") {
-            o.light_tree = true;
+            o.light_tree_flag = true;
+        } else if (a == "--no-light-tree") {
+            o.light_tree_flag = false;
         } else if (a == "--seed") {
             if (!next_u(o.render.seed)) return false;
         } else if (a == "--aperture") {
@@ -615,11 +645,16 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
                 else if (w == "render_time") o.render.render_time_pass = true;
                 else if (w == "vector") o.render.vector_pass = true;
                 else if (w == "shadow_catcher") o.render.shadow_catcher_pass = true;
-                else if (uint32_t fp = extended_pass_id(w); fp != K_FP_UNUSED) o.render.fpasses |= 1u << fp;
+                else if (uint32_t fp = extended_pass_id(w); fp != K_FP_UNUSED) {
+                    o.render.fpasses |= 1u << fp;
+                    if (fp == K_FP_DN_SPEC || fp == K_FP_DN_RD)
+                        mask |= K_PASS_DENOISE;
+                }
                 else {
                     std::fprintf(stderr,
                                  "--passes: unknown pass '%s' (depth, position, normal, denoise, all, mist, uv, "
-                                 "object_index, material_index, emission, environment, ao, render_time, shadow_catcher, vector, diffuse_direct, "
+                                 "object_index, material_index, emission, environment, ao, render_time, shadow_catcher, vector, denoising_specular_albedo, "
+                                 "denoising_roughness, denoising_depth, diffuse_direct, "
                                  "diffuse_indirect, diffuse_color, glossy_*, transmission_*, volume_direct, "
                                  "volume_indirect, sample_count)\n",
                                  w.c_str());
@@ -627,7 +662,7 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
                 }
                 b = e + 1;
             }
-            o.render.passes = mask;
+            o.render.passes |= mask;
         } else if (a == "--aovs") {
             // Comma-separated name:value or name:color (the view layer's AOVs, in order).
             const char* s = next();
@@ -752,6 +787,14 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
         }
     }
     o.render.sample_budget = o.spp;
+    if (o.samples_total > o.spp) {
+        // Cycles (scene/integrator.cpp): the sequence covers every sample of the full render, so
+        // subsets merge into it; the threshold shrinks with the subset's share of the noise.
+        o.render.sample_budget = o.samples_total;
+        const uint32_t subset = std::min(o.render.sample_subset_offset + o.spp, o.samples_total) -
+                                std::min(o.render.sample_subset_offset, o.samples_total);
+        o.render.adaptive_threshold *= std::sqrt(float(subset) / float(o.samples_total));
+    }
     if (!o.bake_file.empty() && !bake_settings(o))
         return false;
     if (o.resolution_percentage != 100) { // Blender's render size: integer W * P / 100
@@ -762,6 +805,8 @@ bool parse_cli(int argc, char** argv, CliOptions& o)
         std::fprintf(stderr, "width, height and spp must be positive\n");
         return false;
     }
+    if (o.light_tree_flag)
+        o.light_tree = *o.light_tree_flag;
     return true;
 }
 
@@ -770,6 +815,7 @@ ViewTransform make_view(const CliOptions& o)
     ViewTransform v;
     v.exposure = o.exposure;
     v.view = o.view;
+    v.working_space = o.working_space;
     if (o.view == View::lut) {
         std::string err;
         if (!v.load_lut(o.view_lut, o.view_lut_lo, o.view_lut_hi, &err)) {
@@ -811,7 +857,8 @@ static bool apply_graph_materials(const CliOptions& o, Scene& scene)
     size_t total = 0, used = 0, used_svm = 0, differing = 0;
     std::vector<std::string> fallbacks;
     for (Material& m : scene.materials) {
-        auto it = o.graphs.materials.find(m.name);
+        auto alias = o.material_graph_of.find(m.name);
+        auto it = o.graphs.materials.find(alias != o.material_graph_of.end() ? alias->second : m.name);
         if (it == o.graphs.materials.end())
             continue;
         total++;
@@ -926,6 +973,64 @@ static bool apply_graph_materials(const CliOptions& o, Scene& scene)
 // world colour: a Background with constant inputs becomes a constant
 // environment; any other graph is compiled and evaluated per ray, with a
 // baked importance map (scene/pack.h bake_world).
+// The direction to a Sky Texture's sun in Blender's axes (Cycles' device_update_background):
+// elevation and rotation, through the inverse of the node's Texture Mapping. False: a mapping
+// this does not follow (axis remaps, Normal type); the caller samples the map instead.
+static bool sky_sun_direction(const ShaderNode& n, float3& d)
+{
+    // Cycles' SkyTextureNode::simplified_sun_position: elevation into [-pi/2, pi/2], the
+    // rotation then mirrored (2 pi - r), as light.cpp's device_update_background reads it.
+    const float pi = float(M_PI);
+    float lat = std::fmod(float(n.props["sun_elevation"].num(0.2618)), 2.0f * pi);
+    float srot = float(n.props["sun_rotation"].num(0.0));
+    if (std::fabs(lat) >= pi)
+        lat -= std::copysign(2.0f, lat) * pi;
+    if (lat >= 0.5f * pi || lat <= -0.5f * pi) {
+        lat = std::copysign(pi, lat) - lat;
+        srot += pi;
+    }
+    srot = std::fmod(srot, 2.0f * pi);
+    if (srot < 0.0f)
+        srot += 2.0f * pi;
+    srot = 2.0f * pi - srot;
+    const float lon = srot + 0.5f * pi;
+    d = float3{std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
+    const json::Value& tm = n.props["texture_mapping"];
+    if (!tm.is_object())
+        return true;
+    auto vec = [&](const char* k, float dflt) {
+        const json::Value& a = tm[k];
+        return a.is_array() && a.size() == 3 ? float3{float(a[0].num(dflt)), float(a[1].num(dflt)), float(a[2].num(dflt))}
+                                             : float3{dflt, dflt, dflt};
+    };
+    auto axis = [&](const char* k, const char* dflt) { return tm[k].type() == json::Value::Type::String ? tm[k].str() : std::string(dflt); };
+    if (axis("mapping_x", "X") != "X" || axis("mapping_y", "Y") != "Y" || axis("mapping_z", "Z") != "Z")
+        return false;
+    const std::string type = tm["vector_type"].type() == json::Value::Type::String ? tm["vector_type"].str() : "POINT";
+    const float3 r = vec("rotation", 0.0f), s = vec("scale", 1.0f);
+    // Euler XYZ: R = Rz Ry Rx.
+    auto rot = [](float3 v, float3 e, bool inverse) {
+        auto rx = [](float3 v, float a) { return float3{v.x, std::cos(a) * v.y - std::sin(a) * v.z, std::sin(a) * v.y + std::cos(a) * v.z}; };
+        auto ry = [](float3 v, float a) { return float3{std::cos(a) * v.x + std::sin(a) * v.z, v.y, -std::sin(a) * v.x + std::cos(a) * v.z}; };
+        auto rz = [](float3 v, float a) { return float3{std::cos(a) * v.x - std::sin(a) * v.y, std::sin(a) * v.x + std::cos(a) * v.y, v.z}; };
+        return inverse ? rx(ry(rz(v, -e.z), -e.y), -e.x) : rz(ry(rx(v, e.x), e.y), e.z);
+    };
+    if (type == "POINT" || type == "VECTOR") { // T R S: the inverse direction S^-1 R^-1
+        if (s.x == 0.0f || s.y == 0.0f || s.z == 0.0f)
+            return false;
+        d = rot(d, r, true) / s;
+    } else if (type == "TEXTURE") { // (T R S)^-1: its inverse is R S
+        d = rot(d * s, r, false);
+    } else {
+        return false;
+    }
+    const float len = simd::length(d);
+    if (!(len > 0.0f))
+        return false;
+    d /= len;
+    return true;
+}
+
 static bool apply_graph_world(const CliOptions& o, Scene& scene)
 {
     using MS = CliOptions::MaterialSource;
@@ -997,6 +1102,7 @@ static bool apply_graph_world(const CliOptions& o, Scene& scene)
     Material wm;
     wm.name = "\x03world";
     std::string why;
+    const size_t images_before = scene.images.size();
     if (!compile_svm_material(g, in, scene, images, wm, why, true) || wm.svm.empty()) {
         if (o.material_source == MS::graph) {
             std::fprintf(stderr, "world: %s\n", why.c_str());
@@ -1008,10 +1114,69 @@ static bool apply_graph_world(const CliOptions& o, Scene& scene)
     }
     scene.world_material = int32_t(scene.materials.size());
     scene.materials.push_back(std::move(wm));
-    // Importance map size: Cycles' default world map resolution, 1024.
-    scene.environment.width = 1024;
-    scene.environment.height = 512;
-    scene.environment.pixels.assign(size_t(1024) * 512, float3{0, 0, 0});
+    // Importance map size (Cycles' LightManager::device_update_background): Manual's resolution;
+    // Automatic: the largest Environment Texture image, at least 4096 x 2048 with a sky's sun disc
+    // (Cycles' fallback when its Sun guiding is not used), else 1024 x 512. Sampling None: the
+    // world is not sampled as a light (BSDF rays alone reach it).
+    uint32_t mw = 0, mh = 0;
+    const json::Value& cy = o.graphs.world_cycles;
+    const std::string method = cy.is_object() && cy["sampling_method"].type() == json::Value::Type::String
+                                   ? cy["sampling_method"].str()
+                                   : std::string("AUTOMATIC");
+    scene.world_mis = method != "NONE";
+    if (method == "MANUAL") {
+        mw = uint32_t(std::clamp(cy["sample_map_resolution"].num(1024.0), 4.0, 16384.0));
+        mh = mw / 2u;
+    } else {
+        for (const ShaderNode& n : g.nodes)
+            if (n.type == "ShaderNodeTexEnvironment")
+                for (size_t k = images_before; k < scene.images.size(); k++) {
+                    mw = std::max(mw, scene.images[k].width);
+                    mh = std::max(mh, scene.images[k].height);
+                }
+    }
+    // Sun guiding (Cycles' device_update_background): one Sky Texture with its sun disc on and
+    // its Vector from Generated coordinates (or unlinked) is sampled as a cone toward the sun,
+    // with a 512 x 256 map beside it; more suns, or a transformed vector, take the map alone at
+    // 4096 x 2048.
+    int suns = 0;
+    bool sun_map = false;
+    for (const ShaderNode& n : g.nodes) {
+        if (n.type != "ShaderNodeTexSky" ||
+            !(n.props["sun_disc"].type() == json::Value::Type::Bool ? n.props["sun_disc"].boolean() : true))
+            continue;
+        if (const ShaderLink* l = g.link_to(n.id, "Vector")) {
+            const ShaderNode* src = g.node(l->from);
+            if (!src || src->type != "ShaderNodeTexCoord" || l->from_socket != "Generated") {
+                sun_map = true;
+                continue;
+            }
+        }
+        float3 d;
+        if (!sky_sun_direction(n, d)) {
+            sun_map = true;
+            continue;
+        }
+        const float half = 0.5f * float(n.props["sun_size"].num(0.009512));
+        scene.world_sun = simd_make_float4(d.x, d.z, -d.y, half); // Blender axes to PARHELION's
+        suns++;
+        if (method != "MANUAL") {
+            mw = std::max(mw, 512u);
+            mh = std::max(mh, 256u);
+        }
+    }
+    scene.world_sun_guiding = suns == 1;
+    if ((suns > 1 || sun_map) && method != "MANUAL") {
+        mw = std::max(mw, 4096u);
+        mh = std::max(mh, 2048u);
+    }
+    if (mw == 0 || mh == 0) {
+        mw = 1024;
+        mh = 512;
+    }
+    scene.environment.width = mw;
+    scene.environment.height = mh;
+    scene.environment.pixels.assign(size_t(mw) * mh, float3{0, 0, 0});
     std::fprintf(stderr, "world: node graph as bytecode\n");
     return true;
 }
@@ -1039,10 +1204,6 @@ static bool apply_graph_lights(const CliOptions& o, Scene& scene)
             std::fprintf(stderr, "light '%s': %s not supported, ignored\n", name.c_str(), what);
             add_note(o.load_notes, "light " + name + ": " + what + " not supported, ignored");
         };
-        if (r["is_portal"].boolean(false)) {
-            unsupported("portal (light skipped)");
-            continue;
-        }
         const json::Value& mw = r["matrix_world"];
         if (!mw.is_array() || mw.size() != 16) {
             std::fprintf(stderr, "light '%s': no matrix_world\n", name.c_str());
@@ -1058,6 +1219,25 @@ static bool apply_graph_lights(const CliOptions& o, Scene& scene)
         simd_float4x4 a = simd_mul(C, mb);
         simd_float4x4 m = simd_mul(a, simd_inverse(C));
         float3 X = simd_make_float3(a.columns[0]), Y = simd_make_float3(a.columns[1]), Z = simd_make_float3(a.columns[2]);
+        if (r["is_portal"].boolean(false)) {
+            // A light portal (Cycles' Light::copy_to_kernel, is_portal): an area light's shape
+            // that guides world sampling (kernel world_light_sample), facing -Z.
+            if (type != "AREA") {
+                unsupported(("portal of type " + type).c_str());
+                continue;
+            }
+            const std::string shape = r["shape"].str();
+            const float size = float(r["size"].num(1.0));
+            const bool two = shape == "RECTANGLE" || shape == "ELLIPSE";
+            Portal pt;
+            pt.centre = simd_make_float3(a.columns[3]);
+            pt.extent_u = X * size;
+            pt.extent_v = Y * (two ? float(r["size_y"].num(size)) : size);
+            pt.dir = simd::length(Z) > 0.0f ? -simd::normalize(Z) : float3{0, 0, 0};
+            pt.ellipse = shape == "DISK" || shape == "ELLIPSE";
+            scene.portals.push_back(pt);
+            continue;
+        }
         const json::Value& col = r["color"];
         float3 tint{1, 1, 1};
         if (r["use_temperature"].boolean(false)) {
@@ -1106,11 +1286,14 @@ static bool apply_graph_lights(const CliOptions& o, Scene& scene)
                 lt.spot_cos_outer = ch;
                 // Object scale shapes the cone (Cycles scene/light.cpp:180-195).
                 float u2 = simd::length_squared(X), v2 = simd::length_squared(Y), w2 = simd::length_squared(Z);
-                if (w2 > 0.0f && std::max(u2, v2) > 0.0f) {
-                    if (std::abs(u2 - v2) > 1e-4f * std::max(u2, v2))
-                        unsupported("different X and Y scale on a spot (an elliptical cone in Cycles; round here)");
+                if (w2 > 0.0f && u2 > 0.0f && v2 > 0.0f) {
                     float s2 = std::max(u2, v2), t = std::tan(half);
-                    if (std::abs(w2 - s2) > 1e-6f * s2) {
+                    if (std::abs(u2 - v2) > 1e-4f * s2) { // an elliptical cone: each axis its own scale
+                        lt.spot_k = w2 / u2;
+                        lt.spot_k_y = w2 / v2;
+                        lt.spot_axis_x = simd::normalize(X);
+                        lt.spot_cos_spread = 1.0f / std::sqrt(1.0f + t * t * s2 / w2);
+                    } else if (std::abs(w2 - s2) > 1e-6f * s2) {
                         lt.spot_k = w2 / s2;
                         lt.spot_cos_spread = 1.0f / std::sqrt(1.0f + t * t * s2 / w2);
                     }
@@ -1177,6 +1360,13 @@ static bool apply_graph_lights(const CliOptions& o, Scene& scene)
                 }
             }
         }
+        // Cycles' Light::has_contribution: no strength, a zero-size area light or a constant
+        // black emission contributes nothing and is left out (no light samples wasted on it).
+        const bool zero = [](float3 v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; }(P) ||
+                          (lt.type == Light::Type::area && !(lt.size_u * lt.size_v > 0.0f)) ||
+                          (lt.material < 0 && lt.intensity.x == 0.0f && lt.intensity.y == 0.0f && lt.intensity.z == 0.0f);
+        if (zero)
+            continue;
         lights.push_back(lt);
     }
     scene.lights = std::move(lights);
@@ -1232,6 +1422,7 @@ static bool load_bake(const CliOptions& o, Scene& scene)
 
 bool load_cli_scene(const CliOptions& o, Scene& scene)
 {
+    scene.working_space = o.working_space;
     if (!o.blend_data.is_null()) {
         using MS = CliOptions::MaterialSource;
         if (o.material_source == MS::gltf || o.material_source == MS::compare) {

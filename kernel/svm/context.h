@@ -3,7 +3,7 @@
 // Raycast. Ported from Cycles 5.2 kernel/svm/light_path.h, wireframe.h,
 // bump.h, displace.h (svm_node_set_bump), ao.h, bevel.h, raycast.h,
 // util/differential.h and util/math_float3.h (make_orthonormals)
-// (Blender Foundation, Apache-2.0; D17).
+// (Blender Foundation, Apache-2.0).
 //
 // Vectors in and out are Blender world space, as on the interpreter's
 // stack; geometry (Surface, intersections) is glTF space. Frames built

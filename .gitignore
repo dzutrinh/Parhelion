@@ -29,3 +29,6 @@ __pycache__/
 # Third-party demo scenes as downloaded; converted
 # scenes go to tests/scenes/
 external/
+
+# Internal working documents and development tools (kept out of the repository)
+internal/

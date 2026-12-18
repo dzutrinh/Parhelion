@@ -1,4 +1,4 @@
-"""Scene geometry from an evaluated depsgraph (docs/PLAN.md 3.14 step 1, D22).
+"""Scene geometry from an evaluated depsgraph.
 
 export_geometry() writes Blender's own arrays, as foreach_get reads them, to one
 binary file and returns its JSON index; scene/blend_data.cpp turns them into a
@@ -31,7 +31,8 @@ Index (format 1):
   instances  {count N, names [N], mesh (N), matrices (16N, row-major),
               colors (4N), pass_index (N), random (N),
               attributes {names [K] ("object:NAME", "instancer:NAME"), data (4NK)}:
-              Attribute node values of type Object and Instancer (object_attributes.py)}
+              Attribute node values of type Object and Instancer (object_attributes.py),
+              instancer [N] (the instancer's name, "" for none; absent without instances)}
   camera     {name, matrix [16, row-major], yfov} (vertical field of view, as the
              glTF exporter computes it)
 
@@ -50,7 +51,7 @@ import bpy
 import numpy as np
 
 from .curve_normals import curve_normals
-from . import object_attributes, passes
+from . import graphs, object_attributes, passes
 from .graphs import (GEOMETRY_EXTRAS, _tree_geometry_extras, _tree_reads_attributes, object_random,
                      tree_needs_curve_normals, tree_reads_generated)
 
@@ -64,11 +65,36 @@ _ATTRIBUTE_TYPES = {
     "BOOLEAN": ("FLOAT", 1, "value"), "FLOAT2": ("FLOAT2", 2, "vector"),
     "FLOAT_VECTOR": ("FLOAT_VECTOR", 3, "vector"), "FLOAT_COLOR": ("FLOAT_COLOR", 4, "color"),
     "BYTE_COLOR": ("FLOAT_COLOR", 4, "color"), "QUATERNION": ("FLOAT4", 4, "value"),
+    "FLOAT4": ("FLOAT4", 4, "vector"),
 }
 # Cycles' AttributeConverter (blender/attribute_convert.h): no converter for 2D integer vectors
 # (INT32_2D, INT16_2D) or matrices (FLOAT4X4), so Cycles leaves those attributes out, as here;
 # quaternions are float4 (w, x, y, z), interpolated as such.
 _SKIP_ATTRIBUTES = {"position", "sharp_face", "sharp_edge", "material_index"}
+
+
+class _DefaultGsplat:
+    """Cycles' default_gsplat shader (scene/shader.cpp): Emission of the Attribute "radiance",
+    for splat clouds' empty slots. scene_export adds its graph (DEFAULT_GSPLAT_GRAPH)."""
+    name = "\x1fdefault_gsplat"
+    diffuse_color = (0.8, 0.8, 0.8, 1.0)
+    metallic = 0.0
+    roughness = 0.5
+    pass_index = 0
+    crypto_name = "default_gsplat"
+    use_nodes = True
+    node_tree = None
+
+
+DEFAULT_GSPLAT_MATERIAL = _DefaultGsplat()
+DEFAULT_GSPLAT_GRAPH = {
+    "nodes": [{"id": 0, "type": "ShaderNodeAttribute", "name": "Attribute",
+               "props": {"attribute_type": "GEOMETRY", "attribute_name": "radiance"}, "inputs": {}},
+              {"id": 1, "type": "ShaderNodeEmission", "name": "Emission", "props": {},
+               "inputs": {"Color": [1.0, 1.0, 1.0, 1.0], "Strength": 1.0}},
+              {"id": 2, "type": "ShaderNodeOutputMaterial", "name": "Material Output",
+               "props": {"is_active_output": True, "target": "ALL"}, "inputs": {}}],
+    "links": [[0, "Color", 1, "Color"], [1, "Emission", 2, "Surface"]], "output": 2}
 _ATTRIBUTE_DTYPES = {"INT": np.int32, "INT8": np.int32, "BOOLEAN": bool}
 # Prefix + UV map name: that map's MikkTSpace tangents (scene/svm_compiler.h kSvmTangentPrefix).
 _TANGENT_PREFIX = "\x02tangent:"
@@ -108,9 +134,40 @@ def _tangent_uv_maps(tree, seen=None):
     return out
 
 
+# The 3D view a viewport export is for (scene_export.export_scene's shading's space), else None.
+VIEW_SPACE = None
+
+
+def viewport_hidden(inst):
+    """Cycles' sync_objects: in a 3D view, objects not visible in it (local view, hidden in the
+    viewport) are left out; an instance follows its instancer, whose base it copies."""
+    if VIEW_SPACE is None:
+        return False
+    ob = inst.parent if inst.is_instance and inst.parent is not None else inst.object
+    try:
+        return not ob.original.visible_in_viewport_get(VIEW_SPACE)
+    except (AttributeError, ReferenceError, RuntimeError):
+        return False
+
+
 def _srgb_to_linear(c):
     c = np.asarray(c, np.float64)
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+# Linear Rec.709 to the working space (Blender 5.3's OCIO config; scene/colorspace.h).
+_REC709_TO_WS = {
+    "Linear Rec.2020": ((0.6274039, 0.32928306, 0.043313064), (0.06909725, 0.91954035, 0.011362221),
+                        (0.016391458, 0.08801335, 0.89559525)),
+    "ACEScg": ((0.6130974, 0.33952317, 0.047379464), (0.07019371, 0.9163539, 0.013452359),
+               (0.020615593, 0.109569795, 0.86981463)),
+}
+
+
+def _rec709_to_working_space(rgb):
+    """Rec.709 rows (n x 3) into the file's working space (Cycles' rec709_to_rgb)."""
+    m = _REC709_TO_WS.get(graphs.working_space())
+    return rgb if m is None else rgb @ np.array(m, np.float64).T
 
 
 _SURFACE_READS = {"UVMAP", "TEX_COORD", "ATTRIBUTE", "VERTEX_COLOR", "TEX_IMAGE", "NORMAL_MAP", "TANGENT"}
@@ -513,8 +570,7 @@ def _box(lo, hi):
 
 
 class MeshFiles:
-    """Meshes kept in files of their own between exports of one depsgraph (the viewport,
-    docs/PLAN.md 3.14 step 4): a mesh whose geometry did not change is not written again,
+    """Meshes kept in files of their own between exports of one depsgraph (the viewport): a mesh whose geometry did not change is not written again,
     and the server (BlendMeshCache, its "edit") does not read it again.
 
     A mesh is known by the session_uid of its data: the original mesh's for an object
@@ -592,12 +648,12 @@ class _Exporter:
             self.materials.append({"name": mat.name, "color": list(mat.diffuse_color),
                                    "metallic": mat.metallic, "roughness": mat.roughness,
                                    # Material Index and Cryptomatte (Cycles' shader pass_id, cryptomatte_id)
-                                   "pass_index": mat.pass_index, "crypto": passes.crypto_id(mat.name)})
+                                   "pass_index": mat.pass_index, "crypto": passes.crypto_id(getattr(mat, "crypto_name", mat.name))})
         return i
 
     def wants_attributes(self, mats):
         for m in mats:
-            if m is None or not m.use_nodes:
+            if m is None or not m.use_nodes or m.node_tree is None:
                 continue
             r = self.reads_attributes.get(m.name)
             if r is None:
@@ -608,7 +664,7 @@ class _Exporter:
 
     def wants_generated(self, mats):
         for m in mats:
-            if m is None or not m.use_nodes:
+            if m is None or not m.use_nodes or m.node_tree is None:
                 continue
             r = self.reads_generated.get(m.name)
             if r is None:
@@ -652,9 +708,7 @@ class _Exporter:
         data = ob.data
         if data is None:
             return None
-        mats = [s.material for s in ob.material_slots]
-        if not mats and hasattr(data, "materials"):
-            mats = list(data.materials)
+        mats = object_materials(ob, self.dg.view_layer)
         key = (data.as_pointer(), tuple(m.name if m else None for m in mats))
         i = self.mesh_index.get(key)
         if i is not None:
@@ -892,14 +946,18 @@ class _Exporter:
         N = len(pa.data) if pa is not None else 0
         if N == 0:
             return None
-        if str(getattr(pc, "type", "")).upper() in {"GSPLAT", "GAUSSIAN_SPLAT", "GSPLATS"}:
-            self.warn(f"point cloud {name}: Gaussian splats are rendered as spheres (Cycles renders splats)")
+        gsplat = getattr(pc, "type", "POINTS") == "GAUSSIAN_SPLAT"
+        if gsplat:
+            # Cycles' default_gsplat for empty slots (blender/geometry.cpp get_default_shader).
+            mats = [m if m is not None else DEFAULT_GSPLAT_MATERIAL for m in mats] or [DEFAULT_GSPLAT_MATERIAL]
         pos = _get(pa.data, "vector", N, 3)
         ra = attrs.get("radius")
         rad = (_get(ra.data, "value", N, 1) if ra is not None and ra.domain == "POINT" and ra.data_type == "FLOAT"
                else np.full(N, 0.01, np.float32))
         rec = {"name": name, "kind": "points", "points": N, "positions": b.add(pos), "radius": b.add(rad),
                "materials": [self.material(m) for m in mats[:1]], "color_render": "", "attributes": []}
+        if gsplat:
+            rec["gsplat"] = self.gsplat_attributes(attrs, N)
         if len(mats) > 1 and attrs.get("material_index") is not None:
             self.warn(f"point cloud {name}: every point uses the first material slot, as in Cycles")
         if self.wants_attributes(mats):
@@ -916,6 +974,34 @@ class _Exporter:
             if ca is not None and 0 <= getattr(ca, "render_color_index", -1) < len(ca):
                 rec["color_render"] = ca[ca.render_color_index].name
         return rec
+
+    def gsplat_attributes(self, attrs, N):
+        """A splat cloud's own data as Cycles reads them (blender/pointcloud.cpp
+        export_pointcloud_gsplat_attributes; scene/pointcloud.cpp create_missing_gsplat_attributes
+        for the defaults): radiance:base (rgb, opacity), scale, rotation (written x y z w) and
+        the spherical harmonics radiance:sh_0, sh_1, ... up to the first missing one."""
+        b = self.blob
+
+        def read(name, comps, prop, default, types):
+            a = attrs.get(name)
+            if a is None or a.domain != "POINT" or len(a.data) != N or a.data_type not in types:
+                return np.tile(np.asarray(default, np.float32), N)
+            return _get(a.data, prop, N, comps)
+
+        base = read("radiance:base", 4, "vector", (0.0, 0.0, 0.0, 0.5), {"FLOAT4"})
+        if attrs.get("radiance:base") is not None and attrs["radiance:base"].data_type == "FLOAT_COLOR":
+            base = _get(attrs["radiance:base"].data, "color", N, 4)
+        scale = read("scale", 3, "vector", (1e-3, 1e-3, 1e-3), {"FLOAT_VECTOR"})
+        rot = read("rotation", 4, "value", (1.0, 0.0, 0.0, 0.0), {"QUATERNION"}).reshape(N, 4)
+        rot = np.ascontiguousarray(rot[:, [1, 2, 3, 0]])  # w x y z -> x y z w
+        sh = []
+        for k in range(15):
+            a = attrs.get(f"radiance:sh_{k}")
+            if a is None or a.domain != "POINT" or a.data_type != "FLOAT_VECTOR" or len(a.data) != N:
+                break
+            sh.append(b.add(_get(a.data, "vector", N, 3)))
+        return {"radiance_base": b.add(base), "scale": b.add(scale), "rotation": b.add(rot.astype(np.float32)),
+                "sh": sh}
 
     def particle_hair(self, ob):
         """Index of the evaluated object's particle hair (its hair systems drawn as paths, as one
@@ -1027,7 +1113,7 @@ class _Exporter:
         for name, vals in zip(vcols, cols):
             if len(vals) != N:
                 continue
-            rgb = _srgb_to_linear(np.array(vals, np.float64)[:, :3])
+            rgb = _rec709_to_working_space(_srgb_to_linear(np.array(vals, np.float64)[:, :3]))
             rgba = np.concatenate([rgb, np.ones((N, 1))], axis=1).astype(np.float32)
             rec["attributes"].append({"name": name, "type": "FLOAT_COLOR", "domain": "CURVE", "comps": 4,
                                       "data": b.add(rgba)})
@@ -1040,9 +1126,7 @@ class _Exporter:
         keys per strand, material slot per strand, material slots), float32 keys and radii in
         object space; None without strands."""
         render = self.dg.mode == "RENDER"
-        mats = [s.material for s in ob.material_slots]
-        if not mats and hasattr(ob.data, "materials"):
-            mats = list(ob.data.materials)
+        mats = object_materials(ob, self.dg.view_layer)
         im = np.array(ob.matrix_world.inverted(), np.float64)
         pos, rad, counts, cmat = [], [], [], []
         for ps in self.particle_hair_systems(ob):
@@ -1387,12 +1471,40 @@ def ray_visibility(ob):
     return v
 
 
-def _indirect_only_objects(view_layer):
-    """Names of the objects in view-layer collections set to Indirect Only (BASE_INDIRECT_ONLY)."""
+def layer_filters(view_layer):
+    """Cycles' view-layer filters (blender/sync.cpp sync_view_layer): (Surfaces, Curves,
+    Volumes). A bake keeps surfaces, as Cycles does (there is nothing to bake to otherwise)."""
+    if view_layer is None:
+        return True, True, True
+    return (bool(getattr(view_layer, "use_solid", True)) or BAKING,
+            bool(getattr(view_layer, "use_strand", True)), bool(getattr(view_layer, "use_volumes", True)))
+
+
+def material_override(view_layer):
+    """The view layer's Material Override (Cycles' find_used_shaders), else None."""
+    return getattr(view_layer, "material_override", None) if view_layer is not None else None
+
+
+def object_materials(ob, view_layer):
+    """An object's materials as Cycles uses them (blender/geometry.cpp find_used_shaders): its
+    slots (else its data's), every one the view layer's Material Override when there is one (at
+    least one slot then)."""
+    mats = [s.material for s in getattr(ob, "material_slots", ())]
+    if not mats and hasattr(ob.data, "materials"):
+        mats = list(ob.data.materials)
+    ov = material_override(view_layer)
+    if ov is not None and ob.type != "LIGHT":
+        return [ov] * max(len(mats), 1)
+    return mats
+
+
+def _indirect_only_objects(view_layer, flag="indirect_only"):
+    """Names of the objects in view-layer collections set to Indirect Only (BASE_INDIRECT_ONLY),
+    or with flag "holdout" to Holdout (BASE_HOLDOUT)."""
     names = set()
 
     def walk(lc, on):
-        on = on or lc.indirect_only
+        on = on or getattr(lc, flag)
         if on:
             names.update(o.name for o in lc.collection.all_objects)
         for c in lc.children:
@@ -1742,6 +1854,9 @@ def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motio
     attr_values, attr_gn = [], object_attributes.InstanceAttributes()
     motion_info = []  # per instance: (key, Cycles' motion steps, particle, deform candidate)
     indirect_only = _indirect_only_objects(depsgraph.view_layer)
+    held = _indirect_only_objects(depsgraph.view_layer, "holdout")
+    use_surfaces, use_curves, _ = layer_filters(depsgraph.view_layer)
+    instancer = []   # per instance: its instancer's name (Cycles' base_parent), "" for none
     scene = depsgraph.scene_eval
     culling = ObjectCulling(scene, scene.camera.evaluated_get(depsgraph) if scene.camera else None)
     culled = 0
@@ -1766,7 +1881,11 @@ def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motio
             if inst.is_instance and inst.parent is not None:
                 p = ray_visibility(inst.parent)
                 v = (v & p & 3) | ((v | p) & ~3)
-            if ob.name in indirect_only and not ob.is_holdout:
+            # Holdout and Indirect Only come from the base in the view layer: an instance's
+            # instancer (Cycles' base_parent flags), or OB_HOLDOUT of the object itself.
+            base = inst.parent if inst.is_instance and inst.parent is not None else ob
+            instancer.append(base.name if base is not ob else "")
+            if base.name in indirect_only and not (ob.is_holdout or base.name in held):
                 v &= ~1
             visibility.append(v)
             random.append((inst.random_id & 0xFFFFFFFF) / float(0xFFFFFFFF) if inst.is_instance
@@ -1790,6 +1909,9 @@ def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motio
                 deform = "cage"     # the cage sampled per step, diced by the renderer (_cage_state)
             if steps and ob.type == "POINTCLOUD" and (motion_pass or object_use_deform_motion(parent, ob)):
                 deform = "points"   # sampled for their deformation motion (_point_motion_steps)
+                if getattr(ob.data, "type", "POINTS") == "GAUSSIAN_SPLAT" and not motion_pass:
+                    warn(f"point cloud {ob.name}: splat centres move with motion blur, their scale, "
+                         "rotation and opacity hold the frame's (Cycles blurs them too)")
             motion_info.append((_motion_key(inst, ob), steps,
                                 inst.is_instance and inst.particle_system is not None,
                                 deform if deform in ("points", "cage") else ("hair" if hair else "obj") if deform
@@ -1797,16 +1919,22 @@ def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motio
 
         for inst in depsgraph.object_instances:
             ob = inst.object
+            if viewport_hidden(inst):
+                continue
             if culling.active() and ob.type not in {"LIGHT", "CAMERA", "EMPTY"} and culling.test(ob, inst.matrix_world):
                 culled += 1
                 continue
-            # Particle hair, drawn whether or not the emitter is (Show Emitter).
-            hair = ex.particle_hair(ob) if inst.show_particles and ex.particle_hair_systems(ob) else -1
+            # Particle hair, drawn whether or not the emitter is (Show Emitter); the view layer's
+            # Curves filter takes it and Curves objects out, its Surfaces filter meshes.
+            hair = (ex.particle_hair(ob) if use_curves and inst.show_particles and ex.particle_hair_systems(ob)
+                    else -1)
             if hair >= 0:
                 add_instance(inst, ob, hair, hair=True)
             if not inst.show_self:
                 continue
             if ob.type not in {"MESH", "CURVE", "SURFACE", "FONT", "META", "CURVES", "POINTCLOUD"}:
+                continue
+            if (ob.type == "CURVES" and not use_curves) or (ob.type not in {"CURVES", "POINTCLOUD"} and not use_surfaces):
                 continue
             if fluid_gas_domain(ob) is not None:   # a smoke domain: a volume (scene_export.volumes)
                 continue
@@ -1819,6 +1947,7 @@ def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motio
             ob = depsgraph.objects.get(box[4]) if len(box) > 4 else None
             if ob is None:   # a box in world space with no object
                 names.append(name)
+                instancer.append("")
                 meshes.append(ex.write_box(name, lo, hi, mat))
                 matrices.extend((1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
                 colors.extend((1.0, 1.0, 1.0, 1.0))
@@ -1853,6 +1982,8 @@ def export_geometry(depsgraph, bin_path, warn=print, boxes=(), files=None, motio
                      "random": blob.add(np.array(random, np.float32)),
                      "visibility": blob.add(np.array(visibility, np.uint32)),
                      "crypto": blob.add(np.array(crypto, np.float32))}
+        if any(instancer):
+            instances["instancer"] = instancer
         if lightgroups:
             instances["lightgroup"] = blob.add(np.array(lightgroup, np.int32))
             instances["lightgroups"] = list(lightgroups)

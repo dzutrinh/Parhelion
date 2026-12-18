@@ -280,11 +280,40 @@ struct MneeReceiver {
     float3 o_up; // ray origins off the receiver, on the ng side and the other
     float3 o_dn;
     float time;
+    float rand_wavelength; // the path's wavelength number (Cycles' sd->rand_wavelength)
+    bool spectral;         // the path is one wavelength already (K_PATH_SPECTRAL)
 };
 
 K_INLINE float3 mnee_receiver_origin(MneeReceiver r, float3 d) { return dot(d, r.ng) >= 0.0f ? r.o_up : r.o_dn; }
 
 // Cycles' projection in mnee_newton_solver: the first hit on object `inst` along the ray
+// The nearest surface a walk's ray meets. Cycles traces these rays with
+// PATH_RAY_VISIBILITY_TRANSMIT: objects hidden from transmission rays (K_EXCL_TRANSMIT) are
+// never reported: K_MASK_TRANSMIT culls them in traversal (point clouds' tests drop them too,
+// by K_EXCL_TRANSMIT). The loop steps past any that still report (at most MNEE_MAX_HIDDEN).
+// h.t is from o.
+#define MNEE_MAX_HIDDEN 64u
+K_INLINE bool mnee_intersect(KG_PARAMS, float3 o, float3 d, float tmax, K_OUT(Hit) h, RaySelf self, uint skip = 0u)
+{
+    const float3 o0 = o;
+    float t0 = 0.0f;
+    for (uint i = 0u; i < MNEE_MAX_HIDDEN; i++) {
+        if (!intersect_closest(KG_ARGS, o, d, tmax - t0,
+                               K_MASK_TRANSMIT | skip | (K_HAS2(K_FEAT2_LIGHT_PATH) ? K_EXCL_TRANSMIT : 0u), h, self))
+            return false;
+        if (!K_HAS2(K_FEAT2_LIGHT_PATH) || (sc.instances[h.instance].pad2 & K_EXCL_TRANSMIT) == 0u) {
+            h.t += t0;
+            return true;
+        }
+        // On past it, as a path does (path_shade's hidden objects).
+        Surface s = surface_from_hit(sc, h, o, d);
+        o = offset_surface(s, -s.ng);
+        self = ray_self_of(s);
+        t0 = dot(o - o0, d);
+    }
+    return false;
+}
+
 // from o towards target, up to twice the distance, past at most
 // MNEE_MAX_INTERSECTION_COUNT other surfaces.
 K_INLINE bool mnee_project(KG_PARAMS, float3 o, float3 target, uint inst, float time, K_OUT(Hit) h)
@@ -296,8 +325,10 @@ K_INLINE bool mnee_project(KG_PARAMS, float3 o, float3 target, uint inst, float 
     d /= tmax;
     tmax *= MNEE_PROJECTION_DISTANCE_MULTIPLIER;
     RaySelf self = ray_self_none(time);
+    // Points in the way would only be stepped past (below): unless the target is one, drop them.
+    const uint skip = (sc.meshes[sc.instances[inst].mesh].flags & K_MESH_POINTS) != 0u ? 0u : K_RAY_SKIP_POINTS;
     for (uint i = 0u; i < MNEE_MAX_INTERSECTION_COUNT; i++) {
-        if (!intersect_closest(KG_ARGS, o, d, tmax, K_MASK_SURFACES, h, self))
+        if (!mnee_intersect(KG_ARGS, o, d, tmax, h, self, skip))
             return false;
         if (h.instance == inst)
             return true;
@@ -447,7 +478,9 @@ K_INLINE bool mnee_refractive(Closure c)
 // The caster's shader at s, seen along -wi: its first refractive closure (Cycles takes the
 // first in sd->closure). sp: the Light Path state for the nodes. A call: one copy of the
 // shader for the seed path and the solution (material_eval_call's compile-time reason).
-K_NOINLINE bool mnee_closure(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(Closure) out)
+// dispersion: set when the caster's glass is dispersive (Cycles' SR_BSDF_HAS_DISPERSION).
+K_NOINLINE bool mnee_closure(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, K_OUT(Closure) out,
+                             K_OUT(bool) dispersion)
 {
     KMaterial m = sc.materials[s.material];
     SvmNormals svn = svm_normals_none();
@@ -458,6 +491,7 @@ K_NOINLINE bool mnee_closure(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPat
         m = material_eval(KG_ARGS, cam, s, wi, sp, svn, co, L, true, 0u);
     Bsdf b;
     principled_setup(sc, m, s, wi, svn, b, L, 0u, material_is_closure_tree(m) ? co.pw : 1.0f, false);
+    dispersion = b.dispersion || co.dispersion;
     for (uint k = 0u; k < K_NUM_LOBES; k++) {
         Closure c = bsdf_lobe(b, k);
         if (mnee_refractive(c)) {
@@ -677,10 +711,11 @@ K_INLINE bool mnee_sample(KG_PARAMS, KernelParams kp, MneeReceiver rc, K_THREAD_
     o = mnee_receiver_origin(rc, dir);
     MnVertex vs[MNEE_MAX_CAUSTIC_CASTERS];
     uint count = 0u;
+    bool has_dispersion = false;
     RaySelf self = ray_self_none(rc.time);
     for (uint i = 0u; i < MNEE_MAX_INTERSECTION_COUNT; i++) {
         Hit h;
-        if (!intersect_closest(KG_ARGS, o, dir, tmax, K_MASK_SURFACES, h, self))
+        if (!mnee_intersect(KG_ARGS, o, dir, tmax, h, self))
             break;
         Surface s = surface_from_hit(sc, h, o, dir);
         if ((sc.instances[h.instance].pad2 & K_VIS_CAUSTIC_CASTER) != 0u) {
@@ -689,8 +724,11 @@ K_INLINE bool mnee_sample(KG_PARAMS, KernelParams kp, MneeReceiver rc, K_THREAD_
             Closure c;
             SvmPath vsp = sp;
             vsp.ray_length = h.t;
-            if (!mnee_closure(KG_ARGS, kp.cam, s, -dir, vsp, c))
+            s.rand_wavelength = rc.rand_wavelength; // Cycles' shader_setup_wavelength
+            bool disp = false;
+            if (!mnee_closure(KG_ARGS, kp.cam, s, -dir, vsp, c, disp))
                 return false;
+            has_dispersion = has_dispersion || disp;
             // The closure's IOR is inverted on backfaces: back to the authored side.
             float eta = s.backfacing ? 1.0f / c.ior : c.ior;
             float2 hs = make_float2(0.0f, 0.0f);
@@ -759,7 +797,7 @@ K_INLINE bool mnee_sample(KG_PARAMS, KernelParams kp, MneeReceiver rc, K_THREAD_
         if (!(tl > 0.0f))
             return false;
         to /= tl;
-        if (intersect_closest(KG_ARGS, porig, to, tl * 1.01f + MNEE_MIN_DISTANCE, K_MASK_SURFACES, h, pself)) {
+        if (mnee_intersect(KG_ARGS, porig, to, tl * 1.01f + MNEE_MIN_DISTANCE, h, pself)) {
             // The intended object at the intended place.
             if (h.instance != v.inst || fabs(tl - h.t) > MNEE_MIN_DISTANCE)
                 return false;
@@ -773,12 +811,14 @@ K_INLINE bool mnee_sample(KG_PARAMS, KernelParams kp, MneeReceiver rc, K_THREAD_
         hv.v = v.v;
         hv.time = rc.time;
         Surface s = surface_from_hit(sc, hv, po, pd);
+        s.rand_wavelength = rc.rand_wavelength;
         SvmPath vsp = sp;
         vsp.bounce = bounce + 1u + vi;
         vsp.depths = sp.depths + (vi << 16u) + 1u;
         vsp.ray_length = plen;
         Closure c;
-        if (!mnee_closure(KG_ARGS, kp.cam, s, -pd, vsp, c))
+        bool disp_eval = false;
+        if (!mnee_closure(KG_ARGS, kp.cam, s, -pd, vsp, c, disp_eval))
             return false;
         float3 nwo = vi == count - 1u ? (ml.fixed ? ml.d : ml.q - v.p) : vs[vi + 1u].p - v.p;
         float nlen = length(nwo);
@@ -795,6 +835,10 @@ K_INLINE bool mnee_sample(KG_PARAMS, KernelParams kp, MneeReceiver rc, K_THREAD_
     }
     if (!(max3(tp) > 0.0f))
         return false;
+    // Cycles' kernel_path_mnee_sample: a dispersive caster on a path not yet spectral weighs
+    // the caustic as the glass BSDF weighs a spectral path.
+    if (K_HAS2(K_FEAT2_DISPERSION) && has_dispersion && !rc.spectral)
+        tp *= dispersion_throughput_weight(sc.lut, rc.rand_wavelength);
     res.throughput = tp;
     // The shadow ray from the last caster towards the light.
     res.sh_dir = distant ? ml.d : ld;

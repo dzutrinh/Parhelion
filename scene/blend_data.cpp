@@ -278,6 +278,46 @@ Mesh load_points(const Value& rec, const Reader& rd, const std::vector<uint32_t>
         m.attributes.push_back(std::move(ma));
     }
     m.render_color = rec["color_render"].str();
+    // Gaussian splats (export.py write_points; Cycles' export_pointcloud_gsplat_attributes).
+    const Value& gs = rec["gsplat"];
+    if (gs.is_object()) {
+        m.gsplat = true;
+        std::vector<float> rb = rd.get<float>(gs["radiance_base"], N * 4, "splat radiance");
+        std::vector<float> sc = rd.get<float>(gs["scale"], N * 3, "splat scale");
+        std::vector<float> rq = rd.get<float>(gs["rotation"], N * 4, "splat rotation");
+        const size_t nsh = gs["sh"].arr().size();
+        if (nsh > 15)
+            throw std::runtime_error("points '" + m.name + "': more than 15 spherical-harmonics coefficients");
+        m.gsplat_so.resize(N);
+        m.gsplat_rot.resize(N);
+        m.gsplat_rad.resize(N);
+        for (size_t i = 0; i < N; i++) {
+            m.gsplat_so[i] = float4{sc[i * 3], sc[i * 3 + 1], sc[i * 3 + 2], rb[i * 4 + 3]};
+            m.gsplat_rot[i] = float4{rq[i * 4], rq[i * 4 + 1], rq[i * 4 + 2], rq[i * 4 + 3]};
+            m.gsplat_rad[i] = float4{rb[i * 4], rb[i * 4 + 1], rb[i * 4 + 2], nsh ? 15.0f : 0.0f};
+            // Cycles' update_gsplat_radii ([3dgrt2024] Eq. 7): the sphere holding every
+            // response above 0.01, none below that opacity.
+            const float opacity = rb[i * 4 + 3];
+            const float f = opacity < 0.01f ? 0.0f : std::sqrt(2.0f * std::log(opacity / 0.01f));
+            m.point_radius[i] = std::max({std::fabs(f * sc[i * 3]), std::fabs(f * sc[i * 3 + 1]),
+                                          std::fabs(f * sc[i * 3 + 2])});
+        }
+        // Spherical harmonics as Cycles stores them (PackedSphericalHarmonicsRest): all 15
+        // coefficients once any is given, each a byte over [-1, 1]; absent ones a byte's zero.
+        if (nsh) {
+            auto quantise = [](float v) {
+                const float r = std::clamp((v + 1.0f) * 0.5f, 0.0f, 1.0f);
+                const int b = r <= 0.0f ? 0 : r > 1.0f - 0.5f / 255.0f ? 255 : int(255.0f * r + 0.5f);
+                return float(b) * (1.0f / 255.0f) * 2.0f - 1.0f;
+            };
+            m.gsplat_sh.assign(15, std::vector<float4>(N, float4{quantise(0.0f), quantise(0.0f), quantise(0.0f), 0.0f}));
+            for (size_t k = 0; k < nsh; k++) {
+                std::vector<float> c = rd.get<float>(gs["sh"][k], N * 3, "splat spherical harmonics");
+                for (size_t i = 0; i < N; i++)
+                    m.gsplat_sh[k][i] = float4{quantise(c[i * 3]), quantise(c[i * 3 + 1]), quantise(c[i * 3 + 2]), 0.0f};
+            }
+        }
+    }
     // Deformation motion blur (export.py _point_motion_steps): centres and
     // radii at each motion step, as Cycles' motion position and radius.
     const Value& mo = rec["motion"];
@@ -295,7 +335,8 @@ Mesh load_points(const Value& rec, const Reader& rd, const std::vector<uint32_t>
             std::vector<float> sr = mrd.get<float>(mr[st], N, "motion radius");
             for (size_t i = 0; i < N; i++) {
                 float3 p = to_gl(&sp[i * 3]);
-                m.motion_points[st * N + i] = float4{p.x, p.y, p.z, sr[i]};
+                // Splats keep their centre step's bound (their scale and opacity do not move).
+                m.motion_points[st * N + i] = float4{p.x, p.y, p.z, m.gsplat ? m.point_radius[i] : sr[i]};
             }
         }
     }
@@ -815,6 +856,7 @@ bool load_blend_data(const Value& index, const std::string& dir, Scene& scene, s
             throw std::runtime_error("unknown blend data format " + std::to_string(index["format"].num()));
         Reader rd(fs::path(dir) / index["file"].str());
         Scene s;
+        s.working_space = scene.working_space; // set by the caller, from the scene's settings
 
         for (const Value& mr : index["materials"].arr()) {
             Material m;
@@ -940,6 +982,7 @@ bool load_blend_data(const Value& index, const std::string& dir, Scene& scene, s
         if (!ir["visibility"].is_null())
             vis = rd.get<uint32_t>(ir["visibility"], N, "instance visibility");
         const Value& names = ir["names"];
+        const Value& instancers = ir["instancer"]; // export.py: absent without instances
         // Object and Instancer attribute values (export.py instance_attribute_values):
         // K float4s per instance.
         std::vector<float> iattr;
@@ -968,6 +1011,8 @@ bool load_blend_data(const Value& index, const std::string& dir, Scene& scene, s
             if (mesh[i] >= s.meshes.size())
                 throw std::runtime_error("instance refers to a missing mesh");
             Instance in{simd_mul(simd_mul(C, blender_matrix(&mat[i * 16])), Ci), mesh[i], names[i].str()};
+            if (instancers.is_array() && i < instancers.size())
+                in.instancer = instancers[i].str();
             in.color = float4{col[i * 4], col[i * 4 + 1], col[i * 4 + 2], col[i * 4 + 3]};
             if (!vis.empty())
                 in.visibility = vis[i] & (K_VIS_ALL | K_EXCL_ALL | K_VIS_CATCHER | K_VIS_CAUSTIC_CASTER | K_VIS_CAUSTIC_RECEIVER); // camera, shadow, the ray types off

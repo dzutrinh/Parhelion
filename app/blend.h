@@ -1,12 +1,12 @@
 #pragma once
 // .blend input: the scene is exported by headless Blender
-// (tools/blend_to_parhelion.py), which evaluates it exactly as Cycles sees it
+// (blender/parhelion/blend_export.py), which evaluates it exactly as Cycles sees it
 // (modifiers, instances, node graphs), into a cache directory:
 //   $PARHELION_CACHE (default ~/Library/Caches/parhelion)/blend/<name>-<path hash>/
 // The export is reused while it is newer than the .blend and the export
 // scripts. Blender is $PARHELION_BLENDER, else
-// /Applications/Blender.app/Contents/MacOS/Blender; the scripts are in
-// $PARHELION_TOOLS, else the source tree's tools/. Blender runs with
+// /Applications/Blender.app/Contents/MacOS/Blender; the exporter is the add-on's, in
+// $PARHELION_ADDON, else the source tree's blender/parhelion/. Blender runs with
 // --factory-startup --disable-autoexec, so scripts inside the .blend do
 // not run.
 

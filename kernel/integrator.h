@@ -61,6 +61,48 @@ K_INLINE float light_pdf(float p_select, float area, float dist2, float cos_l)
     return p_select * dist2 / (cos_l * area);
 }
 
+// Cycles' triangle_light_sample / triangle_light_pdf choice: the triangle is sampled by solid
+// angle (Arvo's spherical triangles) when its longest edge squared exceeds Cycles' "distance to
+// plane" (the distance over |N|, as Cycles computes it) squared, else uniformly by area.
+K_INLINE bool tri_solid_angle_sampled(float3 P, float3 v0, float3 e1, float3 e2)
+{
+    const float3 e3 = e2 - e1;
+    const float l2 = max(max(dot(e1, e1), dot(e2, e2)), dot(e3, e3));
+    const float3 N = cross(e1, e2);
+    const float nn = dot(N, N);
+    if (!(nn > 0.0f))
+        return false;
+    const float dp = dot(N, v0 - P) / nn;
+    return l2 > dp * dp;
+}
+
+K_INLINE float3 tri_safe_normalize(float3 v)
+{
+    const float l = length(v);
+    return l > 0.0f ? v / l : v;
+}
+
+// The solid angle the triangle subtends at P (Van Oosterom and Strackee, as Cycles).
+K_INLINE float tri_solid_angle(float3 P, float3 v0, float3 e1, float3 e2)
+{
+    const float3 A = tri_safe_normalize(v0 - P), B = tri_safe_normalize(v0 + e1 - P), C = tri_safe_normalize(v0 + e2 - P);
+    return 2.0f * atan2(fabs(dot(A, cross(B, C))), 1.0f + dot(B, C) + dot(A, C) + dot(A, B));
+}
+
+// The pdf of an emissive triangle light seen from P along a ray of length^2 dist2 meeting it at
+// cos_l (p_select: its selection probability).
+K_INLINE float tri_light_pdf(float p_select, float3 P, float3 v0, float3 e1, float3 e2, float area, float dist2,
+                             float cos_l)
+{
+    if (!(p_select > 0.0f))
+        return 0.0f;
+    if (tri_solid_angle_sampled(P, v0, e1, e2)) {
+        const float sa = tri_solid_angle(P, v0, e1, e2);
+        return sa > 0.0f ? p_select / sa : 0.0f;
+    }
+    return light_pdf(p_select, area, dist2, cos_l);
+}
+
 // An emissive triangle light at shutter time `time`: its corner p0, edges
 // and area. A moving instance's triangle is placed at that time (Cycles'
 // triangle_world_space_vertices); the light tree and the power CDF keep the
@@ -224,6 +266,199 @@ K_INLINE float3 env_radiance(KG_PARAMS, KernelParams kp, float3 d, SvmPath sp, f
 // A light from the manifest (K_FEAT2_LIGHTS): sized lights sampled by
 // kernel/lights.h, punctual ones as before. q, ng, t: the point for the
 // light's node graph (sample_light evaluates it).
+// ------------------------------------------------------------ the world as a light
+//
+// Cycles' background_light_sample / background_light_pdf (kernel/light/background.h): portals,
+// the Sun of a Sky Texture and the importance map, mixed by their weights with MIS among them.
+
+// Whether point P is on the side portal i faces (Cycles' background_portal_data_fetch_and_check_side).
+K_INLINE bool portal_faces(KernelScene sc, uint i, float3 P)
+{
+    return dot(sc.portals[4u * i + 3u].xyz, P - sc.portals[4u * i].xyz) > 1e-4f;
+}
+
+K_INLINE uint portals_possible(KernelScene sc, KernelParams kp, float3 P)
+{
+    uint n = 0u;
+    for (uint i = 0u; i < kp.num_portals; i++)
+        n += portal_faces(sc, i, P) ? 1u : 0u;
+    return n;
+}
+
+// Solid-angle pdf of sampling direction D from P through portal i (0: D misses it).
+K_INLINE float portal_pdf_one(KernelScene sc, uint i, float3 P, float3 D)
+{
+    const float4 c = sc.portals[4u * i];
+    const float3 u = sc.portals[4u * i + 1u].xyz, v = sc.portals[4u * i + 2u].xyz, dir = sc.portals[4u * i + 3u].xyz;
+    const float dn = dot(D, dir);
+    if (dn == 0.0f)
+        return 0.0f;
+    const float t = dot(c.xyz - P, dir) / dn;
+    if (!(t > 1e-4f))
+        return 0.0f;
+    const float3 q = P + D * t - c.xyz;
+    const float lu = dot(q, u) / dot(u, u), lv = dot(q, v) / dot(v, v);
+    const bool round = c.w != 0.0f;
+    if (round ? lu * lu + lv * lv > 0.25f : (abs(lu) > 0.5f || abs(lv) > 0.5f))
+        return 0.0f;
+    if (round) {
+        const float area = 0.25f * K_PI * length(u) * length(v);
+        return area > 0.0f ? lamp_area_to_solid_angle(dir, -D, t) / area : 0.0f;
+    }
+    float3 lp = c.xyz;
+    return lamp_rect_sample(P, lp, normalize(u), length(u), normalize(v), length(v), make_float2(0.0f, 0.0f), false);
+}
+
+// Cycles' background_portal_pdf: the mean over the portals facing P (`skip`: one left out of
+// the sum but counted, the sampled one).
+K_INLINE float portal_pdf(KernelScene sc, KernelParams kp, float3 P, float3 D, uint skip, K_OUT(bool) possible)
+{
+    float pdf = 0.0f;
+    uint n = 0u;
+    possible = false;
+    for (uint i = 0u; i < kp.num_portals; i++) {
+        if (i == skip || !portal_faces(sc, i, P))
+            continue;
+        possible = true;
+        n++;
+        pdf += portal_pdf_one(sc, i, P, D);
+    }
+    if (skip != K_NO_LIGHT)
+        n++;
+    return n > 0u ? pdf / float(n) : 0.0f;
+}
+
+// Cycles' background_portal_sample: a direction through one of the `possible` portals facing P.
+K_INLINE float3 portal_sample(KernelScene sc, KernelParams kp, float3 P, float2 u, uint possible, K_OUT(uint) picked,
+                              K_OUT(float) pdf)
+{
+    u.y *= float(possible);
+    uint k = min(uint(u.y), possible - 1u);
+    u.y -= float(k);
+    pdf = 0.0f;
+    picked = K_NO_LIGHT;
+    for (uint i = 0u; i < kp.num_portals; i++) {
+        if (!portal_faces(sc, i, P))
+            continue;
+        if (k-- != 0u)
+            continue;
+        const float4 c = sc.portals[4u * i];
+        const float3 eu = sc.portals[4u * i + 1u].xyz, ev = sc.portals[4u * i + 2u].xyz;
+        const float3 dir = sc.portals[4u * i + 3u].xyz;
+        float3 lp = c.xyz, D;
+        if (c.w != 0.0f) {
+            const float2 xy = sample_disk(u.x, u.y);
+            lp += eu * (0.5f * xy.x) + ev * (0.5f * xy.y);
+            const float3 to = lp - P;
+            const float t = length(to);
+            D = to / t;
+            const float area = 0.25f * K_PI * length(eu) * length(ev);
+            pdf = area > 0.0f ? lamp_area_to_solid_angle(dir, -D, t) / area : 0.0f;
+        } else {
+            pdf = lamp_rect_sample(P, lp, normalize(eu), length(eu), normalize(ev), length(ev), u, true);
+            D = normalize(lp - P);
+        }
+        pdf /= float(possible);
+        picked = i;
+        return D;
+    }
+    return make_float3(0.0f, 0.0f, 1.0f);
+}
+
+K_INLINE float world_sun_pdf(KernelParams kp, float3 D)
+{
+    const float omc = one_minus_cos(kp.world_sun.w);
+    return omc > 0.0f && dot(kp.world_sun.xyz, D) >= 1.0f - omc ? 1.0f / (2.0f * K_PI * omc) : 0.0f;
+}
+
+K_INLINE float world_map_pdf(KernelScene sc, KernelParams kp, float3 D)
+{
+    return kp.env_width > 0u ? env_pdf(sc, kp, D) : 0.0f;
+}
+
+K_INLINE float3 world_light_sample(KernelScene sc, KernelParams kp, float3 P, float2 u, K_OUT(float) pdf)
+{
+    float w_portal = kp.num_portals > 0u ? 1.0f : 0.0f, w_sun = kp.world_sun_weight, w_map = kp.world_map_weight;
+    uint possible = 0u;
+    if (w_portal > 0.0f) {
+        possible = portals_possible(sc, kp, P);
+        if (possible == 0u)
+            w_portal = 0.0f;
+    }
+    float sum = w_portal + w_sun + w_map;
+    if (sum == 0.0f) {
+        pdf = 1.0f / (4.0f * K_PI);
+        return lamp_sample_sphere_dir(u);
+    }
+    w_portal /= sum;
+    w_sun /= sum;
+    w_map /= sum;
+    const float sun_cdf = w_portal + w_sun;
+    uint method;
+    float3 D;
+    if (u.x < w_portal) {
+        method = 0u;
+        if (w_portal != 1.0f)
+            u.x /= w_portal;
+        uint picked;
+        D = portal_sample(sc, kp, P, u, possible, picked, pdf);
+        if (possible > 1u) {
+            bool any;
+            pdf += portal_pdf(sc, kp, P, D, picked, any); // the others' share
+        }
+        if (w_portal == 1.0f)
+            return D;
+        pdf *= w_portal;
+    } else if (u.x < sun_cdf) {
+        method = 1u;
+        if (w_sun != 1.0f)
+            u.x = (u.x - w_portal) / w_sun;
+        float cos_t;
+        D = lamp_sample_cone(kp.world_sun.xyz, one_minus_cos(kp.world_sun.w), u, cos_t, pdf);
+        if (w_sun == 1.0f)
+            return D;
+        pdf *= w_sun;
+    } else {
+        method = 2u;
+        if (w_map != 1.0f)
+            u.x = min((u.x - sun_cdf) / w_map, 0.99999994f);
+        D = env_sample(sc, kp, u.x, u.y, pdf);
+        if (w_map == 1.0f)
+            return D;
+        pdf *= w_map;
+    }
+    if (method != 0u && w_portal != 0.0f) {
+        bool any;
+        pdf += w_portal * portal_pdf(sc, kp, P, D, K_NO_LIGHT, any);
+    }
+    if (method != 1u && w_sun != 0.0f)
+        pdf += w_sun * world_sun_pdf(kp, D);
+    if (method != 2u && w_map != 0.0f)
+        pdf += w_map * world_map_pdf(sc, kp, D);
+    return D;
+}
+
+K_INLINE float world_light_pdf(KernelScene sc, KernelParams kp, float3 P, float3 D)
+{
+    float w_portal = kp.num_portals > 0u ? 1.0f : 0.0f, w_sun = kp.world_sun_weight, w_map = kp.world_map_weight;
+    float p_portal = 0.0f;
+    if (w_portal > 0.0f) {
+        bool possible;
+        p_portal = portal_pdf(sc, kp, P, D, K_NO_LIGHT, possible);
+        if (!possible)
+            w_portal = 0.0f;
+    }
+    float sum = w_portal + w_sun + w_map;
+    if (sum == 0.0f)
+        return 1.0f / (4.0f * K_PI);
+    float pdf = p_portal * w_portal / sum;
+    if (w_sun != 0.0f)
+        pdf += world_sun_pdf(kp, D) * w_sun / sum;
+    if (w_map != 0.0f)
+        pdf += world_map_pdf(sc, kp, D) * w_map / sum;
+    return pdf;
+}
+
 K_INLINE LightSample sample_lamp(KLight l, uint lflags, float3 p, float3 n, bool transmits,
                                  float p_select, float u1, float u2, K_OUT(float3) q, K_OUT(float3) ng, K_OUT(float) t)
 {
@@ -309,7 +544,7 @@ K_INLINE LightSample sample_light(KG_PARAMS, KernelParams kp, float3 p, float3 n
             ls.excl = kp.world_lamp & K_EXCL_ALL;
         }
         float pdf = 0.0f;
-        ls.wi = env_sample(sc, kp, u1, u2, pdf);
+        ls.wi = world_light_sample(sc, kp, p, make_float2(u1, u2), pdf);
         ls.pdf = pdf * kp.env_select_prob;
         ls.p_select = kp.env_select_prob;
         if (K_HAS2(K_FEAT2_WORLD)) {
@@ -381,9 +616,54 @@ K_INLINE LightSample sample_light(KG_PARAMS, KernelParams kp, float3 p, float3 n
     // Emissive triangle, sampled uniformly by area.
     float3 tp0, te1, te2;
     float tarea = tri_light_at(sc, l, time, tp0, te1, te2);
-    float s = sqrt(u1);
-    float b1 = s * (1.0f - u2), b2 = s * u2;
-    float3 q = tp0 + te1 * b1 + te2 * b2;
+    float b1, b2;
+    float3 q;
+    const bool by_angle = tri_solid_angle_sampled(p, tp0, te1, te2);
+    float sa = 0.0f;
+    if (by_angle) {
+        // Cycles' triangle_light_sample: Arvo's "Stratified Sampling of Spherical Triangles".
+        const float3 A = tri_safe_normalize(tp0 - p), B = tri_safe_normalize(tp0 + te1 - p),
+                     C = tri_safe_normalize(tp0 + te2 - p);
+        const float cos_a = dot(B, C), cos_b = dot(A, C), cos_c = dot(A, B);
+        sa = 2.0f * atan2(fabs(dot(A, cross(B, C))), 1.0f + cos_a + cos_b + cos_c);
+        if (!(sa > 0.0f))
+            return ls;
+        const float cos_alpha = kclamp(dot(tri_safe_normalize(cross(A, B)), tri_safe_normalize(cross(A, C))), -1.0f, 1.0f);
+        const float sin_alpha = sqrt(max(1.0f - cos_alpha * cos_alpha, 0.0f));
+        const float alpha = acos(cos_alpha);
+        const float phi = u1 * sa - alpha;
+        const float sin_phi = sin(phi), cos_phi = cos(phi);
+        const float uu = cos_phi - cos_alpha;
+        const float vv = sin_phi + sin_alpha * cos_c;
+        const float num = (vv * cos_phi - uu * sin_phi) * cos_alpha - vv;
+        const float den = (vv * sin_phi + uu * cos_phi) * sin_alpha;
+        const float qq = den == 0.0f ? 1.0f : kclamp(num / den, -1.0f, 1.0f);
+        const float3 U = tri_safe_normalize(C - cos_b * A);
+        const float3 C_ = tri_safe_normalize(qq * A + sqrt(max(1.0f - qq * qq, 0.0f)) * U);
+        const float z = kclamp(1.0f - u2 * (1.0f - dot(C_, B)), -1.0f, 1.0f);
+        const float3 D = z * B + sqrt(max(1.0f - z * z, 0.0f)) * tri_safe_normalize(C_ - dot(C_, B) * B);
+        // Where D meets the triangle (Moller-Trumbore): the point and its barycentrics.
+        const float3 pv = cross(D, te2);
+        const float det = dot(te1, pv);
+        if (det == 0.0f)
+            return ls;
+        const float inv = 1.0f / det;
+        const float3 tv = p - tp0;
+        b1 = dot(tv, pv) * inv;
+        const float3 qv = cross(tv, te1);
+        b2 = dot(D, qv) * inv;
+        const float t = dot(te2, qv) * inv;
+        if (!(t > 0.0f) || b1 < -1e-4f || b2 < -1e-4f || b1 + b2 > 1.0f + 1e-4f)
+            return ls;
+        b1 = kclamp(b1, 0.0f, 1.0f);
+        b2 = kclamp(b2, 0.0f, 1.0f - b1);
+        q = p + D * t;
+    } else {
+        float s = sqrt(u1);
+        b1 = s * (1.0f - u2);
+        b2 = s * u2;
+        q = tp0 + te1 * b1 + te2 * b2;
+    }
     float3 d = q - p;
     float dist2 = dot(d, d);
     if (!(dist2 > 0.0f) || !tri_light_emits(l, te1, te2, -d))
@@ -392,7 +672,7 @@ K_INLINE LightSample sample_light(KG_PARAMS, KernelParams kp, float3 p, float3 n
     ls.nq = normalize(cross(te1, te2));
     ls.q = q;
     ls.kind = K_LS_AREA;
-    ls.pdf = light_pdf(p_select, tarea, dist2, fabs(dot(ls.nq, ls.wi)));
+    ls.pdf = by_angle ? p_select / sa : light_pdf(p_select, tarea, dist2, fabs(dot(ls.nq, ls.wi)));
     ls.le = l.emission.xyz;
     uint inst = uint(K_FLOAT_AS_INT(l.e1.w));
     uint prim = uint(K_FLOAT_AS_INT(l.e2.w)) & K_TRI_LIGHT_PRIM;
@@ -591,6 +871,7 @@ K_INLINE bool light_shadow_ray(KernelScene sc, Surface s, LightSample ls, K_OUT(
 #define K_PATH_CATCHER_PASS 4096u // Cycles' PATH_RAY_SHADOW_CATCHER_PASS: the split copy, which sees only catchers
 #define K_PATH_SPECTRAL 8192u     // Cycles' PATH_RAY_SPECTRAL: a dispersive glass made the path one wavelength
 #define K_PATH_SCATTERED 16384u // K_FEAT2_LINKING: path_shade just scattered (render_sample's shadow-linking pass)
+#define K_PATH_CATCHER_STOP 32768u // a shadow catcher ahead: path_shade stops after the media up to it
 #define K_PATH_LAMP_SHIFT 16u // bits 16-31: 1 + the light (K_FEAT2_LIGHTS) the ray just went through
 
 struct PathState {
@@ -602,6 +883,7 @@ struct PathState {
     uint mis_n;        // its normal (oct_pack), for the light tree's pdf
     float prev_pdf;    // solid-angle pdf of the BSDF sample that made rd
     float3 feat_tp;    // denoising feature throughput (passes only)
+    float feat_d;      // Denoising Depth: distance from mis_origin to the last pass-through surface
     Rng rng;
     uint sobol; // Sobol sequence index (kernel/sample_pattern.h); the wavefront recomputes it
     uint bounce;
@@ -611,6 +893,7 @@ struct PathState {
     // events and volume-only boundaries crossed.
     uint vs0;
     uint vs1;
+    uint vs2;
     uint vbounce;
     uint vbounds;
     float min_ray_pdf; // smallest BSDF or phase pdf so far (Filter Glossy, Bevel); K_FLT_BIG at first
@@ -660,6 +943,7 @@ struct ShadowRay {
     uint budget;    // transparent surfaces it may cross
     uint vs0;       // volume stack at the origin
     uint vs1;
+    uint vs2;
     uint seed;      // ratio tracking's random numbers
     uint indirect;  // 1: from a vertex after the first (Clamp Indirect applies)
     RaySelf self;   // the surface it leaves
@@ -836,6 +1120,47 @@ K_INLINE void film_data_background(KernelParams kp, KG_PARAMS, PathState ps)
     film_set(kp, KG_ARGS, ps.pixel, K_FP_MATERIAL_ID, make_float4(0.0f, 0.0f, 0.0f, 0.0f));
 }
 
+// Cycles' camera_z_depth: camera-space z, the distance for a panorama.
+K_INLINE float camera_z_depth(Camera cam, float3 p)
+{
+    return camera_pano_type(cam) != K_PANO_NONE ? length(p - cam.origin.xyz) : dot(p - cam.origin.xyz, normalize(cam.forward.xyz));
+}
+
+// Denoising Depth (Cycles' denoising_depth_compute and film_write_denoising_features_background),
+// written once per line of the path rather than per surface: `t` is the distance along the
+// line from mis_origin (the camera's near-clip point at bounce 0) to where the features stop;
+// `miss`: the ray left the scene. With Follow Reflections the depth is the ray length (from the
+// camera, near clip included, at bounce 0), else the camera z-depth of the first line only.
+K_INLINE void film_denoise_depth(KernelParams kp, KG_PARAMS, PathState ps, float t, bool miss)
+{
+    const uint slot = kp.fpass[K_FP_DN_RD];
+    if (slot == K_FP_UNUSED || (ps.flags & (K_PATH_FEATURES | K_PATH_CATCHER_PASS)) != K_PATH_FEATURES)
+        return;
+    const bool follow = (kp.passes & K_PASS_DN_NO_FOLLOW) == 0u;
+    if (ps.bounce > 0u && !follow)
+        return;
+    const Camera cam = kp.cam;
+    const bool persp = camera_pano_type(cam) == K_PANO_NONE && !camera_is_ortho(cam);
+    const float cosv = dot(ps.rd, normalize(cam.forward.xyz));
+    const float zn = cam.pano_sensor.z, zf = cam.pano_sensor.w;
+    float d = 0.0f;
+    if (ps.bounce > 0u) {
+        d = t; // a miss after a bounce adds only the pass-throughs before it, as Cycles
+    } else if (miss) {
+        if (!(zf > 0.0f))
+            return;
+        d = follow && persp && cosv > 0.0f ? zf / cosv : zf;
+    } else if (t > 0.0f) {
+        if (follow)
+            d = t + (zn > 0.0f ? (persp && cosv > 0.0f ? zn / cosv : zn) : 0.0f);
+        else
+            d = camera_z_depth(cam, ps.mis_origin + ps.rd * t);
+    }
+    if (!(d > 0.0f))
+        return;
+    film_add_slot(kp, KG_ARGS, ps.pixel, slot, make_float4(0.0f, d * avg3(ps.feat_tp), 0.0f, 0.0f));
+}
+
 // Cycles' primitive_uv: the render UV map, z 1; 0 without one.
 K_INLINE float3 film_uv(KernelScene sc, Surface s)
 {
@@ -994,10 +1319,18 @@ K_INLINE void film_data_scatter(KernelParams kp, KG_PARAMS, PathState ps, Surfac
     }
 }
 
-// Cycles' film_clamp_light: scales contribution c so the sum of its
-// channels' magnitudes is at most the direct or indirect limit (0 = none).
+// Cycles' ensure_finite: non-finite components become 0.
+K_INLINE float3 ensure_finite3(float3 c)
+{
+    return make_float3(isfinite(c.x) ? c.x : 0.0f, isfinite(c.y) ? c.y : 0.0f, isfinite(c.z) ? c.z : 0.0f);
+}
+
+// Cycles' film_clamp_light: non-finite components become 0 (so one bad sample never
+// reaches the film), then contribution c is scaled so the sum of its channels'
+// magnitudes is at most the direct or indirect limit (0 = none).
 K_INLINE float3 clamp_light(KernelParams kp, float3 c, bool indirect)
 {
+    c = ensure_finite3(c);
     if (!K_HAS(K_FEAT_CAUSTICS))
         return c;
     float limit = indirect ? kp.clamp_indirect : kp.clamp_direct;
@@ -1014,6 +1347,15 @@ K_INLINE bool link_mask_has(uint lo, uint hi, uint set) { return (((set < 32u ? 
 K_INLINE uint link_receiver(KernelScene sc, KernelParams kp, uint inst)
 {
     return K_HAS2(K_FEAT2_LINKING) && (kp.linking & K_LINK_LIGHT) != 0u ? sc.inst_link[inst].sets & 0xFFu : 0u;
+}
+// Media receive as the object of the stack's bottom entry (Cycles' shade_volume reads
+// volume_stack[0].object; the world's medium is the default set).
+K_INLINE uint volume_link_receiver(KernelScene sc, KernelParams kp, uint s0)
+{
+    uint id = s0 & 0xFFFFu;
+    if (!K_HAS2(K_FEAT2_LINKING) || (kp.linking & K_LINK_LIGHT) == 0u || id == K_VOL_EMPTY || id == kp.world_volume)
+        return 0u;
+    return link_receiver(sc, kp, sc.materials[id].vol_instance);
 }
 // The light tree to sample for receiver light set `receiver` (ltree_root):
 // that set's own with light linking (Cycles' specialized light trees).
@@ -1098,14 +1440,15 @@ K_INLINE uint shadow_seed(K_OUT(Rng) rng)
 // Cycles' Russian roulette (path_state_continuation_probability): after
 // Min Light Bounces (kp.min_bounce = it + 1, counted as Cycles' bounce at the
 // next hit), a path goes on with probability min(sqrt(max |throughput|), 1).
-// Transparent steps have none here (Cycles' Min Transparent Bounces: noise only).
+// Transparent steps: after Min Transparent Bounces, the same (transparent_rr).
 K_INLINE float rr_continuation(float3 tp)
 {
     return min(sqrt(max(max(fabs(tp.x), fabs(tp.y)), fabs(tp.z))), 1.0f);
 }
 #define K_DIM_ALPHA 3u     // 1D: alpha and transparency
 #define K_DIM_PHASE 4u     // 2D: phase function direction
-// 5, 6: Ambient Occlusion and Bevel nodes (kernel/svm); 7 free.
+// 5, 6: Ambient Occlusion and Bevel nodes (kernel/svm).
+#define K_DIM_LIGHT_TERMINATE 7u // 1D: Light Threshold (light_terminate)
 // A homogeneous volume segment's dimensions (path_vol_dim): the sampler only
 // hashes a dimension, so these sit apart from the vertex's (and leave the
 // sequences of scenes without media as they were).
@@ -1127,7 +1470,11 @@ K_INLINE SvmPath path_svm_path(KernelParams kp, PathState ps, uint dim, float t,
     SvmPath sp;
     sp.sobol = ps.sobol;
     sp.sobol_len = kp.sobol_length;
-    sp.sobol_first = kp.sobol_first != 0u ? 1u + ((ps.flags & K_PATH_SOBOL_FIRST) != 0u ? 1u : 0u) : 0u;
+    sp.sobol_first = kp.sobol_pixel_seed != 0u ? 3u
+                     : kp.sobol_first != 0u ? 1u + ((ps.flags & K_PATH_SOBOL_FIRST) != 0u ? 1u : 0u)
+                                            : 0u;
+    sp.scrambling_distance = kp.scrambling_distance;
+    sp.seed = kp.seed;
     sp.rng = ps.rng.state;
     sp.dim = dim;
     sp.bounce = ps.bounce;
@@ -1145,14 +1492,64 @@ K_INLINE SvmPath path_svm_path(KernelParams kp, PathState ps, uint dim, float t,
 // sample 0 under Blue-Noise First, else 0.
 K_INLINE uint path_sobol_seed(PathState ps) { return (ps.flags & K_PATH_SOBOL_FIRST) != 0u ? 0x0cd0519fu : 0u; }
 
-// Cycles' rand_wavelength: one number per path, whatever the bounce (PRNG_WAVELENGTH).
-K_INLINE float path_wavelength_u(PathState ps)
+// Tabulated Sobol (kp.sobol_pixel_seed; Cycles' tabulated_sobol_sample_*): the pixel's own
+// scrambled Sobol sequence. ps.sobol holds the sample in its low bits (below sobol_length) and the
+// pixel's hash above. With a Scrambling Distance below 1 every pixel shares the seed and is
+// offset by a jitter of that size (a limited Cranley-Patterson rotation).
+K_INLINE uint tab_sobol_sample(uint sobol, uint len) { return sobol & (len - 1u); }
+K_INLINE uint tab_sobol_hash(uint sobol, uint len) { return sobol & ~(len - 1u); }
+K_INLINE uint tab_sobol_seed(KernelParams kp, uint h) { return kp.scrambling_distance < 1.0f ? kp.seed : h; }
+K_INLINE float tab_sobol_jitter(KernelParams kp, uint dim, uint h, uint salt)
 {
+    uint i = ((dim ^ 61u) ^ (h ^ salt)); // Cycles' hash_wang_seeded_uint
+    i += i << 3u;
+    i ^= i >> 4u;
+    i *= 0x27d4eb2du;
+    return sp_uint_to_float_excl(i) * kp.scrambling_distance;
+}
+K_INLINE float tab_sobol_wrap(float x) { return x - floor(x); }
+
+K_INLINE float tab_sobol_1d(KernelParams kp, uint sobol, uint dim)
+{
+    const uint s = tab_sobol_sample(sobol, kp.sobol_length), h = tab_sobol_hash(sobol, kp.sobol_length);
+    float x = sobol_burley_1d(s, dim, tab_sobol_seed(kp, h));
+    if (kp.scrambling_distance < 1.0f)
+        x = tab_sobol_wrap(x + tab_sobol_jitter(kp, dim, h, 0u));
+    return x;
+}
+
+K_INLINE float2 tab_sobol_2d_at(KernelParams kp, uint s, uint h, uint dim)
+{
+    float2 v = sobol_burley_2d(s, dim, tab_sobol_seed(kp, h));
+    if (kp.scrambling_distance < 1.0f)
+        v = make_float2(tab_sobol_wrap(v.x + tab_sobol_jitter(kp, dim, h, 0u)),
+                        tab_sobol_wrap(v.y + tab_sobol_jitter(kp, dim, h, 0xca0e1151u)));
+    return v;
+}
+
+K_INLINE float3 tab_sobol_3d(KernelParams kp, uint sobol, uint dim)
+{
+    const uint s = tab_sobol_sample(sobol, kp.sobol_length), h = tab_sobol_hash(sobol, kp.sobol_length);
+    float3 v = sobol_burley_3d(s, dim, tab_sobol_seed(kp, h));
+    if (kp.scrambling_distance < 1.0f)
+        v = make_float3(tab_sobol_wrap(v.x + tab_sobol_jitter(kp, dim, h, 0u)),
+                        tab_sobol_wrap(v.y + tab_sobol_jitter(kp, dim, h, 0xca0e1151u)),
+                        tab_sobol_wrap(v.z + tab_sobol_jitter(kp, dim, h, 0xbf604c5au)));
+    return v;
+}
+
+// Cycles' rand_wavelength: one number per path, whatever the bounce (PRNG_WAVELENGTH).
+K_INLINE float path_wavelength_u(KernelParams kp, PathState ps)
+{
+    if (kp.sobol_pixel_seed != 0u)
+        return tab_sobol_1d(kp, ps.sobol, 0x40000000u);
     return sobol_burley_1d(ps.sobol, 0x40000000u, path_sobol_seed(ps));
 }
 
 K_INLINE float path_rng_1d(KernelParams kp, K_OUT(PathState) ps, uint dim)
 {
+    if (kp.sobol_pixel_seed != 0u)
+        return tab_sobol_1d(kp, ps.sobol, dim);
     if (kp.sobol_length != 0u)
         return sobol_burley_1d(ps.sobol, dim, path_sobol_seed(ps));
     return rng_next(ps.rng);
@@ -1160,6 +1557,9 @@ K_INLINE float path_rng_1d(KernelParams kp, K_OUT(PathState) ps, uint dim)
 
 K_INLINE float2 path_rng_2d(KernelParams kp, K_OUT(PathState) ps, uint dim)
 {
+    if (kp.sobol_pixel_seed != 0u)
+        return tab_sobol_2d_at(kp, tab_sobol_sample(ps.sobol, kp.sobol_length),
+                               tab_sobol_hash(ps.sobol, kp.sobol_length), dim);
     if (kp.sobol_length != 0u)
         return sobol_burley_2d(ps.sobol, dim, path_sobol_seed(ps));
     float a = rng_next(ps.rng);
@@ -1169,6 +1569,8 @@ K_INLINE float2 path_rng_2d(KernelParams kp, K_OUT(PathState) ps, uint dim)
 
 K_INLINE float3 path_rng_3d(KernelParams kp, K_OUT(PathState) ps, uint dim)
 {
+    if (kp.sobol_pixel_seed != 0u)
+        return tab_sobol_3d(kp, ps.sobol, dim);
     if (kp.sobol_length != 0u)
         return sobol_burley_3d(ps.sobol, dim, path_sobol_seed(ps));
     float a = rng_next(ps.rng);
@@ -1192,6 +1594,11 @@ K_INLINE uint path_sobol_index(KernelParams kp, uint px, uint py, uint sample)
     py += kp.full_y;
     if (kp.sobol_length == 0u) // PCG: a hash of the path, only for path_wavelength_u
         return (px * 0x8DA6B343u) ^ (py * 0xD8163841u) ^ (sample * 0xCB1AB31Fu) ^ kp.seed;
+    if (kp.sobol_pixel_seed != 0u) { // Cycles' path_rng_pixel_init for the white-noise samplers
+        const uint qx = 1103515245u * ((px >> 1u) ^ py), qy = 1103515245u * ((py >> 1u) ^ px);
+        const uint h = (1103515245u * (qx ^ (qy >> 3u))) ^ kp.seed;
+        return tab_sobol_hash(h, kp.sobol_length) | tab_sobol_sample(sample, kp.sobol_length);
+    }
     if (kp.sobol_first == 0u)
         return sobol_pixel_index(px, py, sample, kp.seed, kp.sobol_length);
     uint rng_pixel = sobol_rng_pixel(px, py, kp.seed);
@@ -1252,6 +1659,38 @@ K_INLINE float path_tmax_ao(KernelScene sc, KernelParams kp, PathState ps)
 
 // cam_steps: the camera's motion steps past three (KernelScene::cam_motion; null on the wavefront,
 // which does not run then).
+// Cycles' light_sample_terminate (Light Threshold, only without the light tree): a light sample
+// whose estimate `eval` (without the path's throughput) is below the threshold goes on with
+// probability max |eval| / threshold, scaled up when it does. False: drop the sample.
+K_INLINE bool light_terminate_keep(KernelParams kp, K_OUT(PathState) ps, uint dim, float3 eval, K_OUT(float3) contrib)
+{
+    if (kp.light_inv_rr_threshold <= 0.0f || use_light_tree(kp))
+        return true;
+    const float p = max3(make_float3(fabs(eval.x), fabs(eval.y), fabs(eval.z))) * kp.light_inv_rr_threshold;
+    if (p >= 1.0f)
+        return true;
+    if (path_rng_1d(kp, ps, dim) >= p)
+        return false;
+    contrib = contrib / p;
+    return true;
+}
+
+// Cycles' path_state_continuation_probability for a ray that passed through a surface
+// (PATH_RAY_TRANSPARENT): Russian roulette once the transparent depth passes Min Transparent
+// Bounces. Call after the step (ps.transparent counts it). False: the path ends.
+K_INLINE bool transparent_rr(KernelParams kp, K_OUT(PathState) ps)
+{
+    if (ps.transparent <= kp.min_transparent_bounce)
+        return true;
+    const float q = rr_continuation(ps.throughput);
+    if (q >= 1.0f)
+        return true;
+    if (path_rng_1d(kp, ps, path_dim_base(ps) + K_DIM_TERMINATE) >= q)
+        return false;
+    ps.throughput *= 1.0f / q;
+    return true;
+}
+
 K_INLINE PathState path_init(KernelParams kp, const K_GLOBAL float* lut, uint px, uint py, uint sample,
                              const K_GLOBAL float4* cam_steps)
 {
@@ -1264,7 +1703,9 @@ K_INLINE PathState path_init(KernelParams kp, const K_GLOBAL float* lut, uint px
     py += kp.full_y;
     const float fw = float(frame_width(kp)), fh = float(frame_height(kp));
     ps.flags = path_sobol_flags(kp, sample); // before the first number (the filter's)
-    float2 jf = path_rng_2d(kp, ps, K_DIM_FILTER);
+    // Cycles' integrator_init_from_camera: sample 0 at the pixel's centre (the passes written from
+    // sample 0 only, depth, position and the indices, see the centre).
+    float2 jf = sample == 0u ? make_float2(0.5f, 0.5f) : path_rng_2d(kp, ps, K_DIM_FILTER);
     float jx = jf.x;
     float jy = jf.y;
     if (kp.filter != 0u) {
@@ -1392,12 +1833,14 @@ K_INLINE PathState path_init(KernelParams kp, const K_GLOBAL float* lut, uint px
     // The world's medium is the stack's first entry, never left (Cycles' path_state_init).
     ps.vs0 = K_HAS(K_FEAT_VOLUME) ? (K_VOL_STACK_EMPTY & ~0xFFFFu) | (kp.world_volume & 0xFFFFu) : K_VOL_STACK_EMPTY;
     ps.vs1 = K_VOL_STACK_EMPTY;
+    ps.vs2 = K_VOL_STACK_EMPTY;
     ps.vbounce = 0u;
     ps.vbounds = 0u;
     ps.min_ray_pdf = K_FLT_BIG;
     ps.flags = (ps.flags & K_PATH_SOBOL_FIRST) | K_PATH_PREV_DELTA | (K_HAS2(K_FEAT2_HOLDOUT) ? K_PATH_TRANSPARENT_BG : 0u) |
                (K_HAS(K_FEAT_PASSES) && (kp.passes & K_PASS_DENOISE) != 0u ? K_PATH_FEATURES : 0u);
     ps.feat_tp = one3();
+    ps.feat_d = 0.0f;
     ps.link = 0u;
     ps.pixel = (py - kp.full_y) * kp.width + (px - kp.full_x);
     ps.pflags = sample == 0u ? K_PP_SAMPLE0 : 0u;
@@ -1457,7 +1900,8 @@ K_INLINE bool volume_scatter(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, fl
         if (!(k == 0u ? graph_n : graph && !same))
             continue;
         uint mid = k == 0u ? vn.vm : vm;
-        vc = svm_eval_volume(KG_ARGS, sc.materials[mid], mid, k == 0u ? vn.p : p, ps.rd);
+        vc = svm_eval_volume(KG_ARGS, sc.materials[mid], mid, k == 0u ? vn.p : p, ps.rd, kp.cam,
+                             path_svm_path(kp, ps, dim, k == 0u ? vn.t : t, 0.0f));
         if (k == 0u)
             f_n = vol_phase_eval(vc, ps.rd, ls.wi);
     }
@@ -1473,13 +1917,14 @@ K_INLINE bool volume_scatter(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, fl
             // sum unbiased whatever picked the light.
             float p_mis = ls.pdf;
             if (vn.light != K_NO_LIGHT && vn.p_select > 0.0f) {
-                float p_point = use_light_tree(kp) ? ltree_pdf(sc, vn.p, -ps.rd, 0.0f, false, true, ltree_set(kp, 0u), vn.light)
+                float p_point = use_light_tree(kp) ? ltree_pdf(sc, vn.p, -ps.rd, 0.0f, false, true, ltree_set(kp, volume_link_receiver(sc, kp, ps.vs0)), vn.light)
                                                    : sc.light_cdf[vn.light + 1u] - sc.light_cdf[vn.light];
                 p_mis *= (1.0f - kp.env_select_prob) * p_point / vn.p_select;
             }
             float w = delta ? 1.0f : mis_power(p_mis, f);
             float3 contrib = vn.tp * ls.le * (f * w / ls.pdf);
-            if (max3(contrib) > 0.0f) {
+            if (max3(contrib) > 0.0f &&
+                light_terminate_keep(kp, ps, path_vol_dim(ps, 3u), ls.le * (f * w / ls.pdf), contrib)) {
                 sh.o = vn.p;
                 sh.self = ray_self_none(ps.self.time);
                 bool ok = true;
@@ -1503,6 +1948,7 @@ K_INLINE bool volume_scatter(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, fl
                     sh.budget = kp.max_transparent_bounces - min(ps.transparent, kp.max_transparent_bounces);
                     sh.vs0 = ps.vs0;
                     sh.vs1 = ps.vs1;
+                    sh.vs2 = ps.vs2;
                     sh.indirect = ps.bounce > 0u ? 1u : 0u;
                     uint em = ls.kind == K_LS_ENV ? K_NO_LIGHT : light_emitter(sc, vn.light);
                     sh.link = shadow_linked(sc, kp, em) ? em + 1u : 0u;
@@ -1536,9 +1982,10 @@ K_INLINE bool volume_scatter(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, fl
     if (K_HAS2(K_FEAT2_DIFF))
         ps.dP += t * ps.dD;
     ps.mis_origin = p;
+    ps.feat_d = 0.0f;
     ps.mis_n = oct_pack(-ps.rd);
     if (K_HAS2(K_FEAT2_LINKING) && kp.linking != 0u) {
-        ps.link = 0u; // the medium receives as the default set
+        ps.link = volume_link_receiver(sc, kp, ps.vs0); // the medium's receiver set
         ps.flags |= K_PATH_SCATTERED;
     }
     ps.ro = p;
@@ -1569,7 +2016,7 @@ K_INLINE bool volume_scatter(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, fl
 
 // ------------------------------------------------- homogeneous volume segment
 // Cycles 5.2 (integrator/shade_volume.h: volume_integrate_homogeneous,
-// volume_equiangular_sample, volume_direct_scatter_mis; D17). A ray segment
+// volume_equiangular_sample, volume_direct_scatter_mis). A ray segment
 // through media that are all homogeneous is integrated analytically, with
 // two scatter points instead of delta tracking's one:
 // - direct: a point for next-event estimation, always taken when there is
@@ -1779,10 +2226,11 @@ K_INLINE VolDirect vol_direct_setup(KernelParams kp, KG_PARAMS, PathState ps, fl
     // here: its graph evaluation would be inlined once more.
     if (kp.env_width > 0u || kp.num_lights > 0u) {
         vn.ul = path_rng_3d(kp, ps, path_vol_dim(ps, K_DIM_VOL_LIGHT));
-        vn.light = select_light(sc, kp, o, d, true, vn.ul.x, vn.p_select, ltree_set(kp, 0u), max(L, 1e-6f));
-        // Light linking: media receive as the default set (Cycles: the volume's object; the
-        // world's is 0). A rejected light is no sample, which keeps the estimate unbiased.
-        if (K_HAS2(K_FEAT2_LINKING) && !light_link_match(sc, kp, 0u, light_emitter(sc, vn.light)))
+        const uint vrecv = volume_link_receiver(sc, kp, ps.vs0);
+        vn.light = select_light(sc, kp, o, d, true, vn.ul.x, vn.p_select, ltree_set(kp, vrecv), max(L, 1e-6f));
+        // Light linking: media receive as their object (volume_link_receiver). A rejected light
+        // is no sample, which keeps the estimate unbiased.
+        if (K_HAS2(K_FEAT2_LINKING) && !light_link_match(sc, kp, vrecv, light_emitter(sc, vn.light)))
             vn.light = K_NO_LIGHT;
         bool env_pick = K_HAS(K_FEAT_ENV) && vn.ul.x < kp.env_select_prob;
         bool have = env_pick || vn.light != K_NO_LIGHT;
@@ -1821,7 +2269,7 @@ K_INLINE VolDirect vol_direct_setup(KernelParams kp, KG_PARAMS, PathState ps, fl
         vd.eb = eb;
         vd.have = have && lit ? 1u : 0u;
         vd.distant = distant ? 1u : 0u;
-        vd.method = distant ? 1u : vstack_sample_method(sc, ps.vs0, ps.vs1);
+        vd.method = distant ? 1u : vstack_sample_method(sc, ps.vs0, ps.vs1, ps.vs2);
     }
     return vd;
 }
@@ -1845,12 +2293,12 @@ K_INLINE bool volume_homogeneous_segment(KernelParams kp, KG_PARAMS, K_OUT(PathS
     uint ids[K_VOL_STACK];
     float3 ss_m[K_VOL_STACK];
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint id = vstack_get(ps.vs0, ps.vs1, i);
+        uint id = vstack_get(ps.vs0, ps.vs1, ps.vs2, i);
         ids[i] = id;
         ss_m[i] = zero3();
         if (id == K_VOL_EMPTY)
             continue;
-        VolPoint v = vol_point(KG_ARGS, id, o, d);
+        VolPoint v = vol_point(KG_ARGS, id, o, d, kp.cam, path_svm_path(kp, ps, path_dim_base(ps), L, 0.0f));
         ss_m[i] = v.ss;
         ss += v.ss;
         st += v.st;
@@ -1863,6 +2311,7 @@ K_INLINE bool volume_homogeneous_segment(KernelParams kp, KG_PARAMS, K_OUT(PathS
         float3 e = make_float3(st.x > 0.0f ? (1.0f - T.x) / st.x : L, st.y > 0.0f ? (1.0f - T.y) / st.y : L,
                                st.z > 0.0f ? (1.0f - T.z) / st.z : L);
         float3 em = tp * se * e;
+        em = ensure_finite3(em); // Cycles' film_clamp_light
         float em_sum = fabs(em.x) + fabs(em.y) + fabs(em.z);
         if (vlimit > 0.0f && em_sum > vlimit)
             em = em * (vlimit / em_sum);
@@ -1944,7 +2393,7 @@ K_INLINE bool volume_homogeneous_segment(KernelParams kp, KG_PARAMS, K_OUT(PathS
 // ----------------------------------------------- heterogeneous volume segment
 // Cycles 5.3 (integrator/shade_volume.h: volume_integrate_heterogeneous,
 // volume_integrate_step_scattering, volume_equiangular_direct_scatter,
-// volume_direct_scatter_mis, volume_russian_roulette_termination; D17),
+// volume_direct_scatter_mis, volume_russian_roulette_termination),
 // without volume scattering probability guiding. Weighted delta tracking
 // (Kutz et al. 2017) along the segment with one scalar majorant per
 // majorant-grid segment (kernel/volume.h). At each tentative collision the
@@ -1977,8 +2426,9 @@ K_INLINE float vol_scatter_prob(float3 ss, float3 st, float3 sn, float3 tp)
 // The stack's coefficients at p, and one medium picked in proportion to
 // avg(|w| sigma_s,i) with u (one number, rescaled per medium); ss_w is its
 // sigma_s divided by the pick probability.
-K_INLINE void vol_coeffs_pick(KG_PARAMS, uint s0, uint s1, float3 p, float3 d, float3 w, float u, K_OUT(float3) ss,
-                              K_OUT(float3) st, K_OUT(float3) se, K_OUT(uint) pick, K_OUT(float3) ss_w)
+K_INLINE void vol_coeffs_pick(KG_PARAMS, uint s0, uint s1, uint s2, float3 p, float3 d, float3 w, float u, K_OUT(float3) ss,
+                              K_OUT(float3) st, K_OUT(float3) se, K_OUT(uint) pick, K_OUT(float3) ss_w, Camera vcam,
+                              SvmPath vsp)
 {
     ss = zero3();
     st = zero3();
@@ -1987,10 +2437,10 @@ K_INLINE void vol_coeffs_pick(KG_PARAMS, uint s0, uint s1, float3 p, float3 d, f
     float tot = 0.0f, a_pick = 0.0f;
     float3 s_pick = zero3();
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint id = vstack_get(s0, s1, i);
+        uint id = vstack_get(s0, s1, s2, i);
         if (id == K_VOL_EMPTY)
             continue;
-        VolPoint v = vol_point(KG_ARGS, id, p, d);
+        VolPoint v = vol_point(KG_ARGS, id, p, d, vcam, vsp);
         ss += v.ss;
         st += v.st;
         se += v.se;
@@ -2052,7 +2502,7 @@ K_INLINE bool volume_heterogeneous_segment(KernelParams kp, KG_PARAMS, K_OUT(Pat
     float rscat = ui.x, rres = ui.y;
     float maj, mnr, seg_a = 0.0f;
     VolLook look = vol_look_none();
-    float seg_b = vol_majorant_segment(sc, ps.vs0, ps.vs1, o, d, 0.0f, L, maj, mnr, look);
+    float seg_b = vol_majorant_segment(sc, ps.vs0, ps.vs1, ps.vs2, o, d, 0.0f, L, maj, mnr, look);
     uint steps = 0u;
     for (;;) {
         float t_eval = 0.0f;
@@ -2086,7 +2536,7 @@ K_INLINE bool volume_heterogeneous_segment(KernelParams kp, KG_PARAMS, K_OUT(Pat
                     break;
                 }
                 t = seg_a = seg_b;
-                seg_b = vol_majorant_segment(sc, ps.vs0, ps.vs1, o, d, t, L, maj, mnr, look);
+                seg_b = vol_majorant_segment(sc, ps.vs0, ps.vs1, ps.vs2, o, d, t, L, maj, mnr, look);
                 rscat = saturatef(1.0f - (1.0f - rscat) * exp(resid));
             }
             if (end) {
@@ -2143,7 +2593,8 @@ K_INLINE bool volume_heterogeneous_segment(KernelParams kp, KG_PARAMS, K_OUT(Pat
 
         float3 ss, st, se, ss_w;
         uint pick;
-        vol_coeffs_pick(KG_ARGS, ps.vs0, ps.vs1, o + d * t_eval, d, w, u_pick, ss, st, se, pick, ss_w);
+        vol_coeffs_pick(KG_ARGS, ps.vs0, ps.vs1, ps.vs2, o + d * t_eval, d, w, u_pick, ss, st, se, pick, ss_w, kp.cam,
+                        path_svm_path(kp, ps, path_dim_base(ps), t_eval, 0.0f));
 
         if (dir_eval) {
             // Cycles volume_equiangular_direct_scatter.
@@ -2207,7 +2658,7 @@ K_INLINE bool volume_heterogeneous_segment(KernelParams kp, KG_PARAMS, K_OUT(Pat
     }
 
     // Emission up to the scatter point (Cycles keeps the candidate's).
-    float3 em = ind_found ? E_scatter : E;
+    float3 em = ensure_finite3(ind_found ? E_scatter : E); // Cycles' film_clamp_light
     float em_sum = fabs(em.x) + fabs(em.y) + fabs(em.z);
     if (vlimit > 0.0f && em_sum > vlimit)
         em = em * (vlimit / em_sum);
@@ -2376,14 +2827,14 @@ K_INLINE float3 shadow_transmittance_volumes(KG_PARAMS, Camera cam, ShadowRay sh
     RaySelf self = sh.self;
     Rng rng;
     rng.state = sh.seed;
-    uint s0 = sh.vs0, s1 = sh.vs1, alpha_crossed = 0u, skipped = 0u;
+    uint s0 = sh.vs0, s1 = sh.vs1, s2 = sh.vs2, alpha_crossed = 0u, skipped = 0u;
     float3 o = sh.o, T = one3();
     float tmax = sh.tmax;
     for (uint i = 0u; i <= K_VOL_MAX_BOUNDS + sh.budget; i++) {
         Hit h;
         bool hit = intersect_closest(KG_ARGS, o, sh.dir, tmax,
                                      every ? K_MASK_SHADOW_ALL : K_MASK_SHADOW_ALPHA | K_MASK_VOLUME, h, self);
-        T *= volume_transmittance(KG_ARGS, s0, s1, o, sh.dir, hit ? h.t : tmax, rng);
+        T *= volume_transmittance(KG_ARGS, s0, s1, s2, o, sh.dir, hit ? h.t : tmax, rng, cam);
         if (!hit || !(max3(abs3(T)) > 0.0f)) // the media's estimate may be negative
             return T;
         Surface s = surface_from_hit(sc, h, o, sh.dir);
@@ -2403,7 +2854,7 @@ K_INLINE float3 shadow_transmittance_volumes(KG_PARAMS, Camera cam, ShadowRay sh
         } else if ((m.flags & K_MATF_NO_SURFACE) != 0u) {
             // Shadow visibility off: shadow rays pass the boundary without entering.
             if ((m.flags & K_MATF_VOLUME) != 0u && (sc.instances[h.instance].pad2 & K_VIS_SHADOW) != 0u)
-                vstack_update(s0, s1, s.material, !s.backfacing);
+                vstack_update(s0, s1, s2, s.material, !s.backfacing);
         } else {
             if (alpha_crossed >= sh.budget)
                 return zero3();
@@ -2438,7 +2889,7 @@ struct ShadowWalk {
     float tmax;   // what is left of the ray
     RaySelf self; // the surface o leaves
     float3 T;     // transmittance so far
-    uint s0, s1;  // volume stack (volumes)
+    uint s0, s1, s2;  // volume stack (volumes)
     uint rng;     // ratio tracking's state (volumes)
     uint crossed; // alpha surfaces crossed (volumes)
     uint i;       // hits processed
@@ -2458,6 +2909,7 @@ K_INLINE ShadowWalk shadow_walk_begin(ShadowRay sh)
     w.T = one3();
     w.s0 = sh.vs0;
     w.s1 = sh.vs1;
+    w.s2 = sh.vs2;
     w.rng = sh.seed;
     w.crossed = 0u;
     w.i = 0u;
@@ -2477,7 +2929,7 @@ K_INLINE uint shadow_walk_hit(KG_PARAMS, Camera cam, ShadowRay sh, bool vols, K_
     if (vols) {
         Rng rng;
         rng.state = w.rng;
-        w.T *= volume_transmittance(KG_ARGS, w.s0, w.s1, w.o, sh.dir, h.t, rng);
+        w.T *= volume_transmittance(KG_ARGS, w.s0, w.s1, w.s2, w.o, sh.dir, h.t, rng, cam);
         w.rng = rng.state;
         if (!(max3(abs3(w.T)) > 0.0f)) // the media's estimate may be negative
             return K_SHW_DONE;
@@ -2485,7 +2937,7 @@ K_INLINE uint shadow_walk_hit(KG_PARAMS, Camera cam, ShadowRay sh, bool vols, K_
         if ((m.flags & K_MATF_NO_SURFACE) != 0u) {
             // Shadow visibility off: shadow rays pass the boundary without entering.
             if ((m.flags & K_MATF_VOLUME) != 0u && (sc.instances[h.instance].pad2 & K_VIS_SHADOW) != 0u)
-                vstack_update(w.s0, w.s1, s.material, !s.backfacing);
+                vstack_update(w.s0, w.s1, w.s2, s.material, !s.backfacing);
         } else {
             if (w.crossed >= sh.budget) {
                 w.T = zero3();
@@ -2519,13 +2971,13 @@ K_INLINE uint shadow_walk_hit(KG_PARAMS, Camera cam, ShadowRay sh, bool vols, K_
 }
 
 // No hit left between w.o and the ray's end.
-K_INLINE void shadow_walk_miss(KG_PARAMS, ShadowRay sh, bool vols, K_OUT(ShadowWalk) w)
+K_INLINE void shadow_walk_miss(KG_PARAMS, Camera cam, ShadowRay sh, bool vols, K_OUT(ShadowWalk) w)
 {
     if (!vols)
         return;
     Rng rng;
     rng.state = w.rng;
-    w.T *= volume_transmittance(KG_ARGS, w.s0, w.s1, w.o, sh.dir, w.tmax, rng);
+    w.T *= volume_transmittance(KG_ARGS, w.s0, w.s1, w.s2, w.o, sh.dir, w.tmax, rng, cam);
     w.rng = rng.state;
 }
 
@@ -2576,9 +3028,126 @@ K_INLINE float3 surface_ao_weight(Bsdf b, K_THREAD_REF(ClosureList) L, float3 ns
     return w;
 }
 
+// Cycles' integrate_surface_mnee past its tests: the manifold walk from receiver surface s
+// towards caustic light sample ls (light: its index). mres: the walk's caustic, on success.
+K_INLINE bool mnee_receiver_walk(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, Surface s, LightSample ls, uint light,
+                                 uint dim, bool transmits, K_OUT(MneeResult) mres)
+{
+    KLight l;
+    l.p0 = l.e1 = l.e2 = l.emission = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    uint lflags = 0u;
+    MneeLight ml;
+    ml.type = K_LIGHT_TRIANGLE;
+    ml.sphere = false;
+    if (ls.kind != K_LS_ENV) {
+        l = sc.lights[light];
+        lflags = sc.instances[lamp_frame(l) - 1u].pad2;
+        ml.type = uint(K_FLOAT_AS_INT(l.p0.w));
+        ml.sphere = (lflags & K_LF_SPHERE) != 0u && l.e2.y > 0.0f;
+    }
+    ml.fixed = ls.kind == K_LS_ENV || ls.kind == K_LS_SUN || ls.kind == K_LS_DISTANT ||
+               (ml.type == K_LIGHT_AREA && l.e1.w == 0.0f);
+    ml.q = ls.q;
+    ml.ng = ls.nq;
+    ml.d = ls.wi;
+    bool distant = ml.fixed && ml.type != K_LIGHT_AREA;
+    ml.L = distant ? ls.le : ls.le / ls.eval_fac;
+    ml.p_select = ls.p_select;
+    ml.pdf_fixed = ls.pdf;
+    MneeReceiver rc;
+    rc.p = s.p;
+    rc.ng = s.ng;
+    rc.o_up = offset_surface(s, s.ng);
+    rc.o_dn = offset_surface(s, -s.ng);
+    rc.time = s.time;
+    rc.rand_wavelength = path_wavelength_u(kp, ps);
+    rc.spectral = (ps.flags & K_PATH_SPECTRAL) != 0u;
+    // Cycles samples the microfacet normals with the BSDF's numbers (PRNG_SURFACE_BSDF),
+    // which the BSDF sample below draws again.
+    Rng rng_saved = ps.rng;
+    float3 uh = path_rng_3d(kp, ps, dim + K_DIM_BSDF);
+    ps.rng = rng_saved;
+    // The nodes see Cycles' walk state: no ray type, one diffuse bounce further.
+    SvmPath msp = path_svm_path(kp, ps, dim, 0.0f, 0.0f);
+    msp.vis = 0u;
+    msp.depths = ps.depths + 1u;
+    return mnee_sample(KG_ARGS, kp, rc, ml, l, lflags, make_float2(uh.x, uh.y), msp,
+                       (ps.depths >> 16u) & 0xFFu, ps.depths & 0xFFu, ps.bounce, K_HAS2(K_FEAT2_BOUNCES),
+                       transmits, ps.pflags, mres);
+}
+
+// A receiver's walk done ahead of shading (the wavefront's k_wf_mnee, Cycles'
+// DEVICE_KERNEL_INTEGRATOR_INTERSECT_MNEE): `info` bits, and on success the result and the
+// light sample shading reuses (Cycles' integrator_state_read_mnee).
+#define K_MNEE_PRE_RAN 1u   // mnee_sample ran: K_PP_MNEE_VALID takes bit 1
+#define K_MNEE_PRE_VALID 2u
+#define K_MNEE_PRE_OK 4u    // the walk succeeded
+#define K_MNEE_PRE_KIND_SHIFT 3u // ls.kind, 3 bits
+#define K_MNEE_PRE_NO_SHADOW 64u
+#define K_MNEE_PRE_EXCL_SHIFT 8u // ls.excl, 12 bits
+struct MneePre {
+    uint info;
+    uint light;
+    MneeResult res;
+};
+K_INLINE MneePre mnee_pre_none()
+{
+    MneePre m;
+    m.info = 0u;
+    m.light = K_NO_LIGHT;
+    return m;
+}
+
+// Cycles' integrate_surface_mnee for the path's hit, ahead of shading: on a caustic
+// receiver, the light sample path_shade draws (the same numbers; Cycles samples it before
+// the shader too, so the light pick sees the unbumped normal and no closures) and, for a
+// caustic light, the manifold walk. With the PCG sampler, numbers of its own: path_shade
+// then reuses this light sample, as Cycles' shade_surface does.
+K_INLINE MneePre mnee_precompute(KernelParams kp, KG_PARAMS, PathState ps, Hit hit)
+{
+    MneePre pre = mnee_pre_none();
+    if (!K_HAS2(K_FEAT2_MNEE) || kp.use_caustics == 0u || (ps.flags & K_PATH_CATCHER_PASS) != 0u ||
+        (kp.env_width == 0u && kp.num_lights == 0u) ||
+        (sc.instances[hit.instance].pad2 & K_VIS_CAUSTIC_RECEIVER) == 0u)
+        return pre;
+    if (kp.sobol_length == 0u && kp.sobol_pixel_seed == 0u)
+        ps.rng.state ^= 0x5bd1e995u;
+    const uint dim = path_dim_base(ps);
+    Surface s = surface_from_hit(sc, hit, ps.ro, ps.rd);
+    if (K_HAS2(K_FEAT2_DISPERSION) && (s.mflags & K_MATF_DISPERSION) != 0u)
+        s.rand_wavelength = path_wavelength_u(kp, ps);
+    const KMaterial mat = sc.materials[s.material];
+    const bool sss_exit = K_HAS(K_FEAT_SSS) && (ps.flags & K_PATH_SSS_EXIT) != 0u;
+    const bool transmits =
+        !sss_exit && ((K_HAS(K_FEAT_GLASS) && saturatef(mat.transmission) > 1e-5f) || material_is_closure_tree(mat));
+    const float3 ul = path_rng_3d(kp, ps, dim + K_DIM_LIGHT);
+    float p_select = 0.0f;
+    const uint light = select_light(sc, kp, s.p, s.ns, transmits, ul.x, p_select,
+                                    ltree_set(kp, link_receiver(sc, kp, hit.instance)));
+    LightSample ls = sample_light(KG_ARGS, kp, s.p, s.ns, transmits, light, p_select, ul.x, ul.y, ul.z,
+                                  path_svm_path(kp, ps, dim, 0.0f, 0.0f), s.time);
+    if (!(ls.pdf > 0.0f) || !mnee_caustic_light(sc, kp, ls, light) || dot(ls.wi, s.ns) < 0.0f ||
+        !(ls.eval_fac > 0.0f) || !(ls.p_select > 0.0f))
+        return pre;
+    MneeResult mres;
+    const bool ok = mnee_receiver_walk(kp, KG_ARGS, ps, s, ls, light, dim, transmits, mres);
+    pre.info = K_MNEE_PRE_RAN | ((ps.pflags & K_PP_MNEE_VALID) != 0u ? K_MNEE_PRE_VALID : 0u);
+    if (ok) {
+        pre.info |= K_MNEE_PRE_OK | (min(ls.kind, 7u) << K_MNEE_PRE_KIND_SHIFT) |
+                    (ls.no_shadow ? K_MNEE_PRE_NO_SHADOW : 0u) | ((ls.excl & 0xFFFu) << K_MNEE_PRE_EXCL_SHIFT);
+        pre.light = light;
+        pre.res = mres;
+    }
+    return pre;
+}
+
 // sh2: Fast GI Add's AO ray (render_sample traces it; the wavefront never runs Fast GI).
+// kMneeInline false (the wavefront's k_wf_shade): shadow caustics come from `pre` (k_wf_mnee)
+// instead of a walk here, which keeps the walk's code out of the shade kernel, as Cycles.
+template <bool kMneeInline = true>
 K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool found, K_OUT(Hit) hit,
-                         K_OUT(ShadowRay) sh, K_OUT(ShadowRay) sh2, K_OUT(PassSample) po, K_OUT(SssWalk) walk)
+                         K_OUT(ShadowRay) sh, K_OUT(ShadowRay) sh2, K_OUT(PassSample) po, K_OUT(SssWalk) walk,
+                         MneePre pre = mnee_pre_none())
 {
     sh2.contrib = zero3();
     sh2.pkind = K_PP_NONE;
@@ -2593,6 +3162,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
     sh.budget = 0u;
     sh.vs0 = K_VOL_STACK_EMPTY;
     sh.vs1 = K_VOL_STACK_EMPTY;
+    sh.vs2 = K_VOL_STACK_EMPTY;
     sh.seed = 0u;
     sh.catcher = 0u;
     sh.link = 0u;
@@ -2603,7 +3173,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
     // vertex's scattered ray) as direct for clamping.
     bool clamp_indirect = ps.bounce > 1u;
     bool volumes = has_volumes(kp);
-    bool in_medium = volumes && !vstack_empty(ps.vs0, ps.vs1) && (ps.flags & K_PATH_SSS_EXIT) == 0u;
+    bool in_medium = volumes && !vstack_empty(ps.vs0, ps.vs1, ps.vs2) && (ps.flags & K_PATH_SSS_EXIT) == 0u;
     float vlimit = K_HAS(K_FEAT_CAUSTICS) ? (clamp_indirect ? kp.clamp_indirect : kp.clamp_direct) : 0.0f;
     float t_surf = found ? hit.t : path_tmax_ao(sc, kp, ps);
 
@@ -2623,6 +3193,8 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
 
     // The media along the ray up to the hit (or that light): emission, and
     // maybe a scattering event before it.
+    const bool catcher_stop = K_HAS2(K_FEAT2_CATCHER) && (ps.flags & K_PATH_CATCHER_STOP) != 0u;
+    ps.flags &= ~K_PATH_CATCHER_STOP;
     if (in_medium) {
         float t = 0.0f;
         uint vm = K_VOL_EMPTY;
@@ -2633,22 +3205,41 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
             // The light for the segment's direct light, then the media:
             // analytic if all are homogeneous (stage A), else tracked.
             VolDirect vd = vol_direct_setup(kp, KG_ARGS, ps, t_seg, vn);
-            if (vol_homogeneous(sc, ps.vs0, ps.vs1))
+            if (vol_homogeneous(sc, ps.vs0, ps.vs1, ps.vs2))
                 scat = volume_homogeneous_segment(kp, KG_ARGS, ps, t_seg, vlimit, vd, t, vm, vn);
             else
                 scat = volume_heterogeneous_segment(kp, KG_ARGS, ps, t_seg, vlimit, vd, t, vm, vn);
         }
         ps.flags &= ~K_PATH_VOL_DONE;
         if (scat || vn.ok != 0u) {
+            const bool feat = passes && (ps.flags & K_PATH_FEATURES) != 0u;
+            const float3 feat_tp = ps.feat_tp;
+            // Cycles writes no depth at a volume scatter: up to the last boundary crossed.
+            if (K_HAS2(K_FEAT2_PASSES) && feat && scat)
+                film_denoise_depth(kp, KG_ARGS, ps, ps.feat_d, false);
             bool alive = volume_scatter(kp, KG_ARGS, ps, t, vm, sh, vn, scat);
-            if (scat)
+            if (scat) {
+                // Cycles' film_write_denoising_features_volume: a scatter ends the features with
+                // the medium's albedo and the view direction as the normal. The single-scattering
+                // albedo of a constant medium (graph media: white).
+                if (feat) {
+                    const KMaterial vmat = sc.materials[vm];
+                    const float3 ss = vmat.vol_scatter.xyz, st = vmat.vol_extinction.xyz;
+                    const bool known = !vol_is_graph(vmat) && max3(st) > 0.0f;
+                    const float3 alb = known ? make_float3(st.x > 0.0f ? ss.x / st.x : 1.0f, st.y > 0.0f ? ss.y / st.y : 1.0f,
+                                                           st.z > 0.0f ? ss.z / st.z : 1.0f)
+                                             : one3();
+                    po.albedo += feat_tp * alb;
+                    po.dnormal += make_float3(0.0f, 0.0f, -1.0f) * avg3(feat_tp);
+                }
                 return alive;
+            }
         }
         if (!(max3(ps.throughput) > 0.0f))
             return false;
         // The segment's shadow ray is this call's: the hit is shaded in
-        // the next call (the caller finds it again).
-        if (max3(sh.contrib) > 0.0f) {
+        // the next call (the caller finds it again). So is a shadow catcher's.
+        if (max3(sh.contrib) > 0.0f || catcher_stop) {
             ps.flags |= K_PATH_VOL_DONE | (skip_lamp << K_PATH_LAMP_SHIFT);
             return true;
         }
@@ -2696,8 +3287,11 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
     }
 
     if (!found) {
-        if (K_HAS2(K_FEAT2_PASSES))
+        if (K_HAS2(K_FEAT2_PASSES)) {
             film_data_background(kp, KG_ARGS, ps);
+            if (passes)
+                film_denoise_depth(kp, KG_ARGS, ps, ps.feat_d, true);
+        }
         // Background seen from the camera: Cycles clears Depth/Position.
         if (passes && ps.bounce == 0u && (ps.flags & K_PATH_DATA_DONE) == 0u &&
             (kp.passes & (K_PASS_DEPTH | K_PASS_POSITION)) != 0u) {
@@ -2737,7 +3331,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
                 le *= kp.ao_factor;
             float w = 1.0f;
             if (!prev_delta && kp.env_select_prob > 0.0f)
-                w = mis_power(ps.prev_pdf, kp.env_select_prob * env_pdf(sc, kp, ps.rd));
+                w = mis_power(ps.prev_pdf, kp.env_select_prob * world_light_pdf(sc, kp, ps.ro, ps.rd));
             float3 c = clamp_light(kp, ps.throughput * le * w, clamp_indirect);
             if (K_HAS2(K_FEAT2_PASSES))
                 film_light(kp, KG_ARGS, ps, c, K_FP_BACKGROUND, kp.world_lgroup);
@@ -2752,7 +3346,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
 
     Surface s = surface_from_hit(sc, hit, ps.ro, ps.rd);
     if (K_HAS2(K_FEAT2_DISPERSION) && (s.mflags & K_MATF_DISPERSION) != 0u)
-        s.rand_wavelength = path_wavelength_u(ps);
+        s.rand_wavelength = path_wavelength_u(kp, ps);
     KMaterial mat = sc.materials[s.material];
     float3 wi = -ps.rd;
     // Cycles' differential_transfer_compact: the hit's footprint.
@@ -2782,10 +3376,12 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
         // transparency too) pass its boundary without entering (Cycles' visibility test).
         bool seen = ps.bounce > 0u || (sc.instances[hit.instance].pad2 & K_VIS_CAMERA) != 0u;
         if ((mat.flags & K_MATF_VOLUME) != 0u && seen)
-            vstack_update(ps.vs0, ps.vs1, s.material, !s.backfacing);
+            vstack_update(ps.vs0, ps.vs1, ps.vs2, s.material, !s.backfacing);
         ps.vbounds++;
         if (ps.vbounds > K_VOL_MAX_BOUNDS)
             return false;
+        if ((ps.flags & K_PATH_FEATURES) != 0u)
+            ps.feat_d = length(s.p - ps.mis_origin); // Denoising Depth so far on this line
         ps.ro = offset_surface(s, -s.ng);
         ps.self = ray_self_of(s);
         ps.dP = s_dP;
@@ -2864,8 +3460,10 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
                 if (ps.transparent > kp.max_transparent_bounces)
                     return false;
                 ps.throughput *= T;
+                if (!transparent_rr(kp, ps))
+                    return false;
                 if (volumes && (mat.flags & K_MATF_VOLUME) != 0u)
-                    vstack_update(ps.vs0, ps.vs1, s.material, !s.backfacing);
+                    vstack_update(ps.vs0, ps.vs1, ps.vs2, s.material, !s.backfacing);
                 ps.ro = offset_surface(s, -s.ng);
                 ps.self = ray_self_of(s);
                 if (ps.bounce > 0u)
@@ -2920,7 +3518,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
         // Cycles' update_path_throughput_for_dispersion: the path is one wavelength from here
         // on (its direct light too).
         if (K_HAS2(K_FEAT2_DISPERSION) && (bsdf.dispersion || co.dispersion) && (ps.flags & K_PATH_SPECTRAL) == 0u) {
-            ps.throughput *= dispersion_throughput_weight(s.rand_wavelength);
+            ps.throughput *= dispersion_throughput_weight(sc.lut, s.rand_wavelength);
             ps.flags |= K_PATH_SPECTRAL;
         }
         float ea = a_emit; // emission factor: alpha (closure trees: in le)
@@ -2965,7 +3563,8 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
                                                     (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, ltree_set(kp, ps.link), li)
                                         : sc.light_cdf[li + 1u] - sc.light_cdf[li];
                     float p_select = (1.0f - kp.env_select_prob) * p_light;
-                    w = mis_power(ps.prev_pdf, light_pdf(p_select, tarea, dot(d, d), fabs(dot(s.ng, ps.rd))));
+                    w = mis_power(ps.prev_pdf, tri_light_pdf(p_select, ps.mis_origin, tp0, te1, te2, tarea, dot(d, d),
+                                                             fabs(dot(s.ng, ps.rd))));
                 }
             }
             float3 c = clamp_light(kp, ps.throughput * le * (ea * w), clamp_indirect);
@@ -3031,14 +3630,17 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
                 }
                 ps.throughput *= (T_cl - co.portal) * (1.0f / (p_t * (1.0f - q)));
             }
+            if (!transparent_rr(kp, ps))
+                return false;
+            if ((ps.flags & K_PATH_FEATURES) != 0u)
+                ps.feat_d = length(s.p - ps.mis_origin); // Denoising Depth so far on this line
             ps.ro = offset_surface(s, -s.ng);
             ps.self = ray_self_of(s);
             if (ps.bounce > 0u)
                 mnee_ray_flags(sc, kp, ps, hit.instance);
             ps.dP = s_dP;
             if (K_HAS2(K_FEAT2_LIGHT_PATH))
-                if (K_HAS2(K_FEAT2_LIGHT_PATH))
-            ps.tofs += hit.t;
+                ps.tofs += hit.t;
             return true;
         }
         if (cl_tree && p_t > 0.0f)
@@ -3046,8 +3648,18 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
         if (K_HAS2(K_FEAT2_PASSES))
             film_data_scatter(kp, KG_ARGS, ps, s, bsdf, closures, wi, cl_tree ? saturatef(1.0f - avg3(T_cl)) : 1.0f);
 
-        if (passes && (ps.flags & K_PATH_FEATURES) != 0u && !pass_denoise_surface(kp.cam, bsdf, closures, ps.feat_tp, po))
-            ps.flags &= ~K_PATH_FEATURES;
+        if (passes && (ps.flags & K_PATH_FEATURES) != 0u) {
+            if (K_HAS2(K_FEAT2_PASSES))
+                film_denoise_depth(kp, KG_ARGS, ps, length(s.p - ps.mis_origin), false);
+            float4 sr = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+            const bool first = ps.bounce == 0u;
+            if (!pass_denoise_surface(kp.cam, kp.passes, first, a > 0.0f ? 1.0f / a : 1.0f, bsdf, closures, ps.feat_tp, po, sr))
+                ps.flags &= ~K_PATH_FEATURES;
+            if (K_HAS2(K_FEAT2_PASSES) && first) {
+                film_add_slot(kp, KG_ARGS, ps.pixel, kp.fpass[K_FP_DN_SPEC], make_float4(sr.x, sr.y, sr.z, 0.0f));
+                film_add_slot(kp, KG_ARGS, ps.pixel, kp.fpass[K_FP_DN_RD], make_float4(sr.w, 0.0f, 0.0f, 0.0f));
+            }
+        }
 
         if (beyond_limits) {
             // Past the bounce limit Cycles keeps only Transparent closures
@@ -3064,8 +3676,10 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
             if (ps.transparent > kp.max_transparent_bounces)
                 return false;
             ps.throughput *= T_pass;
+            if (!transparent_rr(kp, ps))
+                return false;
             if (volumes && (mat.flags & K_MATF_VOLUME) != 0u)
-                vstack_update(ps.vs0, ps.vs1, s.material, !s.backfacing);
+                vstack_update(ps.vs0, ps.vs1, ps.vs2, s.material, !s.backfacing);
             ps.ro = offset_surface(s, -s.ng);
             ps.self = ray_self_of(s);
             if (ps.bounce > 0u)
@@ -3092,51 +3706,26 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
     // left to the walks.
     bool mnee_ok = false, mnee_skip = false;
     MneeResult mres;
+    if (!kMneeInline && K_HAS2(K_FEAT2_MNEE) && (pre.info & K_MNEE_PRE_RAN) != 0u) {
+        ps.pflags = (ps.pflags & ~K_PP_MNEE_VALID) | ((pre.info & K_MNEE_PRE_VALID) != 0u ? K_PP_MNEE_VALID : 0u);
+        if ((pre.info & K_MNEE_PRE_OK) != 0u && ls.pdf > 0.0f) {
+            // Cycles' shade_surface with PATH_MNEE_SAMPLED: the walk's light sample.
+            mnee_ok = true;
+            mres = pre.res;
+            light = pre.light;
+            ls.kind = (pre.info >> K_MNEE_PRE_KIND_SHIFT) & 7u;
+            ls.no_shadow = (pre.info & K_MNEE_PRE_NO_SHADOW) != 0u;
+            ls.excl = (pre.info >> K_MNEE_PRE_EXCL_SHIFT) & 0xFFFu;
+        }
+    }
     if (K_HAS2(K_FEAT2_MNEE) && kp.use_caustics != 0u && ls.pdf > 0.0f && (ps.flags & K_PATH_CATCHER_PASS) == 0u &&
         mnee_caustic_light(sc, kp, ls, light)) {
         uint vis = sc.instances[hit.instance].pad2;
         bool towards = dot(ls.wi, s.ns) >= 0.0f;
         mnee_skip = !towards && (vis & K_VIS_CAUSTIC_CASTER) != 0u;
         if (towards && (vis & K_VIS_CAUSTIC_RECEIVER) != 0u && ls.eval_fac > 0.0f && ls.p_select > 0.0f) {
-            KLight l;
-            l.p0 = l.e1 = l.e2 = l.emission = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
-            uint lflags = 0u;
-            MneeLight ml;
-            ml.type = K_LIGHT_TRIANGLE;
-            ml.sphere = false;
-            if (ls.kind != K_LS_ENV) {
-                l = sc.lights[light];
-                lflags = sc.instances[lamp_frame(l) - 1u].pad2;
-                ml.type = uint(K_FLOAT_AS_INT(l.p0.w));
-                ml.sphere = (lflags & K_LF_SPHERE) != 0u && l.e2.y > 0.0f;
-            }
-            ml.fixed = ls.kind == K_LS_ENV || ls.kind == K_LS_SUN || ls.kind == K_LS_DISTANT ||
-                       (ml.type == K_LIGHT_AREA && l.e1.w == 0.0f);
-            ml.q = ls.q;
-            ml.ng = ls.nq;
-            ml.d = ls.wi;
-            bool distant = ml.fixed && ml.type != K_LIGHT_AREA;
-            ml.L = distant ? ls.le : ls.le / ls.eval_fac;
-            ml.p_select = ls.p_select;
-            ml.pdf_fixed = ls.pdf;
-            MneeReceiver rc;
-            rc.p = s.p;
-            rc.ng = s.ng;
-            rc.o_up = offset_surface(s, s.ng);
-            rc.o_dn = offset_surface(s, -s.ng);
-            rc.time = s.time;
-            // Cycles samples the microfacet normals with the BSDF's numbers (PRNG_SURFACE_BSDF),
-            // which the BSDF sample below draws again.
-            Rng rng_saved = ps.rng;
-            float3 uh = path_rng_3d(kp, ps, dim + K_DIM_BSDF);
-            ps.rng = rng_saved;
-            // The nodes see Cycles' walk state: no ray type, one diffuse bounce further.
-            SvmPath msp = path_svm_path(kp, ps, dim, 0.0f, 0.0f);
-            msp.vis = 0u;
-            msp.depths = ps.depths + 1u;
-            mnee_ok = mnee_sample(KG_ARGS, kp, rc, ml, l, lflags, make_float2(uh.x, uh.y), msp,
-                                  (ps.depths >> 16u) & 0xFFu, ps.depths & 0xFFu, ps.bounce, K_HAS2(K_FEAT2_BOUNCES),
-                                  transmits, ps.pflags, mres);
+            if (kMneeInline)
+                mnee_ok = mnee_receiver_walk(kp, KG_ARGS, ps, s, ls, light, dim, transmits, mres);
         }
     }
 
@@ -3170,7 +3759,9 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
             float w = delta ? 1.0f : mis_power(ls.pdf, bsdf_pdf);
             contrib = ps.throughput * f * ls.le * (w / ls.pdf);
             bool skip_self = true;
-            ok = max3(contrib) > 0.0f && light_shadow_ray(sc, s, ls, sh.o, sh.dir, sh.tmax, skip_self);
+            ok = max3(contrib) > 0.0f &&
+                 light_terminate_keep(kp, ps, path_dim_base(ps) + K_DIM_LIGHT_TERMINATE, f * ls.le * (w / ls.pdf), contrib) &&
+                 light_shadow_ray(sc, s, ls, sh.o, sh.dir, sh.tmax, skip_self);
             if (ok)
                 sh.self = skip_self ? ray_self_of(s) : ray_self_none(s.time);
         }
@@ -3181,6 +3772,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
             sh.budget = kp.max_transparent_bounces - min(ps.transparent, kp.max_transparent_bounces);
             sh.vs0 = ps.vs0;
             sh.vs1 = ps.vs1;
+            sh.vs2 = ps.vs2;
             sh.indirect = ps.bounce > 0u ? 1u : 0u;
             uint em = ls.kind == K_LS_ENV ? K_NO_LIGHT : light_emitter(sc, light);
             sh.link = shadow_linked(sc, kp, em) ? em + 1u : 0u;
@@ -3189,7 +3781,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
                                  ls.kind == K_LS_ENV ? kp.world_lgroup : film_inst_lgroup(KG_ARGS, em));
             // Towards the far side of a surface with a volume: its medium.
             if (volumes && (mat.flags & K_MATF_VOLUME) != 0u && dot(nee_dir, s.ng) < 0.0f)
-                vstack_update(sh.vs0, sh.vs1, s.material, !s.backfacing);
+                vstack_update(sh.vs0, sh.vs1, sh.vs2, s.material, !s.backfacing);
         }
     }
     if (volumes)
@@ -3226,6 +3818,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
             ao.budget = kp.max_transparent_bounces - min(ps.transparent, kp.max_transparent_bounces);
             ao.vs0 = ps.vs0;
             ao.vs1 = ps.vs1;
+            ao.vs2 = ps.vs2;
             ao.seed = shadow_seed(ps.rng);
             ao.indirect = ps.bounce > 0u ? 1u : 0u;
             ao.catcher = 0u;
@@ -3289,8 +3882,10 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
         ps.throughput *= f * (1.0f / pdf);
         if (!(max3(ps.throughput) > 0.0f) || !isfinite(ps.throughput.x + ps.throughput.y + ps.throughput.z))
             return false;
+        if (!transparent_rr(kp, ps))
+            return false;
         if (volumes && (mat.flags & K_MATF_VOLUME) != 0u)
-            vstack_update(ps.vs0, ps.vs1, s.material, !s.backfacing);
+            vstack_update(ps.vs0, ps.vs1, ps.vs2, s.material, !s.backfacing);
         ps.ro = offset_surface(s, -s.ng);
         ps.self = ray_self_of(s);
         mnee_ray_flags(sc, kp, ps, hit.instance);
@@ -3345,6 +3940,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
     ps.prev_pdf = pdf;
     ps.flags = (ps.flags & ~K_PATH_PREV_DELTA) | (singular ? K_PATH_PREV_DELTA : 0u);
     ps.mis_origin = s.p;
+    ps.feat_d = 0.0f;
     ps.mis_n = oct_pack(s.ns);
     ps.flags = (ps.flags & ~K_PATH_MIS_TRANSMITS) | (transmits ? K_PATH_MIS_TRANSMITS : 0u);
     ps.rd = wo;
@@ -3353,7 +3949,7 @@ K_INLINE bool path_shade(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps, bool f
     mnee_ray_flags(sc, kp, ps, hit.instance);
     // Refraction into or out of a surface's own medium.
     if (volumes && (mat.flags & K_MATF_VOLUME) != 0u && dot(wo, s.ng) < 0.0f)
-        vstack_update(ps.vs0, ps.vs1, s.material, !s.backfacing);
+        vstack_update(ps.vs0, ps.vs1, ps.vs2, s.material, !s.backfacing);
 
     if (ps.bounce + 1u > kp.min_bounce) {
         float q = rr_continuation(ps.throughput);
@@ -3394,6 +3990,31 @@ K_INLINE void pass_accumulate(K_OUT(PassSample) total, PassSample v)
 // at most `budget` bounces. Returns false if the path ends. Otherwise
 // either the walk goes on (K_PATH_SSS_WALK still set) or it reached the
 // exit: K_PATH_SSS_EXIT is set, `hit` is the exit and ps.rd points at it.
+// Cycles' integrator_volume_stack_update_for_subsurface: the media boundaries between a
+// subsurface walk's entry and exit (other than the walked object's) enter or leave the stack.
+K_INLINE void vstack_update_segment(KG_PARAMS, K_OUT(PathState) ps, float3 from, float3 to, uint self_inst)
+{
+    float3 d = to - from;
+    float len = length(d);
+    if (!(len > 0.0f))
+        return;
+    d = d / len;
+    float3 o = from;
+    RaySelf self = ray_self_none(ps.self.time);
+    self.inst = self_inst;
+    for (uint step = 0u; step < 2u * K_VOL_STACK + 8u && len > 0.0f; step++) {
+        Hit h;
+        if (!intersect_closest(KG_ARGS, o, d, len, K_MASK_ALL, h, self))
+            return;
+        Surface s = surface_from_hit(sc, h, o, d);
+        if (h.instance != self_inst && (sc.materials[s.material].flags & K_MATF_VOLUME) != 0u)
+            vstack_update(ps.vs0, ps.vs1, ps.vs2, s.material, !s.backfacing);
+        o = offset_surface(s, -s.ng);
+        self = ray_self_of(s);
+        len -= h.t;
+    }
+}
+
 K_INLINE bool path_subsurface(KG_PARAMS, K_OUT(PathState) ps, K_OUT(SssWalk) walk, uint budget, K_OUT(Hit) hit)
 {
     walk.time = ps.self.time; // one time per path
@@ -3406,6 +4027,8 @@ K_INLINE bool path_subsurface(KG_PARAMS, K_OUT(PathState) ps, K_OUT(SssWalk) wal
     if (r != K_SSS_EXIT || !(max3(ps.throughput) > 0.0f) ||
         !isfinite(ps.throughput.x + ps.throughput.y + ps.throughput.z))
         return false;
+    if (K_HAS(K_FEAT_VOLUME))
+        vstack_update_segment(KG_ARGS, ps, walk.P, surface_from_hit(sc, hit, ps.ro, ps.rd).p, walk.instance);
     // As if arriving from outside the exit point.
     ps.rd = -ps.rd;
     ps.flags |= K_PATH_SSS_EXIT;
@@ -3533,7 +4156,8 @@ K_INLINE ShadowRay shadow_link_pass(KG_PARAMS, KernelParams kp, PathState ps)
                                                                (ps.flags & K_PATH_MIS_TRANSMITS) != 0u, ltree_set(kp, ps.link), li)
                                                    : sc.light_cdf[li + 1u] - sc.light_cdf[li];
                 float p_select = (1.0f - kp.env_select_prob) * p_light;
-                le *= mis_power(ps.prev_pdf, light_pdf(p_select, tarea, dot(d, d), fabs(dot(s.ng, ps.rd))));
+                le *= mis_power(ps.prev_pdf, tri_light_pdf(p_select, ps.mis_origin, tp0, te1, te2, tarea, dot(d, d),
+                                                           fabs(dot(s.ng, ps.rd))));
             }
         }
         // To just before the emitter (light_shadow_ray's area-light target).
@@ -3550,6 +4174,7 @@ K_INLINE ShadowRay shadow_link_pass(KG_PARAMS, KernelParams kp, PathState ps)
     sh.budget = kp.max_transparent_bounces - min(ps.transparent, kp.max_transparent_bounces);
     sh.vs0 = ps.vs0;
     sh.vs1 = ps.vs1;
+    sh.vs2 = ps.vs2;
     sh.seed = lcg;
     sh.indirect = ps.bounce > 1u ? 1u : 0u; // what the ray meets is shaded at bounce ps.bounce
     sh.catcher = (ps.flags & K_PATH_CATCHER_PASS) != 0u ? 1u : 0u;
@@ -3695,6 +4320,42 @@ K_INLINE uint bake_start(KernelParams kp, KG_PARAMS, uint px, uint py, uint samp
     return K_BAKE_START_HIT;
 }
 
+// Cycles' integrator_volume_stack_init: when the host found the camera's view touching a volume
+// object (K_VOL_CAMERA_INSIDE, as Cycles' Camera::device_update_volume), a ray from the path's
+// origin along Blender's +Z (GL +Y; any direction works) lists the media the path starts in: a
+// boundary left before the ray entered it encloses the camera.
+K_INLINE void path_volume_stack_init(KernelParams kp, KG_PARAMS, K_OUT(PathState) ps)
+{
+    if (!K_HAS(K_FEAT_VOLUME) || (kp.has_volumes & K_VOL_CAMERA_INSIDE) == 0u || (K_HAS2(K_FEAT2_BAKE) && kp.bake != 0u))
+        return;
+    float3 o = ps.ro;
+    const float3 dir = make_float3(0.0f, 1.0f, 0.0f);
+    RaySelf self = ray_self_none(ps.self.time);
+    uint enclosed[2u * K_VOL_STACK];
+    uint num_enclosed = 0u, volume_hits = 0u;
+    for (uint step = 0u; step < 64u && volume_hits < 4u * K_VOL_STACK; step++) {
+        Hit h;
+        if (!intersect_closest(KG_ARGS, o, dir, K_FLT_BIG, K_MASK_CAMERA, h, self))
+            break;
+        Surface s = surface_from_hit(sc, h, o, dir);
+        if ((sc.materials[s.material].flags & K_MATF_VOLUME) != 0u &&
+            (sc.instances[h.instance].pad2 & K_VIS_CAMERA) != 0u) {
+            volume_hits++;
+            if (s.backfacing) {
+                bool add = true;
+                for (uint i = 0u; i < num_enclosed; i++)
+                    add = add && enclosed[i] != h.instance;
+                if (add)
+                    vstack_update(ps.vs0, ps.vs1, ps.vs2, s.material, true);
+            } else if (num_enclosed < 2u * K_VOL_STACK) {
+                enclosed[num_enclosed++] = h.instance;
+            }
+        }
+        o = offset_surface(s, -s.ng);
+        self = ray_self_of(s);
+    }
+}
+
 K_INLINE float3 render_sample(KernelParams kp, KG_PARAMS, uint px, uint py, uint sample, K_OUT(PassSample) passes)
 {
     PathState ps = path_init(kp, sc.lut, px, py, sample, sc.cam_motion);
@@ -3710,6 +4371,8 @@ K_INLINE float3 render_sample(KernelParams kp, KG_PARAMS, uint px, uint py, uint
         }
         if (bake_first == K_BAKE_START_DONE)
             return zero3();
+    } else {
+        path_volume_stack_init(kp, KG_ARGS, ps);
     }
     // Shadow catcher (Cycles' integrator_split_shadow_catcher): a camera path that crossed only
     // transparency splits at its first catcher. This path goes on as usual (Combined); before
@@ -3735,9 +4398,17 @@ K_INLINE float3 render_sample(KernelParams kp, KG_PARAMS, uint px, uint py, uint
             } else
                 found = (ps.flags & K_PATH_SSS_EXIT) != 0u ||
                         (kp.num_instances > 0u && intersect_closest(KG_ARGS, ps.ro, ps.rd, path_tmax_ao(sc, kp, ps),
-                                                                    ps.bounce == 0u ? K_MASK_CAMERA : K_MASK_ALL, hit,
+                                                                    ps.bounce == 0u ? K_MASK_CAMERA : bounce_mask(ray_excl(ps)), hit,
                                                                     ps.self));
+            // Cycles splits after the media up to the catcher (intersect_closest's after_volume):
+            // a path in a medium first takes that segment (path_shade stops after it), and
+            // splits on its next call unless it scattered there.
             if (K_HAS2(K_FEAT2_CATCHER) && phase == 0u && found && !split &&
+                (ps.flags & (K_PATH_TRANSPARENT_BG | K_PATH_SSS_EXIT)) == K_PATH_TRANSPARENT_BG &&
+                (sc.instances[hit.instance].pad2 & (K_VIS_CATCHER | K_VIS_HOLDOUT)) == K_VIS_CATCHER &&
+                has_volumes(kp) && !vstack_empty(ps.vs0, ps.vs1, ps.vs2) && (ps.flags & K_PATH_VOL_DONE) == 0u) {
+                ps.flags |= K_PATH_CATCHER_STOP;
+            } else if (K_HAS2(K_FEAT2_CATCHER) && phase == 0u && found && !split &&
                 (ps.flags & (K_PATH_TRANSPARENT_BG | K_PATH_SSS_EXIT)) == K_PATH_TRANSPARENT_BG &&
                 (sc.instances[hit.instance].pad2 & (K_VIS_CATCHER | K_VIS_HOLDOUT)) == K_VIS_CATCHER) {
                 split = true;
@@ -3747,7 +4418,13 @@ K_INLINE float3 render_sample(KernelParams kp, KG_PARAMS, uint px, uint py, uint
                 ps.flags |= K_PATH_CATCHER_HIT;
                 cps = ps;
                 cps.radiance = zero3();
-                cps.flags |= K_PATH_CATCHER_PASS;
+                cps.flags = (cps.flags | K_PATH_CATCHER_PASS) & ~K_PATH_FEATURES;
+                // Cycles re-inits the copy's media with catcher-only visibility and without the
+                // world's (intersect_volume_stack.h): the copy sees no CG media.
+                cps.vs0 = K_VOL_STACK_EMPTY;
+                cps.vs1 = K_VOL_STACK_EMPTY;
+                cps.vs2 = K_VOL_STACK_EMPTY;
+                cps.flags &= ~K_PATH_VOL_DONE;
                 chit = hit;
             }
         }

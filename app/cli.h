@@ -11,7 +11,7 @@
 //   --camera-view NAME       a stereo or multi-view render's view (a .blend's "left", "right", ...)
 //   --width N --height N --spp N --bounces N --seed N --sampler sobol|pcg
 //   --resolution-percentage P  scale the resolution as Blender does (W * P / 100);
-//                            the tests render the references at 50 (tools/make_reference_scenes.py)
+//                            the tests render the references at 50 (make_reference_scenes.py)
 //   --aperture R --focus-distance D --blades N --blade-rotation DEG --aperture-ratio X
 //   --view agx|standard|filmic  display view for the window and PNGs (default
 //                            agx, as in Blender, or the scene's; filmic: Hejl and
@@ -21,8 +21,9 @@
 //   --agx-lut file.cube      AgX LUT (default: from the installed Blender)
 //   --distribution ggx|multiggx  microfacet model for every material (default:
 //                            the manifest's per-material value, else multiggx)
-//   --light-tree             choose NEE lights with the light tree (default:
-//                            by power; see scene/pack.h)
+//   --light-tree, --no-light-tree  choose NEE lights with the light tree or not
+//                            (default: the manifest's use_light_tree, as Cycles; by power
+//                            without one; see scene/pack.h)
 //   --materials auto|graph|gltf|compare
 //                            where materials come from when the manifest has
 //                            node graphs (scene/graph.h): auto (default) uses
@@ -63,6 +64,7 @@ namespace parhelion {
 struct BlendMeshCache; // scene/blend_data.h
 
 struct CliOptions {
+    WorkingSpace working_space = WorkingSpace::Rec709; // the manifest's "working_space"
     std::string world_lightgroup; // --world-lightgroup: the world's light group (passes)
     std::string scene_path;
     std::string camera_view; // --camera-view: the camera record's view of that name (stereo eyes)
@@ -82,8 +84,10 @@ struct CliOptions {
     std::optional<float3> world_color;
     RenderSettings render;
     uint32_t spp = 256;
+    uint32_t samples_total = 0; // Sample Subset: the full render's samples (manifest samples_total); 0: spp
     uint32_t resolution_percentage = 100;
-    bool light_tree = false;
+    bool light_tree = false;              // resolved: the flag, else the manifest's use_light_tree
+    std::optional<bool> light_tree_flag;  // --light-tree / --no-light-tree
     // Cycles' Simplify > Texture Limit (pixels; 0 = none) and Texture
     // Resolution: images are scaled down when the scene loads.
     uint32_t texture_limit = 0;
@@ -145,6 +149,9 @@ struct CliOptions {
         std::optional<Volume> volume;
     };
     std::map<std::string, MaterialInputs> material_inputs;
+    // A volume's own material name -> the material whose graph it renders with (the exporter's
+    // per-object names for shared and instanced volumes and Cycles' default volume shader).
+    std::map<std::string, std::string> material_graph_of;
     // Node graphs from the manifest's "graphs" section, and how to use them.
     SceneGraphs graphs;
     enum class MaterialSource { automatic, graph, svm, gltf, compare };

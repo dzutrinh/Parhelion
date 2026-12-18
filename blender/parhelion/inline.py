@@ -368,7 +368,157 @@ def _fmath(op, a, b, c):
             return math.exp(a)
         except OverflowError:
             return math.inf
+    # Blender's safe math (BLI_math_base_safe.h, NODE_MATH multi-functions).
+    if op == "LOGARITHM":
+        return math.log(a) / math.log(b) if a > 0.0 and b > 0.0 and b != 1.0 else 0.0
+    if op == "SINE":
+        return math.sin(a) if math.isfinite(a) else math.nan
+    if op == "COSINE":
+        return math.cos(a) if math.isfinite(a) else math.nan
+    if op == "TANGENT":
+        return math.tan(a) if math.isfinite(a) else math.nan
+    if op == "ARCSINE":
+        return math.asin(min(max(a, -1.0), 1.0))
+    if op == "ARCCOSINE":
+        return math.acos(min(max(a, -1.0), 1.0))
+    if op == "ARCTANGENT":
+        return math.atan(a)
+    if op == "ARCTAN2":
+        return math.atan2(a, b)
+    if op in ("SINH", "COSH"):
+        try:
+            return math.sinh(a) if op == "SINH" else math.cosh(a)
+        except OverflowError:
+            return math.copysign(math.inf, a) if op == "SINH" else math.inf
+    if op == "TANH":
+        return math.tanh(a)
+    if op in ("SMOOTH_MIN", "SMOOTH_MAX"):
+        s = -1.0 if op == "SMOOTH_MAX" else 1.0
+        x, y = s * a, s * b
+        if c != 0.0:
+            h = max(c - abs(x - y), 0.0) / c
+            return s * (min(x, y) - h * h * h * c * (1.0 / 6.0))
+        return s * min(x, y)
     return None
+
+
+def _v3(v):
+    return tuple(float(x) for x in v[:3])
+
+
+def _vnormalize(v):
+    n = math.sqrt(sum(x * x for x in v))
+    return tuple(x / n for x in v) if n != 0.0 else (0.0, 0.0, 0.0)
+
+
+def _vmath(op, a, b, c, s):
+    """Blender's Vector Math multi-functions (node_shader_vector_math.cc): (vector, value)."""
+    a, b, c = _v3(a), _v3(b), _v3(c)
+    dot = lambda u, v: u[0] * v[0] + u[1] * v[1] + u[2] * v[2]   # noqa: E731
+    per = lambda f: (tuple(f(*t) for t in zip(a, b, c)), 0.0)     # noqa: E731
+    if op == "ADD":
+        return per(lambda x, y, z: x + y)
+    if op == "SUBTRACT":
+        return per(lambda x, y, z: x - y)
+    if op == "MULTIPLY":
+        return per(lambda x, y, z: x * y)
+    if op == "DIVIDE":
+        return per(lambda x, y, z: x / y if y != 0.0 else 0.0)
+    if op == "MULTIPLY_ADD":
+        return per(lambda x, y, z: x * y + z)
+    if op == "CROSS_PRODUCT":
+        return ((a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]), 0.0)
+    if op == "PROJECT":
+        d = dot(b, b)
+        k = dot(a, b) / d if d != 0.0 else 0.0
+        return (tuple(x * k for x in b), 0.0)
+    if op == "REFLECT":
+        n = _vnormalize(b)
+        k = 2.0 * dot(n, a)
+        return (tuple(x - k * y for x, y in zip(a, n)), 0.0)
+    if op == "REFRACT":
+        n = _vnormalize(b)
+        d = dot(n, a)
+        k = 1.0 - s * s * (1.0 - d * d)
+        if k < 0.0:
+            return ((0.0, 0.0, 0.0), 0.0)
+        return (tuple(s * x - (s * d + math.sqrt(k)) * y for x, y in zip(a, n)), 0.0)
+    if op == "FACEFORWARD":
+        return (a if dot(c, b) < 0.0 else tuple(-x for x in a), 0.0)
+    if op == "DOT_PRODUCT":
+        return ((0.0, 0.0, 0.0), dot(a, b))
+    if op == "DISTANCE":
+        return ((0.0, 0.0, 0.0), math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b))))
+    if op == "LENGTH":
+        return ((0.0, 0.0, 0.0), math.sqrt(dot(a, a)))
+    if op == "SCALE":
+        return (tuple(x * s for x in a), 0.0)
+    if op == "NORMALIZE":
+        return (_vnormalize(a), 0.0)
+    if op == "ABSOLUTE":
+        return per(lambda x, y, z: abs(x))
+    if op == "POWER":
+        return per(lambda x, y, z: _fmath("POWER", x, y, 0.0))
+    if op == "SIGN":
+        return per(lambda x, y, z: _fmath("SIGN", x, 0.0, 0.0))
+    if op == "MINIMUM":
+        return per(lambda x, y, z: min(x, y))
+    if op == "MAXIMUM":
+        return per(lambda x, y, z: max(x, y))
+    if op == "FLOOR":
+        return per(lambda x, y, z: math.floor(x))
+    if op == "CEIL":
+        return per(lambda x, y, z: math.ceil(x))
+    if op == "FRACTION":
+        return per(lambda x, y, z: x - math.floor(x))
+    if op == "MODULO":
+        return per(lambda x, y, z: math.fmod(x, y) if y != 0.0 else 0.0)
+    if op == "WRAP":
+        return per(lambda x, y, z: _fmath("WRAP", x, y, z))
+    if op == "SNAP":
+        return per(lambda x, y, z: math.floor(x / y) * y if y != 0.0 else 0.0)
+    if op in ("SINE", "COSINE", "TANGENT"):
+        return per(lambda x, y, z: _fmath(op, x, 0.0, 0.0))
+    return None
+
+
+def _map_range(interp, v, fmin, fmax, tmin, tmax, steps, clamp):
+    """Blender's Map Range (node_shader_map_range.cc) for one channel."""
+    d = fmax - fmin
+    if interp == "LINEAR":
+        f = (v - fmin) / d if d != 0.0 else 0.0
+        r = tmin + f * (tmax - tmin)
+    elif interp == "STEPPED":
+        f = (v - fmin) / d if d != 0.0 else 0.0
+        f = math.floor(f * (steps + 1.0)) / steps if steps > 0.0 else 0.0
+        r = tmin + f * (tmax - tmin)
+    elif interp in ("SMOOTHSTEP", "SMOOTHERSTEP"):
+        if fmin > fmax:
+            f = 1.0 - min(max((v - fmax) / (fmin - fmax), 0.0), 1.0)
+        else:
+            f = min(max((v - fmin) / d, 0.0), 1.0) if d != 0.0 else (0.0 if v < fmin else 1.0)
+        f = (3.0 - 2.0 * f) * f * f if interp == "SMOOTHSTEP" else f * f * f * (f * (f * 6.0 - 15.0) + 10.0)
+        return tmin + f * (tmax - tmin)
+    else:
+        return None
+    if clamp:
+        lo, hi = (tmin, tmax) if tmin <= tmax else (tmax, tmin)
+        r = min(max(r, lo), hi)
+    return r
+
+
+_RGB_BLENDS = {
+    "MIX": lambda a, b, t: a + (b - a) * t,
+    "ADD": lambda a, b, t: a + b * t,
+    "MULTIPLY": lambda a, b, t: a * (1.0 - t + t * b),
+    "SUBTRACT": lambda a, b, t: a - b * t,
+    "DIVIDE": lambda a, b, t: (1.0 - t) * a + t * a / b if b != 0.0 else a,
+    "DIFFERENCE": lambda a, b, t: (1.0 - t) * a + t * abs(a - b),
+    "EXCLUSION": lambda a, b, t: max((1.0 - t) * a + t * (a + b - 2.0 * a * b), 0.0),
+    "DARKEN": lambda a, b, t: (1.0 - t) * a + t * min(a, b),
+    "LIGHTEN": lambda a, b, t: (1.0 - t) * a + t * max(a, b),
+    "SCREEN": lambda a, b, t: 1.0 - ((1.0 - t) + t * (1.0 - b)) * (1.0 - a),
+}
 
 
 def _cdiv(a, b):
@@ -971,6 +1121,53 @@ def _fold(inl, ctx, node, p):
         if node.use_clamp:
             r = min(max(r, 0.0), 1.0)
         return {"Value": r}
+    if idn == "ShaderNodeVectorMath":
+        r = _vmath(node.operation, p.get("Vector", (0.0,) * 3), p.get("Vector_001", (0.0,) * 3),
+                   p.get("Vector_002", (0.0,) * 3), p.get("Scale", 1.0))
+        if r is None:
+            return None
+        return {"Vector": tuple(f32(x) for x in r[0]), "Value": f32(r[1])}
+    if idn == "ShaderNodeMapRange":
+        interp, clamp = node.interpolation_type, node.clamp
+        if node.data_type == "FLOAT":
+            r = _map_range(interp, p.get("Value", 1.0), p.get("From Min", 0.0), p.get("From Max", 1.0),
+                           p.get("To Min", 0.0), p.get("To Max", 1.0), p.get("Steps", 4.0), clamp)
+            return None if r is None else {"Result": f32(r)}
+        ks = ("Vector", "From_Min_FLOAT3", "From_Max_FLOAT3", "To_Min_FLOAT3", "To_Max_FLOAT3", "Steps_FLOAT3")
+        dflt = ((0.0,) * 3, (0.0,) * 3, (1.0,) * 3, (0.0,) * 3, (1.0,) * 3, (4.0,) * 3)
+        vs = [_v3(p.get(k, d)) for k, d in zip(ks, dflt)]
+        r = [_map_range(interp, *[v[i] for v in vs], clamp) for i in range(3)]
+        return None if None in r else {"Vector": tuple(f32(x) for x in r)}
+    if idn == "ShaderNodeMix":
+        dt = node.data_type
+        if dt == "FLOAT":
+            t = p.get("Factor_Float", 0.5)
+            if node.clamp_factor:
+                t = min(max(t, 0.0), 1.0)
+            a, b = p.get("A_Float", 0.0), p.get("B_Float", 0.0)
+            return {"Result_Float": f32(a + (b - a) * t)}
+        if dt == "VECTOR":
+            if node.factor_mode == "NON_UNIFORM":
+                t = _v3(p.get("Factor_Vector", (0.5,) * 3))
+            else:
+                t = (p.get("Factor_Float", 0.5),) * 3
+            if node.clamp_factor:
+                t = tuple(min(max(x, 0.0), 1.0) for x in t)
+            a, b = _v3(p.get("A_Vector", (0.0,) * 3)), _v3(p.get("B_Vector", (0.0,) * 3))
+            return {"Result_Vector": tuple(f32(x + (y - x) * k) for x, y, k in zip(a, b, t))}
+        if dt == "RGBA":
+            fn = _RGB_BLENDS.get(node.blend_type)
+            if fn is None:
+                return None
+            t = p.get("Factor_Float", 0.5)
+            if node.clamp_factor:
+                t = min(max(t, 0.0), 1.0)
+            a, b = tuple(p.get("A_Color", (0.5, 0.5, 0.5, 1.0))), tuple(p.get("B_Color", (0.5, 0.5, 0.5, 1.0)))
+            rgb = [fn(x, y, t) for x, y in zip(a[:3], b[:3])]
+            if node.clamp_result:
+                rgb = [min(max(x, 0.0), 1.0) for x in rgb]
+            return {"Result_Color": tuple(f32(x) for x in rgb) + (f32(a[3] if len(a) > 3 else 1.0),)}
+        return None
     if idn == "FunctionNodeGetVectorComponent":
         i, v = p.get("Index", 0), p.get("Vector", (0.0, 0.0, 0.0))
         return {"Value": v[i] if 0 <= i <= 2 else 0.0}

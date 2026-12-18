@@ -1,6 +1,6 @@
 // CIE 1931 colour-matching functions, 380-780 nm in 5 nm steps, as Cycles
 // 5.2 tabulates them for the Wavelength node (kernel/tables.h,
-// cie_color_match; Apache-2.0, porting approved as D17). The graph compiler
+// cie_color_match; Apache-2.0). The graph compiler
 // writes this table after each K_SVM_WAVELENGTH node.
 
 #pragma once

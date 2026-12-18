@@ -62,6 +62,8 @@ K_NAMESPACE_BEGIN
     X(float4, motion_verts)    /* deforming meshes: steps x vertices positions, then normals */ \
     X(KLink, inst_link)        /* per instance with kp.linking != 0: light and shadow linking */ \
     X(uint, light_set_roots)   /* 64 with K_LINK_LIGHT and a light tree: each light set's tree root */ \
+    X(float4, portals)         /* light portals, 4 each: centre (w 1: ellipse), u and v extents, the \
+                                  direction into the scene (Cycles' area.dir) */          \
     X(float4, cam_motion)      /* the camera's motion steps past three: rotation, translation | scale */ \
     X(float4, inst_pass)       /* per instance (K_FEAT2_PASSES): pass index, Cryptomatte object and asset \
                                   ids, light group (uint bits, ~0: none) */                \

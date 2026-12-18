@@ -38,7 +38,7 @@
   },
   "seed": 0,
   "materials": "World node graph: camera rays see 15 tiles of inputs and textures on the ray direction (Window coordinates pick the tile, rows above y = 0.4); other rays see the forest HDRI rotated by a Mapping node plus a sun lobe. Spheres: white diffuse, rough gold, mirror, glass.",
-  "blender_version": "5.2.3 LTS",
+  "blender_version": "5.3.1",
   "probes": [
     {
       "name": "tile_0",
@@ -156,7 +156,7 @@
   },
   "graphs": {
     "format": 1,
-    "blender_version": "5.2.3 LTS",
+    "blender_version": "5.3.1",
     "materials": {
       "world_white": {
         "use_nodes": true,
@@ -171,6 +171,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -185,23 +187,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -249,6 +234,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -281,17 +268,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "world_glossy": {
@@ -307,6 +311,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -321,23 +327,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -385,6 +374,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -417,17 +408,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "world_mirror": {
@@ -443,6 +451,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -457,23 +467,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -521,6 +514,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -553,17 +548,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "world_glass": {
@@ -579,6 +591,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -593,23 +607,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -657,6 +654,8 @@
                   0.0
                 ],
                 "Transmission Weight": 1.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -689,17 +688,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       }
     },
@@ -730,7 +746,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "world_glossy": {
         "color": [
@@ -758,7 +776,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "world_mirror": {
         "color": [
@@ -786,7 +806,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "world_glass": {
         "color": [
@@ -814,7 +836,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Camera": {
         "color": [
@@ -842,7 +866,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       }
     },
     "scene_time": {
@@ -867,62 +893,33 @@
         "volume_step_size": 1.0,
         "use_shadows": true
       },
+      "cycles_visibility": {
+        "camera": true,
+        "diffuse": true,
+        "glossy": true,
+        "transmission": true,
+        "scatter": true
+      },
       "graph": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputWorld",
-            "name": "World Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
-            "type": "ShaderNodeMixShader",
-            "name": "Mix Shader",
-            "props": {},
-            "inputs": {
-              "Fac": 0.5
-            }
-          },
-          {
-            "id": 2,
-            "type": "ShaderNodeMath",
-            "name": "Math.030",
-            "props": {
-              "operation": "MULTIPLY",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 0.5
-            }
-          },
-          {
-            "id": 3,
             "type": "ShaderNodeLightPath",
             "name": "Light Path.001",
             "props": {},
             "inputs": {}
           },
           {
-            "id": 4,
-            "type": "ShaderNodeMath",
-            "name": "Math.029",
+            "id": 1,
+            "type": "ShaderNodeTexCoord",
+            "name": "Texture Coordinate",
             "props": {
-              "operation": "GREATER_THAN",
-              "use_clamp": false
+              "from_instancer": false
             },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 0.4000000059604645
-            }
+            "inputs": {}
           },
           {
-            "id": 5,
+            "id": 2,
             "type": "ShaderNodeSeparateXYZ",
             "name": "Separate XYZ",
             "props": {},
@@ -935,38 +932,63 @@
             }
           },
           {
-            "id": 6,
-            "type": "ShaderNodeTexCoord",
-            "name": "Texture Coordinate",
+            "id": 3,
+            "type": "ShaderNodeMath",
+            "name": "Math.029",
             "props": {
-              "from_instancer": false
+              "operation": "GREATER_THAN",
+              "use_clamp": false
             },
-            "inputs": {}
-          },
-          {
-            "id": 7,
-            "type": "ShaderNodeAddShader",
-            "name": "Add Shader",
-            "props": {},
-            "inputs": {}
-          },
-          {
-            "id": 8,
-            "type": "ShaderNodeBackground",
-            "name": "Background",
-            "props": {},
             "inputs": {
-              "Color": [
-                0.800000011920929,
-                0.800000011920929,
-                0.800000011920929,
-                1.0
-              ],
-              "Strength": 0.800000011920929
+              "Value": 0.5,
+              "Value_001": 0.4000000059604645
             }
           },
           {
-            "id": 9,
+            "id": 4,
+            "type": "ShaderNodeMath",
+            "name": "Math.030",
+            "props": {
+              "operation": "MULTIPLY",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 0.5
+            }
+          },
+          {
+            "id": 5,
+            "type": "ShaderNodeMapping",
+            "name": "Mapping",
+            "props": {
+              "vector_type": "POINT"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Location": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Rotation": [
+                0.0,
+                0.0,
+                0.5
+              ],
+              "Scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          },
+          {
+            "id": 6,
             "type": "ShaderNodeTexEnvironment",
             "name": "Environment Texture",
             "props": {
@@ -975,11 +997,6 @@
                 "source": "FILE",
                 "colorspace": "Linear Rec.709",
                 "alpha_mode": "PREMUL",
-                "size": [
-                  1024,
-                  512
-                ],
-                "file_format": "OPEN_EXR",
                 "packed": false,
                 "file": "forest.exr"
               },
@@ -1054,91 +1071,22 @@
             }
           },
           {
-            "id": 10,
-            "type": "ShaderNodeMapping",
-            "name": "Mapping",
-            "props": {
-              "vector_type": "POINT"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Location": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Rotation": [
-                0.0,
-                0.0,
-                0.5
-              ],
-              "Scale": [
-                1.0,
-                1.0,
-                1.0
-              ]
-            }
-          },
-          {
-            "id": 11,
+            "id": 7,
             "type": "ShaderNodeBackground",
-            "name": "Background.001",
+            "name": "Background",
             "props": {},
             "inputs": {
               "Color": [
-                1.0,
-                0.8500000238418579,
-                0.6000000238418579,
+                0.800000011920929,
+                0.800000011920929,
+                0.800000011920929,
                 1.0
               ],
-              "Strength": 1.0
+              "Strength": 0.800000011920929
             }
           },
           {
-            "id": 12,
-            "type": "ShaderNodeMath",
-            "name": "Math.002",
-            "props": {
-              "operation": "MULTIPLY",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 40.0
-            }
-          },
-          {
-            "id": 13,
-            "type": "ShaderNodeMath",
-            "name": "Math.001",
-            "props": {
-              "operation": "POWER",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 200.0
-            }
-          },
-          {
-            "id": 14,
-            "type": "ShaderNodeMath",
-            "name": "Math",
-            "props": {
-              "operation": "MAXIMUM",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 0.0
-            }
-          },
-          {
-            "id": 15,
+            "id": 8,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math",
             "props": {
@@ -1158,58 +1106,68 @@
             }
           },
           {
-            "id": 16,
+            "id": 9,
+            "type": "ShaderNodeMath",
+            "name": "Math",
+            "props": {
+              "operation": "MAXIMUM",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 0.0
+            }
+          },
+          {
+            "id": 10,
+            "type": "ShaderNodeMath",
+            "name": "Math.001",
+            "props": {
+              "operation": "POWER",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 200.0
+            }
+          },
+          {
+            "id": 11,
+            "type": "ShaderNodeMath",
+            "name": "Math.002",
+            "props": {
+              "operation": "MULTIPLY",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 40.0
+            }
+          },
+          {
+            "id": 12,
             "type": "ShaderNodeBackground",
-            "name": "Background.002",
+            "name": "Background.001",
             "props": {},
             "inputs": {
               "Color": [
-                0.800000011920929,
-                0.800000011920929,
-                0.800000011920929,
+                1.0,
+                0.8500000238418579,
+                0.6000000238418579,
                 1.0
               ],
               "Strength": 1.0
             }
           },
           {
-            "id": 17,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.030",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 18,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.001",
+            "id": 13,
+            "type": "ShaderNodeAddShader",
+            "name": "Add Shader",
             "props": {},
-            "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
-            }
+            "inputs": {}
           },
           {
-            "id": 19,
+            "id": 14,
             "type": "ShaderNodeLayerWeight",
             "name": "Layer Weight",
             "props": {},
@@ -1223,20 +1181,7 @@
             }
           },
           {
-            "id": 20,
-            "type": "ShaderNodeMath",
-            "name": "Math.006",
-            "props": {
-              "operation": "ADD",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 0.30000001192092896
-            }
-          },
-          {
-            "id": 21,
+            "id": 15,
             "type": "ShaderNodeFresnel",
             "name": "Fresnel",
             "props": {},
@@ -1250,9 +1195,22 @@
             }
           },
           {
-            "id": 22,
+            "id": 16,
+            "type": "ShaderNodeMath",
+            "name": "Math.006",
+            "props": {
+              "operation": "ADD",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 0.30000001192092896
+            }
+          },
+          {
+            "id": 17,
             "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.016",
+            "name": "Combine XYZ.001",
             "props": {},
             "inputs": {
               "X": 0.0,
@@ -1261,17 +1219,79 @@
             }
           },
           {
-            "id": 23,
+            "id": 18,
             "type": "ShaderNodeMath",
-            "name": "Math.028",
+            "name": "Math.007",
             "props": {
-              "operation": "COMPARE",
+              "operation": "MULTIPLY",
               "use_clamp": false
             },
             "inputs": {
               "Value": 0.5,
-              "Value_001": 14.0,
-              "Value_002": 0.5
+              "Value_001": 5.0
+            }
+          },
+          {
+            "id": 19,
+            "type": "ShaderNodeMath",
+            "name": "Math.008",
+            "props": {
+              "operation": "FLOOR",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5
+            }
+          },
+          {
+            "id": 20,
+            "type": "ShaderNodeMath",
+            "name": "Math.009",
+            "props": {
+              "operation": "SUBTRACT",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 0.4000000059604645
+            }
+          },
+          {
+            "id": 21,
+            "type": "ShaderNodeMath",
+            "name": "Math.010",
+            "props": {
+              "operation": "DIVIDE",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 0.20000000298023224
+            }
+          },
+          {
+            "id": 22,
+            "type": "ShaderNodeMath",
+            "name": "Math.011",
+            "props": {
+              "operation": "FLOOR",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5
+            }
+          },
+          {
+            "id": 23,
+            "type": "ShaderNodeMath",
+            "name": "Math.012",
+            "props": {
+              "operation": "MULTIPLY",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 5.0
             }
           },
           {
@@ -1290,106 +1310,30 @@
           {
             "id": 25,
             "type": "ShaderNodeMath",
-            "name": "Math.008",
+            "name": "Math.028",
             "props": {
-              "operation": "FLOOR",
+              "operation": "COMPARE",
               "use_clamp": false
             },
             "inputs": {
-              "Value": 0.5
+              "Value": 0.5,
+              "Value_001": 14.0,
+              "Value_002": 0.5
             }
           },
           {
             "id": 26,
-            "type": "ShaderNodeMath",
-            "name": "Math.007",
-            "props": {
-              "operation": "MULTIPLY",
-              "use_clamp": false
-            },
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.016",
+            "props": {},
             "inputs": {
-              "Value": 0.5,
-              "Value_001": 5.0
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
             "id": 27,
-            "type": "ShaderNodeMath",
-            "name": "Math.012",
-            "props": {
-              "operation": "MULTIPLY",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 5.0
-            }
-          },
-          {
-            "id": 28,
-            "type": "ShaderNodeMath",
-            "name": "Math.011",
-            "props": {
-              "operation": "FLOOR",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5
-            }
-          },
-          {
-            "id": 29,
-            "type": "ShaderNodeMath",
-            "name": "Math.010",
-            "props": {
-              "operation": "DIVIDE",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 0.20000000298023224
-            }
-          },
-          {
-            "id": 30,
-            "type": "ShaderNodeMath",
-            "name": "Math.009",
-            "props": {
-              "operation": "SUBTRACT",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 0.4000000059604645
-            }
-          },
-          {
-            "id": 31,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.029",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 32,
             "type": "ShaderNodeTexVoronoi",
             "name": "Voronoi Texture",
             "props": {
@@ -1459,18 +1403,7 @@
             }
           },
           {
-            "id": 33,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.015",
-            "props": {},
-            "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
-            }
-          },
-          {
-            "id": 34,
+            "id": 28,
             "type": "ShaderNodeMath",
             "name": "Math.027",
             "props": {
@@ -1484,34 +1417,9 @@
             }
           },
           {
-            "id": 35,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.028",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 36,
+            "id": 29,
             "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ",
+            "name": "Combine XYZ.015",
             "props": {},
             "inputs": {
               "X": 0.0,
@@ -1520,14 +1428,14 @@
             }
           },
           {
-            "id": 37,
+            "id": 30,
             "type": "ShaderNodeLightPath",
             "name": "Light Path",
             "props": {},
             "inputs": {}
           },
           {
-            "id": 38,
+            "id": 31,
             "type": "ShaderNodeMath",
             "name": "Math.003",
             "props": {
@@ -1540,20 +1448,7 @@
             }
           },
           {
-            "id": 39,
-            "type": "ShaderNodeMath",
-            "name": "Math.005",
-            "props": {
-              "operation": "ADD",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 0.5
-            }
-          },
-          {
-            "id": 40,
+            "id": 32,
             "type": "ShaderNodeMath",
             "name": "Math.004",
             "props": {
@@ -1566,9 +1461,22 @@
             }
           },
           {
-            "id": 41,
+            "id": 33,
+            "type": "ShaderNodeMath",
+            "name": "Math.005",
+            "props": {
+              "operation": "ADD",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 0.5
+            }
+          },
+          {
+            "id": 34,
             "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.014",
+            "name": "Combine XYZ",
             "props": {},
             "inputs": {
               "X": 0.0,
@@ -1577,7 +1485,7 @@
             }
           },
           {
-            "id": 42,
+            "id": 35,
             "type": "ShaderNodeMath",
             "name": "Math.026",
             "props": {
@@ -1591,11 +1499,31 @@
             }
           },
           {
-            "id": 43,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.027",
+            "id": 36,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.014",
+            "props": {},
+            "inputs": {
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
+            }
+          },
+          {
+            "id": 37,
+            "type": "ShaderNodeTexCoord",
+            "name": "Texture Coordinate.001",
             "props": {
-              "operation": "MULTIPLY_ADD"
+              "from_instancer": false
+            },
+            "inputs": {}
+          },
+          {
+            "id": 38,
+            "type": "ShaderNodeMapping",
+            "name": "Mapping.003",
+            "props": {
+              "vector_type": "POINT"
             },
             "inputs": {
               "Vector": [
@@ -1603,20 +1531,25 @@
                 0.0,
                 0.0
               ],
-              "Vector_001": [
+              "Location": [
                 0.0,
                 0.0,
                 0.0
               ],
-              "Vector_002": [
+              "Rotation": [
                 0.0,
                 0.0,
                 0.0
+              ],
+              "Scale": [
+                0.800000011920929,
+                0.800000011920929,
+                0.800000011920929
               ]
             }
           },
           {
-            "id": 44,
+            "id": 39,
             "type": "ShaderNodeTexGradient",
             "name": "Gradient Texture",
             "props": {
@@ -1678,57 +1611,7 @@
             }
           },
           {
-            "id": 45,
-            "type": "ShaderNodeMapping",
-            "name": "Mapping.003",
-            "props": {
-              "vector_type": "POINT"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Location": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Rotation": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Scale": [
-                0.800000011920929,
-                0.800000011920929,
-                0.800000011920929
-              ]
-            }
-          },
-          {
-            "id": 46,
-            "type": "ShaderNodeTexCoord",
-            "name": "Texture Coordinate.001",
-            "props": {
-              "from_instancer": false
-            },
-            "inputs": {}
-          },
-          {
-            "id": 47,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.013",
-            "props": {},
-            "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
-            }
-          },
-          {
-            "id": 48,
+            "id": 40,
             "type": "ShaderNodeMath",
             "name": "Math.025",
             "props": {
@@ -1742,32 +1625,18 @@
             }
           },
           {
-            "id": 49,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.026",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 41,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.013",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 50,
+            "id": 42,
             "type": "ShaderNodeTexNoise",
             "name": "Noise Texture",
             "props": {
@@ -1836,18 +1705,7 @@
             }
           },
           {
-            "id": 51,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.012",
-            "props": {},
-            "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
-            }
-          },
-          {
-            "id": 52,
+            "id": 43,
             "type": "ShaderNodeMath",
             "name": "Math.024",
             "props": {
@@ -1861,11 +1719,22 @@
             }
           },
           {
-            "id": 53,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.025",
+            "id": 44,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.012",
+            "props": {},
+            "inputs": {
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
+            }
+          },
+          {
+            "id": 45,
+            "type": "ShaderNodeMapping",
+            "name": "Mapping.002",
             "props": {
-              "operation": "MULTIPLY_ADD"
+              "vector_type": "POINT"
             },
             "inputs": {
               "Vector": [
@@ -1873,20 +1742,25 @@
                 0.0,
                 0.0
               ],
-              "Vector_001": [
+              "Location": [
                 0.0,
                 0.0,
                 0.0
               ],
-              "Vector_002": [
+              "Rotation": [
+                1.2000000476837158,
                 0.0,
-                0.0,
-                0.0
+                0.30000001192092896
+              ],
+              "Scale": [
+                1.0,
+                1.0,
+                1.0
               ]
             }
           },
           {
-            "id": 54,
+            "id": 46,
             "type": "ShaderNodeTexEnvironment",
             "name": "Environment Texture.002",
             "props": {
@@ -1895,11 +1769,6 @@
                 "source": "FILE",
                 "colorspace": "sRGB",
                 "alpha_mode": "STRAIGHT",
-                "size": [
-                  32,
-                  16
-                ],
-                "file_format": "PNG",
                 "packed": false,
                 "file": "textures/nodes_env.png"
               },
@@ -1974,9 +1843,34 @@
             }
           },
           {
-            "id": 55,
+            "id": 47,
+            "type": "ShaderNodeMath",
+            "name": "Math.023",
+            "props": {
+              "operation": "COMPARE",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 9.0,
+              "Value_002": 0.5
+            }
+          },
+          {
+            "id": 48,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.011",
+            "props": {},
+            "inputs": {
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
+            }
+          },
+          {
+            "id": 49,
             "type": "ShaderNodeMapping",
-            "name": "Mapping.002",
+            "name": "Mapping.001",
             "props": {
               "vector_type": "POINT"
             },
@@ -1992,9 +1886,9 @@
                 0.0
               ],
               "Rotation": [
-                1.2000000476837158,
+                0.20000000298023224,
                 0.0,
-                0.30000001192092896
+                0.699999988079071
               ],
               "Scale": [
                 1.0,
@@ -2004,57 +1898,7 @@
             }
           },
           {
-            "id": 56,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.011",
-            "props": {},
-            "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
-            }
-          },
-          {
-            "id": 57,
-            "type": "ShaderNodeMath",
-            "name": "Math.023",
-            "props": {
-              "operation": "COMPARE",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 9.0,
-              "Value_002": 0.5
-            }
-          },
-          {
-            "id": 58,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.024",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 59,
+            "id": 50,
             "type": "ShaderNodeTexEnvironment",
             "name": "Environment Texture.001",
             "props": {
@@ -2063,11 +1907,6 @@
                 "source": "FILE",
                 "colorspace": "Linear Rec.709",
                 "alpha_mode": "PREMUL",
-                "size": [
-                  1024,
-                  512
-                ],
-                "file_format": "OPEN_EXR",
                 "packed": false,
                 "file": "forest.exr"
               },
@@ -2142,48 +1981,7 @@
             }
           },
           {
-            "id": 60,
-            "type": "ShaderNodeMapping",
-            "name": "Mapping.001",
-            "props": {
-              "vector_type": "POINT"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Location": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Rotation": [
-                0.20000000298023224,
-                0.0,
-                0.699999988079071
-              ],
-              "Scale": [
-                1.0,
-                1.0,
-                1.0
-              ]
-            }
-          },
-          {
-            "id": 61,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.010",
-            "props": {},
-            "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
-            }
-          },
-          {
-            "id": 62,
+            "id": 51,
             "type": "ShaderNodeMath",
             "name": "Math.022",
             "props": {
@@ -2197,74 +1995,25 @@
             }
           },
           {
-            "id": 63,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.023",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 52,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.010",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 64,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.015",
-            "props": {
-              "operation": "ADD"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 65,
+            "id": 53,
             "type": "ShaderNodeNewGeometry",
             "name": "Geometry",
             "props": {},
             "inputs": {}
           },
           {
-            "id": 66,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.014",
-            "props": {
-              "operation": "ABSOLUTE"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 67,
+            "id": 54,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math.013",
             "props": {
@@ -2289,18 +2038,42 @@
             }
           },
           {
-            "id": 68,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.009",
-            "props": {},
+            "id": 55,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.014",
+            "props": {
+              "operation": "ABSOLUTE"
+            },
             "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ]
             }
           },
           {
-            "id": 69,
+            "id": 56,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.015",
+            "props": {
+              "operation": "ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 57,
             "type": "ShaderNodeMath",
             "name": "Math.021",
             "props": {
@@ -2314,47 +2087,18 @@
             }
           },
           {
-            "id": 70,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.022",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 58,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.009",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 71,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.012",
-            "props": {
-              "operation": "ABSOLUTE"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 72,
+            "id": 59,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math.011",
             "props": {
@@ -2379,18 +2123,22 @@
             }
           },
           {
-            "id": 73,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.008",
-            "props": {},
+            "id": 60,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.012",
+            "props": {
+              "operation": "ABSOLUTE"
+            },
             "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ]
             }
           },
           {
-            "id": 74,
+            "id": 61,
             "type": "ShaderNodeMath",
             "name": "Math.020",
             "props": {
@@ -2404,47 +2152,18 @@
             }
           },
           {
-            "id": 75,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.021",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 62,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.008",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 76,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.010",
-            "props": {
-              "operation": "ABSOLUTE"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 77,
+            "id": 63,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math.009",
             "props": {
@@ -2469,18 +2188,22 @@
             }
           },
           {
-            "id": 78,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.007",
-            "props": {},
+            "id": 64,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.010",
+            "props": {
+              "operation": "ABSOLUTE"
+            },
             "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ]
             }
           },
           {
-            "id": 79,
+            "id": 65,
             "type": "ShaderNodeMath",
             "name": "Math.019",
             "props": {
@@ -2494,34 +2217,9 @@
             }
           },
           {
-            "id": 80,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.020",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 81,
+            "id": 66,
             "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.006",
+            "name": "Combine XYZ.007",
             "props": {},
             "inputs": {
               "X": 0.0,
@@ -2530,7 +2228,7 @@
             }
           },
           {
-            "id": 82,
+            "id": 67,
             "type": "ShaderNodeMath",
             "name": "Math.018",
             "props": {
@@ -2544,47 +2242,18 @@
             }
           },
           {
-            "id": 83,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.019",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 68,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.006",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 84,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.008",
-            "props": {
-              "operation": "ABSOLUTE"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 85,
+            "id": 69,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math.007",
             "props": {
@@ -2609,18 +2278,22 @@
             }
           },
           {
-            "id": 86,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.005",
-            "props": {},
+            "id": 70,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.008",
+            "props": {
+              "operation": "ABSOLUTE"
+            },
             "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ]
             }
           },
           {
-            "id": 87,
+            "id": 71,
             "type": "ShaderNodeMath",
             "name": "Math.017",
             "props": {
@@ -2634,47 +2307,18 @@
             }
           },
           {
-            "id": 88,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.018",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 72,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.005",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 89,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.006",
-            "props": {
-              "operation": "ABSOLUTE"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 90,
+            "id": 73,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math.005",
             "props": {
@@ -2699,18 +2343,22 @@
             }
           },
           {
-            "id": 91,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.004",
-            "props": {},
+            "id": 74,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.006",
+            "props": {
+              "operation": "ABSOLUTE"
+            },
             "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ]
             }
           },
           {
-            "id": 92,
+            "id": 75,
             "type": "ShaderNodeMath",
             "name": "Math.016",
             "props": {
@@ -2724,47 +2372,18 @@
             }
           },
           {
-            "id": 93,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.017",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 76,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.004",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 94,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.004",
-            "props": {
-              "operation": "ABSOLUTE"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 95,
+            "id": 77,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math.003",
             "props": {
@@ -2789,18 +2408,22 @@
             }
           },
           {
-            "id": 96,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.003",
-            "props": {},
+            "id": 78,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.004",
+            "props": {
+              "operation": "ABSOLUTE"
+            },
             "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ]
             }
           },
           {
-            "id": 97,
+            "id": 79,
             "type": "ShaderNodeMath",
             "name": "Math.015",
             "props": {
@@ -2814,47 +2437,18 @@
             }
           },
           {
-            "id": 98,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.016",
-            "props": {
-              "operation": "MULTIPLY_ADD"
-            },
+            "id": 80,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.003",
+            "props": {},
             "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_001": [
-                0.0,
-                0.0,
-                0.0
-              ],
-              "Vector_002": [
-                0.0,
-                0.0,
-                0.0
-              ]
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
             }
           },
           {
-            "id": 99,
-            "type": "ShaderNodeVectorMath",
-            "name": "Vector Math.002",
-            "props": {
-              "operation": "ABSOLUTE"
-            },
-            "inputs": {
-              "Vector": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "id": 100,
+            "id": 81,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math.001",
             "props": {
@@ -2879,18 +2473,22 @@
             }
           },
           {
-            "id": 101,
-            "type": "ShaderNodeCombineXYZ",
-            "name": "Combine XYZ.002",
-            "props": {},
+            "id": 82,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.002",
+            "props": {
+              "operation": "ABSOLUTE"
+            },
             "inputs": {
-              "X": 0.0,
-              "Y": 0.0,
-              "Z": 0.0
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ]
             }
           },
           {
-            "id": 102,
+            "id": 83,
             "type": "ShaderNodeMath",
             "name": "Math.014",
             "props": {
@@ -2902,179 +2500,581 @@
               "Value_001": 0.0,
               "Value_002": 0.5
             }
+          },
+          {
+            "id": 84,
+            "type": "ShaderNodeCombineXYZ",
+            "name": "Combine XYZ.002",
+            "props": {},
+            "inputs": {
+              "X": 0.0,
+              "Y": 0.0,
+              "Z": 0.0
+            }
+          },
+          {
+            "id": 85,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.016",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 86,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.017",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 87,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.018",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 88,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.019",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 89,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.020",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 90,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.021",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 91,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.022",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 92,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.023",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 93,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.024",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 94,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.025",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 95,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.026",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 96,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.027",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 97,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.028",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 98,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.029",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 99,
+            "type": "ShaderNodeVectorMath",
+            "name": "Vector Math.030",
+            "props": {
+              "operation": "MULTIPLY_ADD"
+            },
+            "inputs": {
+              "Vector": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_001": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Vector_002": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "id": 100,
+            "type": "ShaderNodeBackground",
+            "name": "Background.002",
+            "props": {},
+            "inputs": {
+              "Color": [
+                0.800000011920929,
+                0.800000011920929,
+                0.800000011920929,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          },
+          {
+            "id": 101,
+            "type": "ShaderNodeMixShader",
+            "name": "Mix Shader",
+            "props": {},
+            "inputs": {
+              "Fac": 0.5
+            }
+          },
+          {
+            "id": 102,
+            "type": "ShaderNodeOutputWorld",
+            "name": "World Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            3,
-            "Is Camera Ray",
-            2,
-            "Value"
-          ],
-          [
-            6,
+            1,
             "Window",
-            5,
+            2,
             "Vector"
           ],
           [
-            5,
+            2,
             "Y",
+            3,
+            "Value"
+          ],
+          [
+            0,
+            "Is Camera Ray",
             4,
             "Value"
           ],
           [
-            4,
+            3,
             "Value",
-            2,
+            4,
             "Value_001"
           ],
           [
-            2,
-            "Value",
             1,
-            "Fac"
+            "Generated",
+            5,
+            "Vector"
+          ],
+          [
+            5,
+            "Vector",
+            6,
+            "Vector"
           ],
           [
             6,
-            "Generated",
-            10,
-            "Vector"
-          ],
-          [
-            10,
-            "Vector",
-            9,
-            "Vector"
-          ],
-          [
-            9,
             "Color",
-            8,
+            7,
             "Color"
           ],
           [
-            8,
-            "Background",
-            7,
-            "Shader"
-          ],
-          [
-            6,
+            1,
             "Generated",
-            15,
+            8,
             "Vector"
           ],
           [
-            15,
+            8,
             "Value",
-            14,
+            9,
             "Value"
           ],
           [
-            14,
+            9,
             "Value",
-            13,
+            10,
             "Value"
           ],
           [
-            13,
-            "Value",
-            12,
-            "Value"
-          ],
-          [
-            12,
+            10,
             "Value",
             11,
+            "Value"
+          ],
+          [
+            11,
+            "Value",
+            12,
             "Strength"
           ],
           [
-            11,
+            7,
             "Background",
-            7,
-            "Shader_001"
-          ],
-          [
-            7,
-            "Shader",
-            1,
+            13,
             "Shader"
           ],
           [
-            19,
+            12,
+            "Background",
+            13,
+            "Shader_001"
+          ],
+          [
+            15,
+            "Fac",
+            16,
+            "Value"
+          ],
+          [
+            14,
             "Fresnel",
-            18,
+            17,
             "X"
           ],
           [
-            19,
+            14,
             "Facing",
-            18,
+            17,
             "Y"
+          ],
+          [
+            16,
+            "Value",
+            17,
+            "Z"
+          ],
+          [
+            2,
+            "X",
+            18,
+            "Value"
+          ],
+          [
+            18,
+            "Value",
+            19,
+            "Value"
+          ],
+          [
+            2,
+            "Y",
+            20,
+            "Value"
+          ],
+          [
+            20,
+            "Value",
+            21,
+            "Value"
           ],
           [
             21,
-            "Fac",
-            20,
-            "Value"
-          ],
-          [
-            20,
             "Value",
-            18,
-            "Z"
-          ],
-          [
-            18,
-            "Vector",
-            17,
-            "Vector"
-          ],
-          [
-            5,
-            "X",
-            26,
+            22,
             "Value"
           ],
           [
-            26,
+            22,
             "Value",
-            25,
+            23,
             "Value"
           ],
           [
-            25,
+            19,
             "Value",
             24,
             "Value"
           ],
           [
-            5,
-            "Y",
-            30,
-            "Value"
-          ],
-          [
-            30,
-            "Value",
-            29,
-            "Value"
-          ],
-          [
-            29,
-            "Value",
-            28,
-            "Value"
-          ],
-          [
-            28,
-            "Value",
-            27,
-            "Value"
-          ],
-          [
-            27,
+            23,
             "Value",
             24,
             "Value_001"
@@ -3082,149 +3082,179 @@
           [
             24,
             "Value",
-            23,
+            25,
             "Value"
           ],
           [
-            23,
+            25,
             "Value",
-            22,
+            26,
             "X"
           ],
           [
-            23,
+            25,
             "Value",
-            22,
+            26,
             "Y"
           ],
           [
-            23,
+            25,
             "Value",
-            22,
+            26,
             "Z"
           ],
           [
-            22,
-            "Vector",
-            17,
-            "Vector_001"
+            24,
+            "Value",
+            28,
+            "Value"
+          ],
+          [
+            28,
+            "Value",
+            29,
+            "X"
+          ],
+          [
+            28,
+            "Value",
+            29,
+            "Y"
+          ],
+          [
+            28,
+            "Value",
+            29,
+            "Z"
+          ],
+          [
+            30,
+            "Ray Depth",
+            31,
+            "Value"
+          ],
+          [
+            30,
+            "Transparent Depth",
+            32,
+            "Value"
+          ],
+          [
+            30,
+            "Is Glossy Ray",
+            33,
+            "Value"
           ],
           [
             32,
-            "Color",
-            31,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            34,
-            "Value"
-          ],
-          [
-            34,
             "Value",
             33,
-            "X"
-          ],
-          [
-            34,
-            "Value",
-            33,
-            "Y"
-          ],
-          [
-            34,
-            "Value",
-            33,
-            "Z"
-          ],
-          [
-            33,
-            "Vector",
-            31,
-            "Vector_001"
-          ],
-          [
-            37,
-            "Is Camera Ray",
-            36,
-            "X"
-          ],
-          [
-            37,
-            "Ray Depth",
-            38,
-            "Value"
-          ],
-          [
-            38,
-            "Value",
-            36,
-            "Y"
-          ],
-          [
-            37,
-            "Is Glossy Ray",
-            39,
-            "Value"
-          ],
-          [
-            37,
-            "Transparent Depth",
-            40,
-            "Value"
-          ],
-          [
-            40,
-            "Value",
-            39,
             "Value_001"
           ],
           [
-            39,
+            30,
+            "Is Camera Ray",
+            34,
+            "X"
+          ],
+          [
+            31,
+            "Value",
+            34,
+            "Y"
+          ],
+          [
+            33,
+            "Value",
+            34,
+            "Z"
+          ],
+          [
+            24,
+            "Value",
+            35,
+            "Value"
+          ],
+          [
+            35,
+            "Value",
+            36,
+            "X"
+          ],
+          [
+            35,
+            "Value",
+            36,
+            "Y"
+          ],
+          [
+            35,
             "Value",
             36,
             "Z"
           ],
           [
-            36,
+            37,
+            "Generated",
+            38,
+            "Vector"
+          ],
+          [
+            38,
             "Vector",
-            35,
+            39,
             "Vector"
           ],
           [
             24,
             "Value",
-            42,
+            40,
             "Value"
           ],
           [
-            42,
+            40,
             "Value",
             41,
             "X"
           ],
           [
-            42,
+            40,
             "Value",
             41,
             "Y"
           ],
           [
-            42,
+            40,
             "Value",
             41,
             "Z"
           ],
           [
-            41,
-            "Vector",
-            35,
-            "Vector_001"
+            24,
+            "Value",
+            43,
+            "Value"
           ],
           [
-            46,
+            43,
+            "Value",
+            44,
+            "X"
+          ],
+          [
+            43,
+            "Value",
+            44,
+            "Y"
+          ],
+          [
+            43,
+            "Value",
+            44,
+            "Z"
+          ],
+          [
+            37,
             "Generated",
             45,
             "Vector"
@@ -3232,668 +3262,664 @@
           [
             45,
             "Vector",
-            44,
-            "Vector"
-          ],
-          [
-            44,
-            "Color",
-            43,
+            46,
             "Vector"
           ],
           [
             24,
             "Value",
-            48,
+            47,
             "Value"
           ],
           [
-            48,
-            "Value",
             47,
+            "Value",
+            48,
             "X"
           ],
           [
-            48,
-            "Value",
             47,
+            "Value",
+            48,
             "Y"
           ],
           [
-            48,
-            "Value",
             47,
+            "Value",
+            48,
             "Z"
           ],
           [
-            47,
+            37,
+            "Generated",
+            49,
+            "Vector"
+          ],
+          [
+            49,
             "Vector",
-            43,
+            50,
+            "Vector"
+          ],
+          [
+            24,
+            "Value",
+            51,
+            "Value"
+          ],
+          [
+            51,
+            "Value",
+            52,
+            "X"
+          ],
+          [
+            51,
+            "Value",
+            52,
+            "Y"
+          ],
+          [
+            51,
+            "Value",
+            52,
+            "Z"
+          ],
+          [
+            53,
+            "True Normal",
+            54,
+            "Vector"
+          ],
+          [
+            54,
+            "Vector",
+            55,
+            "Vector"
+          ],
+          [
+            53,
+            "Parametric",
+            56,
+            "Vector"
+          ],
+          [
+            55,
+            "Vector",
+            56,
             "Vector_001"
+          ],
+          [
+            24,
+            "Value",
+            57,
+            "Value"
+          ],
+          [
+            57,
+            "Value",
+            58,
+            "X"
+          ],
+          [
+            57,
+            "Value",
+            58,
+            "Y"
+          ],
+          [
+            57,
+            "Value",
+            58,
+            "Z"
+          ],
+          [
+            53,
+            "Incoming",
+            59,
+            "Vector"
+          ],
+          [
+            59,
+            "Vector",
+            60,
+            "Vector"
+          ],
+          [
+            24,
+            "Value",
+            61,
+            "Value"
+          ],
+          [
+            61,
+            "Value",
+            62,
+            "X"
+          ],
+          [
+            61,
+            "Value",
+            62,
+            "Y"
+          ],
+          [
+            61,
+            "Value",
+            62,
+            "Z"
+          ],
+          [
+            37,
+            "Reflection",
+            63,
+            "Vector"
+          ],
+          [
+            63,
+            "Vector",
+            64,
+            "Vector"
+          ],
+          [
+            24,
+            "Value",
+            65,
+            "Value"
+          ],
+          [
+            65,
+            "Value",
+            66,
+            "X"
+          ],
+          [
+            65,
+            "Value",
+            66,
+            "Y"
+          ],
+          [
+            65,
+            "Value",
+            66,
+            "Z"
+          ],
+          [
+            24,
+            "Value",
+            67,
+            "Value"
+          ],
+          [
+            67,
+            "Value",
+            68,
+            "X"
+          ],
+          [
+            67,
+            "Value",
+            68,
+            "Y"
+          ],
+          [
+            67,
+            "Value",
+            68,
+            "Z"
+          ],
+          [
+            37,
+            "Camera",
+            69,
+            "Vector"
+          ],
+          [
+            69,
+            "Vector",
+            70,
+            "Vector"
+          ],
+          [
+            24,
+            "Value",
+            71,
+            "Value"
+          ],
+          [
+            71,
+            "Value",
+            72,
+            "X"
+          ],
+          [
+            71,
+            "Value",
+            72,
+            "Y"
+          ],
+          [
+            71,
+            "Value",
+            72,
+            "Z"
+          ],
+          [
+            37,
+            "Object",
+            73,
+            "Vector"
+          ],
+          [
+            73,
+            "Vector",
+            74,
+            "Vector"
+          ],
+          [
+            24,
+            "Value",
+            75,
+            "Value"
+          ],
+          [
+            75,
+            "Value",
+            76,
+            "X"
+          ],
+          [
+            75,
+            "Value",
+            76,
+            "Y"
+          ],
+          [
+            75,
+            "Value",
+            76,
+            "Z"
+          ],
+          [
+            37,
+            "Normal",
+            77,
+            "Vector"
+          ],
+          [
+            77,
+            "Vector",
+            78,
+            "Vector"
+          ],
+          [
+            24,
+            "Value",
+            79,
+            "Value"
+          ],
+          [
+            79,
+            "Value",
+            80,
+            "X"
+          ],
+          [
+            79,
+            "Value",
+            80,
+            "Y"
+          ],
+          [
+            79,
+            "Value",
+            80,
+            "Z"
+          ],
+          [
+            37,
+            "Generated",
+            81,
+            "Vector"
+          ],
+          [
+            81,
+            "Vector",
+            82,
+            "Vector"
+          ],
+          [
+            24,
+            "Value",
+            83,
+            "Value"
+          ],
+          [
+            83,
+            "Value",
+            84,
+            "X"
+          ],
+          [
+            83,
+            "Value",
+            84,
+            "Y"
+          ],
+          [
+            83,
+            "Value",
+            84,
+            "Z"
+          ],
+          [
+            82,
+            "Vector",
+            85,
+            "Vector"
+          ],
+          [
+            84,
+            "Vector",
+            85,
+            "Vector_001"
+          ],
+          [
+            78,
+            "Vector",
+            86,
+            "Vector"
+          ],
+          [
+            80,
+            "Vector",
+            86,
+            "Vector_001"
+          ],
+          [
+            85,
+            "Vector",
+            86,
+            "Vector_002"
+          ],
+          [
+            74,
+            "Vector",
+            87,
+            "Vector"
+          ],
+          [
+            76,
+            "Vector",
+            87,
+            "Vector_001"
+          ],
+          [
+            86,
+            "Vector",
+            87,
+            "Vector_002"
+          ],
+          [
+            70,
+            "Vector",
+            88,
+            "Vector"
+          ],
+          [
+            72,
+            "Vector",
+            88,
+            "Vector_001"
+          ],
+          [
+            87,
+            "Vector",
+            88,
+            "Vector_002"
+          ],
+          [
+            37,
+            "Window",
+            89,
+            "Vector"
+          ],
+          [
+            68,
+            "Vector",
+            89,
+            "Vector_001"
+          ],
+          [
+            88,
+            "Vector",
+            89,
+            "Vector_002"
+          ],
+          [
+            64,
+            "Vector",
+            90,
+            "Vector"
+          ],
+          [
+            66,
+            "Vector",
+            90,
+            "Vector_001"
+          ],
+          [
+            89,
+            "Vector",
+            90,
+            "Vector_002"
+          ],
+          [
+            60,
+            "Vector",
+            91,
+            "Vector"
+          ],
+          [
+            62,
+            "Vector",
+            91,
+            "Vector_001"
+          ],
+          [
+            90,
+            "Vector",
+            91,
+            "Vector_002"
+          ],
+          [
+            56,
+            "Vector",
+            92,
+            "Vector"
+          ],
+          [
+            58,
+            "Vector",
+            92,
+            "Vector_001"
+          ],
+          [
+            91,
+            "Vector",
+            92,
+            "Vector_002"
           ],
           [
             50,
             "Color",
-            49,
+            93,
             "Vector"
           ],
           [
-            24,
-            "Value",
             52,
-            "Value"
-          ],
-          [
-            52,
-            "Value",
-            51,
-            "X"
-          ],
-          [
-            52,
-            "Value",
-            51,
-            "Y"
-          ],
-          [
-            52,
-            "Value",
-            51,
-            "Z"
-          ],
-          [
-            51,
             "Vector",
-            49,
+            93,
             "Vector_001"
           ],
           [
-            46,
-            "Generated",
-            55,
-            "Vector"
-          ],
-          [
-            55,
+            92,
             "Vector",
-            54,
-            "Vector"
+            93,
+            "Vector_002"
           ],
           [
-            54,
+            46,
             "Color",
-            53,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            57,
-            "Value"
-          ],
-          [
-            57,
-            "Value",
-            56,
-            "X"
-          ],
-          [
-            57,
-            "Value",
-            56,
-            "Y"
-          ],
-          [
-            57,
-            "Value",
-            56,
-            "Z"
-          ],
-          [
-            56,
-            "Vector",
-            53,
-            "Vector_001"
-          ],
-          [
-            46,
-            "Generated",
-            60,
-            "Vector"
-          ],
-          [
-            60,
-            "Vector",
-            59,
-            "Vector"
-          ],
-          [
-            59,
-            "Color",
-            58,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            62,
-            "Value"
-          ],
-          [
-            62,
-            "Value",
-            61,
-            "X"
-          ],
-          [
-            62,
-            "Value",
-            61,
-            "Y"
-          ],
-          [
-            62,
-            "Value",
-            61,
-            "Z"
-          ],
-          [
-            61,
-            "Vector",
-            58,
-            "Vector_001"
-          ],
-          [
-            65,
-            "Parametric",
-            64,
-            "Vector"
-          ],
-          [
-            65,
-            "True Normal",
-            67,
-            "Vector"
-          ],
-          [
-            67,
-            "Vector",
-            66,
-            "Vector"
-          ],
-          [
-            66,
-            "Vector",
-            64,
-            "Vector_001"
-          ],
-          [
-            64,
-            "Vector",
-            63,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            69,
-            "Value"
-          ],
-          [
-            69,
-            "Value",
-            68,
-            "X"
-          ],
-          [
-            69,
-            "Value",
-            68,
-            "Y"
-          ],
-          [
-            69,
-            "Value",
-            68,
-            "Z"
-          ],
-          [
-            68,
-            "Vector",
-            63,
-            "Vector_001"
-          ],
-          [
-            65,
-            "Incoming",
-            72,
-            "Vector"
-          ],
-          [
-            72,
-            "Vector",
-            71,
-            "Vector"
-          ],
-          [
-            71,
-            "Vector",
-            70,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            74,
-            "Value"
-          ],
-          [
-            74,
-            "Value",
-            73,
-            "X"
-          ],
-          [
-            74,
-            "Value",
-            73,
-            "Y"
-          ],
-          [
-            74,
-            "Value",
-            73,
-            "Z"
-          ],
-          [
-            73,
-            "Vector",
-            70,
-            "Vector_001"
-          ],
-          [
-            46,
-            "Reflection",
-            77,
-            "Vector"
-          ],
-          [
-            77,
-            "Vector",
-            76,
-            "Vector"
-          ],
-          [
-            76,
-            "Vector",
-            75,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            79,
-            "Value"
-          ],
-          [
-            79,
-            "Value",
-            78,
-            "X"
-          ],
-          [
-            79,
-            "Value",
-            78,
-            "Y"
-          ],
-          [
-            79,
-            "Value",
-            78,
-            "Z"
-          ],
-          [
-            78,
-            "Vector",
-            75,
-            "Vector_001"
-          ],
-          [
-            46,
-            "Window",
-            80,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            82,
-            "Value"
-          ],
-          [
-            82,
-            "Value",
-            81,
-            "X"
-          ],
-          [
-            82,
-            "Value",
-            81,
-            "Y"
-          ],
-          [
-            82,
-            "Value",
-            81,
-            "Z"
-          ],
-          [
-            81,
-            "Vector",
-            80,
-            "Vector_001"
-          ],
-          [
-            46,
-            "Camera",
-            85,
-            "Vector"
-          ],
-          [
-            85,
-            "Vector",
-            84,
-            "Vector"
-          ],
-          [
-            84,
-            "Vector",
-            83,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            87,
-            "Value"
-          ],
-          [
-            87,
-            "Value",
-            86,
-            "X"
-          ],
-          [
-            87,
-            "Value",
-            86,
-            "Y"
-          ],
-          [
-            87,
-            "Value",
-            86,
-            "Z"
-          ],
-          [
-            86,
-            "Vector",
-            83,
-            "Vector_001"
-          ],
-          [
-            46,
-            "Object",
-            90,
-            "Vector"
-          ],
-          [
-            90,
-            "Vector",
-            89,
-            "Vector"
-          ],
-          [
-            89,
-            "Vector",
-            88,
-            "Vector"
-          ],
-          [
-            24,
-            "Value",
-            92,
-            "Value"
-          ],
-          [
-            92,
-            "Value",
-            91,
-            "X"
-          ],
-          [
-            92,
-            "Value",
-            91,
-            "Y"
-          ],
-          [
-            92,
-            "Value",
-            91,
-            "Z"
-          ],
-          [
-            91,
-            "Vector",
-            88,
-            "Vector_001"
-          ],
-          [
-            46,
-            "Normal",
-            95,
-            "Vector"
-          ],
-          [
-            95,
-            "Vector",
             94,
             "Vector"
           ],
           [
+            48,
+            "Vector",
+            94,
+            "Vector_001"
+          ],
+          [
+            93,
+            "Vector",
+            94,
+            "Vector_002"
+          ],
+          [
+            42,
+            "Color",
+            95,
+            "Vector"
+          ],
+          [
+            44,
+            "Vector",
+            95,
+            "Vector_001"
+          ],
+          [
             94,
             "Vector",
-            93,
+            95,
+            "Vector_002"
+          ],
+          [
+            39,
+            "Color",
+            96,
             "Vector"
           ],
           [
-            24,
-            "Value",
-            97,
-            "Value"
-          ],
-          [
-            97,
-            "Value",
-            96,
-            "X"
-          ],
-          [
-            97,
-            "Value",
-            96,
-            "Y"
-          ],
-          [
-            97,
-            "Value",
-            96,
-            "Z"
-          ],
-          [
-            96,
+            41,
             "Vector",
-            93,
+            96,
             "Vector_001"
           ],
           [
-            46,
-            "Generated",
-            100,
+            95,
+            "Vector",
+            96,
+            "Vector_002"
+          ],
+          [
+            34,
+            "Vector",
+            97,
             "Vector"
           ],
           [
-            100,
+            36,
             "Vector",
-            99,
-            "Vector"
+            97,
+            "Vector_001"
           ],
           [
-            99,
+            96,
             "Vector",
+            97,
+            "Vector_002"
+          ],
+          [
+            27,
+            "Color",
             98,
             "Vector"
           ],
           [
-            24,
-            "Value",
-            102,
-            "Value"
-          ],
-          [
-            102,
-            "Value",
-            101,
-            "X"
-          ],
-          [
-            102,
-            "Value",
-            101,
-            "Y"
-          ],
-          [
-            102,
-            "Value",
-            101,
-            "Z"
-          ],
-          [
-            101,
+            29,
             "Vector",
             98,
             "Vector_001"
           ],
           [
+            97,
+            "Vector",
             98,
-            "Vector",
-            93,
-            "Vector_002"
-          ],
-          [
-            93,
-            "Vector",
-            88,
-            "Vector_002"
-          ],
-          [
-            88,
-            "Vector",
-            83,
-            "Vector_002"
-          ],
-          [
-            83,
-            "Vector",
-            80,
-            "Vector_002"
-          ],
-          [
-            80,
-            "Vector",
-            75,
-            "Vector_002"
-          ],
-          [
-            75,
-            "Vector",
-            70,
-            "Vector_002"
-          ],
-          [
-            70,
-            "Vector",
-            63,
-            "Vector_002"
-          ],
-          [
-            63,
-            "Vector",
-            58,
-            "Vector_002"
-          ],
-          [
-            58,
-            "Vector",
-            53,
-            "Vector_002"
-          ],
-          [
-            53,
-            "Vector",
-            49,
-            "Vector_002"
-          ],
-          [
-            49,
-            "Vector",
-            43,
-            "Vector_002"
-          ],
-          [
-            43,
-            "Vector",
-            35,
-            "Vector_002"
-          ],
-          [
-            35,
-            "Vector",
-            31,
-            "Vector_002"
-          ],
-          [
-            31,
-            "Vector",
-            17,
             "Vector_002"
           ],
           [
             17,
             "Vector",
-            16,
+            99,
+            "Vector"
+          ],
+          [
+            26,
+            "Vector",
+            99,
+            "Vector_001"
+          ],
+          [
+            98,
+            "Vector",
+            99,
+            "Vector_002"
+          ],
+          [
+            99,
+            "Vector",
+            100,
             "Color"
           ],
           [
-            16,
+            4,
+            "Value",
+            101,
+            "Fac"
+          ],
+          [
+            13,
+            "Shader",
+            101,
+            "Shader"
+          ],
+          [
+            100,
             "Background",
-            1,
+            101,
             "Shader_001"
           ],
           [
-            1,
+            101,
             "Shader",
-            0,
+            102,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 102
       }
-    }
+    },
+    "light_objects": []
   },
+  "render_time_s": 8.42,
+  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
+  "mean_rgb": [
+    0.43385320599128957,
+    0.26810345297926397,
+    0.30696081799358527
+  ],
   "cycles_settings": {
     "engine": "CYCLES",
     "cycles": {
@@ -4025,12 +4051,5 @@
       "angle_y": 1.0471975803375244,
       "angle_x": 1.4274487495422363
     }
-  },
-  "render_time_s": 8.99,
-  "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
-  "mean_rgb": [
-    0.4338530796101387,
-    0.2681033892088816,
-    0.3069607947994051
-  ]
+  }
 }

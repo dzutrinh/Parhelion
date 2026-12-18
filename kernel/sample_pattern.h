@@ -2,7 +2,7 @@
 // Cycles 5.2's "Blue-Noise (Pure)" pattern, ported from
 // kernel/sample/sobol_burley.h, kernel/sample/util.h, kernel/sample/pattern.h,
 // kernel/tables.h (sobol_burley_table) and util/hash.h (hash_hp_uint)
-// (Blender Foundation, Apache-2.0; D17). Burley 2020, "Practical Hash-based
+// (Blender Foundation, Apache-2.0). Burley 2020, "Practical Hash-based
 // Owen Scrambling", JCGT 9(4); pixel ordering after
 // psychopath.io/post/2022_07_24_owen_scrambling_based_dithered_blue_noise_sampling.
 //

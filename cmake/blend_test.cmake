@@ -1,5 +1,5 @@
 # Renders ${SCENES}/blend/${SCENE}.blend through the .blend wrapper (app/blend.h,
-# tools/blend_to_parhelion.py, headless Blender) and compares it with the scene's
+# blend_export.py, headless Blender) and compares it with the scene's
 # Cycles reference. The export cache lives in the build tree and is redone
 # every run (--reexport), so the test covers the export too. Half size, as
 # cmake/cycles_test.cmake.
@@ -28,14 +28,18 @@ execute_process(COMMAND ${PARHELION} ${SCENES}/blend/${SCENE}.blend --reexport -
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "parhelion failed on ${SCENE}.blend")
 endif()
+set(BLOCK_ARGS)
+if(DEFINED BLOCK)
+  set(BLOCK_ARGS --block ${BLOCK})
+endif()
 execute_process(
-  COMMAND ${DIFF} ${OUT} ${REF} --max-mean ${MAX_MEAN} --max-block ${MAX_BLOCK}
+  COMMAND ${DIFF} ${OUT} ${REF} --max-mean ${MAX_MEAN} --max-block ${MAX_BLOCK} ${BLOCK_ARGS}
   RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "${SCENE}.blend: PARHELION does not match Cycles")
 endif()
 # PASSES: render passes against the reference's multilayer EXR (<scene>_cycles_half_passes.exr,
-# tools/make_blend_tests.py), each "layer|max_mean|max_block" (Blender's layer
+# make_blend_tests.py), each "layer|max_mean|max_block" (Blender's layer
 # ViewLayer.<layer>; Parhelion's <layer>). A max_mean of "abs:X" compares the mean absolute
 # difference instead (data passes, where the relative mean is meaningless). Entries are
 # separated by commas (add_test would split semicolons).

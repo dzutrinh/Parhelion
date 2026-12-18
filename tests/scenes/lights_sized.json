@@ -44,7 +44,7 @@
   "caustics_reflective": false,
   "caustics_refractive": false,
   "materials": "Lambert floor and wall, mirror and rough metal spheres; lights with a size, spread, IES profile (Internal text, PARHELION's own Type C file) and a node graph (Light Falloff, Normal coordinate); AreaHidden is hidden from the camera",
-  "blender_version": "5.2.3 LTS",
+  "blender_version": "5.3.1",
   "lights": [
     {
       "name": "SpherePoint",
@@ -1182,7 +1182,7 @@
           0.949999988079071,
           0.8500000238418579
         ],
-        "intensity": 204.90000814199448,
+        "intensity": 204.9,
         "type": "directional",
         "name": "Sun"
       },
@@ -1230,7 +1230,7 @@
   },
   "graphs": {
     "format": 1,
-    "blender_version": "5.2.3 LTS",
+    "blender_version": "5.3.1",
     "materials": {
       "Floor": {
         "use_nodes": true,
@@ -1245,6 +1245,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1259,23 +1261,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1323,6 +1308,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1355,17 +1342,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "Wall": {
@@ -1381,6 +1385,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1395,23 +1401,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1459,6 +1448,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1491,17 +1482,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "Mirror": {
@@ -1517,6 +1525,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1531,23 +1541,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1595,6 +1588,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1627,17 +1622,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       },
       "RoughMetal": {
@@ -1653,6 +1665,8 @@
         "surface_render_method": "DITHERED",
         "use_backface_culling": false,
         "use_transparency_overlap": true,
+        "displacement_method": "BUMP",
+        "use_transparent_shadow": true,
         "alpha_threshold": 0.5,
         "pass_index": 0,
         "diffuse_color": [
@@ -1667,23 +1681,6 @@
           "nodes": [
             {
               "id": 0,
-              "type": "ShaderNodeOutputMaterial",
-              "name": "Material Output",
-              "props": {
-                "is_active_output": true,
-                "target": "ALL"
-              },
-              "inputs": {
-                "Displacement": [
-                  0.0,
-                  0.0,
-                  0.0
-                ],
-                "Thickness": 0.0
-              }
-            },
-            {
-              "id": 1,
               "type": "ShaderNodeBsdfPrincipled",
               "name": "Principled BSDF",
               "props": {
@@ -1731,6 +1728,8 @@
                   0.0
                 ],
                 "Transmission Weight": 0.0,
+                "Transmission Dispersion Scale": 0.0,
+                "Transmission Dispersion Abbe Number": 20.0,
                 "Coat Weight": 0.0,
                 "Coat Roughness": 0.029999999329447746,
                 "Coat IOR": 1.5,
@@ -1763,17 +1762,34 @@
                 "Thin Film Thickness": 0.0,
                 "Thin Film IOR": 1.3300000429153442
               }
+            },
+            {
+              "id": 1,
+              "type": "ShaderNodeOutputMaterial",
+              "name": "Material Output",
+              "props": {
+                "is_active_output": true,
+                "target": "ALL"
+              },
+              "inputs": {
+                "Displacement": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "Thickness": 0.0
+              }
             }
           ],
           "links": [
             [
-              1,
-              "BSDF",
               0,
+              "BSDF",
+              1,
               "Surface"
             ]
           ],
-          "output": 0
+          "output": 1
         }
       }
     },
@@ -1804,7 +1820,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Wall": {
         "color": [
@@ -1832,7 +1850,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "MirrorBall": {
         "color": [
@@ -1860,7 +1880,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "RoughBall": {
         "color": [
@@ -1888,7 +1910,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Post": {
         "color": [
@@ -1916,7 +1940,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.0,
+        "shadow_terminator_shading_offset": 0.0
       },
       "SpherePoint": {
         "color": [
@@ -1944,7 +1970,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "SoftPoint": {
         "color": [
@@ -1972,7 +2000,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "SphereSpot": {
         "color": [
@@ -2000,7 +2030,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "AreaRect": {
         "color": [
@@ -2028,7 +2060,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "AreaSpread": {
         "color": [
@@ -2056,7 +2090,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "AreaDisk": {
         "color": [
@@ -2084,7 +2120,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "AreaEllipse": {
         "color": [
@@ -2112,7 +2150,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "AreaHidden": {
         "color": [
@@ -2140,7 +2180,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Sun": {
         "color": [
@@ -2168,7 +2210,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "IESPoint": {
         "color": [
@@ -2196,7 +2240,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "GraphPoint": {
         "color": [
@@ -2224,7 +2270,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       },
       "Camera": {
         "color": [
@@ -2252,7 +2300,9 @@
           0.0,
           0.0,
           1.0
-        ]
+        ],
+        "shadow_terminator_geometry_offset": 0.10000000149011612,
+        "shadow_terminator_shading_offset": 0.0
       }
     },
     "scene_time": {
@@ -2277,20 +2327,17 @@
         "volume_step_size": 1.0,
         "use_shadows": true
       },
+      "cycles_visibility": {
+        "camera": true,
+        "diffuse": true,
+        "glossy": true,
+        "transmission": true,
+        "scatter": true
+      },
       "graph": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputWorld",
-            "name": "World Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeBackground",
             "name": "Background",
             "props": {},
@@ -2303,17 +2350,27 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputWorld",
+            "name": "World Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Background",
             0,
+            "Background",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       }
     },
     "lights": {
@@ -2321,16 +2378,6 @@
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2343,32 +2390,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "SoftPoint": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2381,32 +2428,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "SphereSpot": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2419,32 +2466,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "AreaRect": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2457,32 +2504,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "AreaSpread": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2495,32 +2542,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "AreaDisk": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2533,32 +2580,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "AreaEllipse": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2571,32 +2618,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "AreaHidden": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2609,32 +2656,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "Sun": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2647,60 +2694,32 @@
               ],
               "Strength": 1.0
             }
+          },
+          {
+            "id": 1,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            1,
-            "Emission",
             0,
+            "Emission",
+            1,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 1
       },
       "IESPoint": {
         "nodes": [
           {
             "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
-          },
-          {
-            "id": 1,
-            "type": "ShaderNodeEmission",
-            "name": "Emission",
-            "props": {},
-            "inputs": {
-              "Color": [
-                1.0,
-                1.0,
-                1.0,
-                1.0
-              ],
-              "Strength": 1.0
-            }
-          },
-          {
-            "id": 2,
-            "type": "ShaderNodeMath",
-            "name": "Math",
-            "props": {
-              "operation": "MULTIPLY",
-              "use_clamp": false
-            },
-            "inputs": {
-              "Value": 0.5,
-              "Value_001": 8.0
-            }
-          },
-          {
-            "id": 3,
             "type": "ShaderNodeTexIES",
             "name": "IES Texture",
             "props": {
@@ -2720,44 +2739,22 @@
               ],
               "Strength": 1.0
             }
-          }
-        ],
-        "links": [
-          [
-            3,
-            "Fac",
-            2,
-            "Value"
-          ],
-          [
-            2,
-            "Value",
-            1,
-            "Strength"
-          ],
-          [
-            1,
-            "Emission",
-            0,
-            "Surface"
-          ]
-        ],
-        "output": 0
-      },
-      "GraphPoint": {
-        "nodes": [
-          {
-            "id": 0,
-            "type": "ShaderNodeOutputLight",
-            "name": "Light Output",
-            "props": {
-              "is_active_output": true,
-              "target": "ALL"
-            },
-            "inputs": {}
           },
           {
             "id": 1,
+            "type": "ShaderNodeMath",
+            "name": "Math",
+            "props": {
+              "operation": "MULTIPLY",
+              "use_clamp": false
+            },
+            "inputs": {
+              "Value": 0.5,
+              "Value_001": 8.0
+            }
+          },
+          {
+            "id": 2,
             "type": "ShaderNodeEmission",
             "name": "Emission",
             "props": {},
@@ -2772,7 +2769,51 @@
             }
           },
           {
-            "id": 2,
+            "id": 3,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
+          }
+        ],
+        "links": [
+          [
+            0,
+            "Fac",
+            1,
+            "Value"
+          ],
+          [
+            1,
+            "Value",
+            2,
+            "Strength"
+          ],
+          [
+            2,
+            "Emission",
+            3,
+            "Surface"
+          ]
+        ],
+        "output": 3
+      },
+      "GraphPoint": {
+        "nodes": [
+          {
+            "id": 0,
+            "type": "ShaderNodeTexCoord",
+            "name": "Texture Coordinate",
+            "props": {
+              "from_instancer": false
+            },
+            "inputs": {}
+          },
+          {
+            "id": 1,
             "type": "ShaderNodeVectorMath",
             "name": "Vector Math",
             "props": {
@@ -2797,16 +2838,7 @@
             }
           },
           {
-            "id": 3,
-            "type": "ShaderNodeTexCoord",
-            "name": "Texture Coordinate",
-            "props": {
-              "from_instancer": false
-            },
-            "inputs": {}
-          },
-          {
-            "id": 4,
+            "id": 2,
             "type": "ShaderNodeLightFalloff",
             "name": "Light Falloff",
             "props": {},
@@ -2814,35 +2846,60 @@
               "Strength": 3.0,
               "Smooth": 0.5
             }
+          },
+          {
+            "id": 3,
+            "type": "ShaderNodeEmission",
+            "name": "Emission",
+            "props": {},
+            "inputs": {
+              "Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Strength": 1.0
+            }
+          },
+          {
+            "id": 4,
+            "type": "ShaderNodeOutputLight",
+            "name": "Light Output",
+            "props": {
+              "is_active_output": true,
+              "target": "ALL"
+            },
+            "inputs": {}
           }
         ],
         "links": [
           [
-            3,
+            0,
             "Normal",
-            2,
+            1,
             "Vector"
           ],
           [
-            2,
-            "Vector",
             1,
+            "Vector",
+            3,
             "Color"
           ],
           [
-            4,
+            2,
             "Linear",
-            1,
+            3,
             "Strength"
           ],
           [
-            1,
+            3,
             "Emission",
-            0,
+            4,
             "Surface"
           ]
         ],
-        "output": 0
+        "output": 4
       }
     },
     "light_objects": [
@@ -2884,9 +2941,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "radius": 0.3499999940395355,
         "use_soft_falloff": false
       },
@@ -2928,9 +2987,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "radius": 0.30000001192092896,
         "use_soft_falloff": true
       },
@@ -2972,9 +3033,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "radius": 0.15000000596046448,
         "use_soft_falloff": false,
         "spot_size": 0.8726646304130554,
@@ -3019,9 +3082,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "shape": "RECTANGLE",
         "size": 1.2000000476837158,
         "size_y": 0.4000000059604645,
@@ -3065,9 +3130,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "shape": "SQUARE",
         "size": 0.6000000238418579,
         "size_y": 0.25,
@@ -3111,9 +3178,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "shape": "DISK",
         "size": 0.699999988079071,
         "size_y": 0.25,
@@ -3157,9 +3226,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "shape": "ELLIPSE",
         "size": 0.8999999761581421,
         "size_y": 0.44999998807907104,
@@ -3203,9 +3274,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "shape": "RECTANGLE",
         "size": 1.5,
         "size_y": 0.6000000238418579,
@@ -3249,9 +3322,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "angle": 0.3490658402442932
       },
       {
@@ -3292,9 +3367,11 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "radius": 0.05000000074505806,
         "use_soft_falloff": false
       },
@@ -3336,20 +3413,22 @@
         "visible_volume_scatter": true,
         "use_shadow": true,
         "use_temperature": false,
+        "lightgroup": "",
         "use_mis": true,
         "is_portal": false,
         "max_bounces": 1024,
+        "is_caustics_light": false,
         "radius": 0.25,
         "use_soft_falloff": false
       }
     ]
   },
-  "render_time_s": 11.01,
+  "render_time_s": 9.99,
   "device": "GPU / METAL: Apple M4 Pro (GPU - 16 cores)",
   "mean_rgb": [
-    0.29155856319968804,
-    0.280043653556293,
-    0.2683440376329016
+    0.29155740173569406,
+    0.2800425257313828,
+    0.26834251726893105
   ],
   "cycles_settings": {
     "engine": "CYCLES",

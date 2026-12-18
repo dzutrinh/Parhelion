@@ -16,10 +16,10 @@
 // material ids, 16 bits each in two uints), updated when a ray enters or
 // leaves a closed mesh with a volume: through a volume-only boundary
 // (K_MATF_NO_SURFACE), or by refraction through a surface. Overlapping
-// media add up. Paths start with an empty stack: the camera must be
-// outside every volume.
+// media add up. Paths start with the world's medium, plus those around the
+// camera when K_VOL_CAMERA_INSIDE is set (path_volume_stack_init).
 //
-// Estimators (as Cycles 5.3, integrator/shade_volume.h; D17):
+// Estimators (as Cycles 5.3, integrator/shade_volume.h):
 //   - homogeneous media: analytic segments (kernel/integrator.h,
 //     volume_homogeneous_segment; stage A);
 //   - other media: null-scattering delta tracking over a majorant grid,
@@ -42,42 +42,47 @@
 
 K_NAMESPACE_BEGIN
 
-#define K_VOL_STACK 4u
+#define K_VOL_STACK 6u // entries, world medium included (Cycles sizes its stack per scene)
 #define K_VOL_EMPTY 0xFFFFu
-#define K_VOL_STACK_EMPTY 0xFFFFFFFFu // both stack words when empty
+#define K_VOL_STACK_EMPTY 0xFFFFFFFFu // each stack word when empty
 #define K_VOL_MAX_STEPS 4096u        // tentative collisions per segment (then the path is dropped)
 
 K_INLINE float3 max0(float3 v) { return make_float3(max(v.x, 0.0f), max(v.y, 0.0f), max(v.z, 0.0f)); }
 
 // ------------------------------------------------------------------ stack
 
-K_INLINE uint vstack_get(uint s0, uint s1, uint i)
+K_INLINE uint vstack_get(uint s0, uint s1, uint s2, uint i)
 {
-    uint w = i < 2u ? s0 : s1;
+    uint w = i < 2u ? s0 : i < 4u ? s1 : s2;
     return (w >> ((i & 1u) * 16u)) & 0xFFFFu;
 }
 
-K_INLINE void vstack_set(K_OUT(uint) s0, K_OUT(uint) s1, uint i, uint id)
+K_INLINE void vstack_set(K_OUT(uint) s0, K_OUT(uint) s1, K_OUT(uint) s2, uint i, uint id)
 {
     uint shift = (i & 1u) * 16u;
     uint mask = ~(0xFFFFu << shift);
     if (i < 2u)
         s0 = (s0 & mask) | (id << shift);
-    else
+    else if (i < 4u)
         s1 = (s1 & mask) | (id << shift);
+    else
+        s2 = (s2 & mask) | (id << shift);
 }
 
-K_INLINE bool vstack_empty(uint s0, uint s1) { return s0 == K_VOL_STACK_EMPTY && s1 == K_VOL_STACK_EMPTY; }
+K_INLINE bool vstack_empty(uint s0, uint s1, uint s2)
+{
+    return s0 == K_VOL_STACK_EMPTY && s1 == K_VOL_STACK_EMPTY && s2 == K_VOL_STACK_EMPTY;
+}
 
 // How direct light is sampled in the stack's media (Cycles'
 // volume_stack_sample_method): 1 distance, 2 equiangular, 3 both with MIS
 // (Volume Sampling; Multiple Importance is the default). Media that differ
 // give MIS.
-K_INLINE uint vstack_sample_method(KernelScene sc, uint s0, uint s1)
+K_INLINE uint vstack_sample_method(KernelScene sc, uint s0, uint s1, uint s2)
 {
     uint method = 0u;
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint id = vstack_get(s0, s1, i);
+        uint id = vstack_get(s0, s1, s2, i);
         if (id == K_VOL_EMPTY)
             continue;
         uint f = sc.materials[id].flags;
@@ -87,20 +92,20 @@ K_INLINE uint vstack_sample_method(KernelScene sc, uint s0, uint s1)
 }
 
 // Enters (adds) or leaves (removes) the medium of material `id`.
-K_INLINE void vstack_update(K_OUT(uint) s0, K_OUT(uint) s1, uint id, bool enter)
+K_INLINE void vstack_update(K_OUT(uint) s0, K_OUT(uint) s1, K_OUT(uint) s2, uint id, bool enter)
 {
     uint found = K_VOL_STACK, free_slot = K_VOL_STACK;
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint v = vstack_get(s0, s1, i);
+        uint v = vstack_get(s0, s1, s2, i);
         if (v == id && found == K_VOL_STACK)
             found = i;
         if (v == K_VOL_EMPTY && free_slot == K_VOL_STACK)
             free_slot = i;
     }
     if (enter && found == K_VOL_STACK && free_slot < K_VOL_STACK)
-        vstack_set(s0, s1, free_slot, id);
+        vstack_set(s0, s1, s2, free_slot, id);
     else if (!enter && found < K_VOL_STACK)
-        vstack_set(s0, s1, found, K_VOL_EMPTY);
+        vstack_set(s0, s1, s2, found, K_VOL_EMPTY);
 }
 
 // --------------------------------------------------------------- coefficients
@@ -114,11 +119,11 @@ K_INLINE float vol_density(KernelScene sc, KMaterial m, float3 p)
 }
 
 // Sum of the stack's majorants (each >= its sigma_t in every channel).
-K_INLINE float vol_majorant(KernelScene sc, uint s0, uint s1)
+K_INLINE float vol_majorant(KernelScene sc, uint s0, uint s1, uint s2)
 {
     float maj = 0.0f;
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint id = vstack_get(s0, s1, i);
+        uint id = vstack_get(s0, s1, s2, i);
         if (id != K_VOL_EMPTY)
             maj += sc.materials[id].vol_emission.w;
     }
@@ -129,11 +134,11 @@ K_INLINE float vol_majorant(KernelScene sc, uint s0, uint s1)
 K_INLINE bool vol_is_graph(KMaterial m) { return K_HAS2(K_FEAT2_VOLUME) && m.vol_svm != K_NO_SVM; }
 
 // Whether every medium in the stack is homogeneous.
-K_INLINE bool vol_homogeneous(KernelScene sc, uint s0, uint s1)
+K_INLINE bool vol_homogeneous(KernelScene sc, uint s0, uint s1, uint s2)
 {
     bool h = true;
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint id = vstack_get(s0, s1, i);
+        uint id = vstack_get(s0, s1, s2, i);
         if (id != K_VOL_EMPTY)
             h = h && sc.materials[id].vol_grid < 0 &&
                 (!vol_is_graph(sc.materials[id]) || (sc.materials[id].flags & K_MATF_VOL_CONST) != 0u);
@@ -148,12 +153,12 @@ struct VolPoint {
     float3 se;
 };
 
-K_INLINE VolPoint vol_point(KG_PARAMS, uint id, float3 p, float3 d)
+K_INLINE VolPoint vol_point(KG_PARAMS, uint id, float3 p, float3 d, Camera vcam, SvmPath vsp)
 {
     KMaterial m = sc.materials[id];
     VolPoint v;
     if (vol_is_graph(m)) {
-        VolClosure c = svm_eval_volume(KG_ARGS, m, id, p, d);
+        VolClosure c = svm_eval_volume(KG_ARGS, m, id, p, d, vcam, vsp);
         v.ss = c.ss;
         v.st = c.st;
         v.se = c.se;
@@ -167,16 +172,16 @@ K_INLINE VolPoint vol_point(KG_PARAMS, uint id, float3 p, float3 d)
 }
 
 // sigma_t of the stack's media at p.
-K_INLINE float3 vol_extinction(KG_PARAMS, uint s0, uint s1, float3 p, float3 d)
+K_INLINE float3 vol_extinction(KG_PARAMS, uint s0, uint s1, uint s2, float3 p, float3 d, Camera vcam, SvmPath vsp)
 {
     float3 st = zero3();
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint id = vstack_get(s0, s1, i);
+        uint id = vstack_get(s0, s1, s2, i);
         if (id == K_VOL_EMPTY)
             continue;
         KMaterial m = sc.materials[id];
         if (vol_is_graph(m))
-            st += vol_point(KG_ARGS, id, p, d).st;
+            st += vol_point(KG_ARGS, id, p, d, vcam, vsp).st;
         else // one expression, as before step 7: the same rounding (FMA)
             st += m.vol_extinction.xyz * vol_density(sc, m, p);
     }
@@ -238,7 +243,7 @@ K_INLINE float vol_cell_exit(float q, float dq, float c)
 // The stack's majorant and minorant over [t, t1) along o + d t: the sum of
 // the media's bounds in the cells there. Returns t1 (at most tmax): the
 // nearest cell face, or where the ray enters a grid it is outside of.
-K_INLINE float vol_majorant_cell(K_THREAD_REF(KernelScene) sc, uint s0, uint s1, float3 o, float3 d, float t,
+K_INLINE float vol_majorant_cell(K_THREAD_REF(KernelScene) sc, uint s0, uint s1, uint s2, float3 o, float3 d, float t,
                                  float tmax, K_OUT(float) maj, K_OUT(float) mnr)
 {
     maj = 0.0f;
@@ -246,7 +251,7 @@ K_INLINE float vol_majorant_cell(K_THREAD_REF(KernelScene) sc, uint s0, uint s1,
     float t1 = tmax;
     float3 p = o + d * t;
     for (uint i = 0u; i < K_VOL_STACK; i++) {
-        uint id = vstack_get(s0, s1, i);
+        uint id = vstack_get(s0, s1, s2, i);
         if (id == K_VOL_EMPTY)
             continue;
         KVolMajorant g = sc.vol_majorants[id];
@@ -313,7 +318,7 @@ K_INLINE VolLook vol_look_none()
     return l;
 }
 
-K_INLINE float vol_majorant_segment(K_THREAD_REF(KernelScene) sc, uint s0, uint s1, float3 o, float3 d, float t,
+K_INLINE float vol_majorant_segment(K_THREAD_REF(KernelScene) sc, uint s0, uint s1, uint s2, float3 o, float3 d, float t,
                                     float tmax, K_OUT(float) maj, K_OUT(float) mnr, K_OUT(VolLook) look)
 {
     float t1;
@@ -322,13 +327,13 @@ K_INLINE float vol_majorant_segment(K_THREAD_REF(KernelScene) sc, uint s0, uint 
         maj = look.maj;
         mnr = look.mnr;
     } else {
-        t1 = vol_majorant_cell(sc, s0, s1, o, d, t, tmax, maj, mnr);
+        t1 = vol_majorant_cell(sc, s0, s1, s2, o, d, t, tmax, maj, mnr);
     }
     look.t0 = -1.0f;
     float lo_maj = maj;
     for (uint i = 0u; i < 256u && t1 < tmax && t1 < K_RAY_INF; i++) {
         float m2, n2;
-        float t2 = vol_majorant_cell(sc, s0, s1, o, d, t1, tmax, m2, n2);
+        float t2 = vol_majorant_cell(sc, s0, s1, s2, o, d, t1, tmax, m2, n2);
         float hi = max(maj, m2), lo = min(lo_maj, m2);
         if (hi > K_VOL_MERGE * lo || (t2 >= K_RAY_INF && hi > 0.0f)) {
             look.t0 = t1;
@@ -355,8 +360,8 @@ K_INLINE float vol_majorant_segment(K_THREAD_REF(KernelScene) sc, uint s0, uint 
 // number of residual-tracking steps sigma_c (b - a), plus one debiasing
 // term T_{j+1} - T_j of a random order (geometric, r = 0.9, cut off at 4),
 // both from N = 2^j interleaved sets of k evaluations.
-K_INLINE float3 vol_transmittance_march(KG_PARAMS, uint s0, uint s1, float3 o, float3 d, float a, float b,
-                                        float sigma_c, K_OUT(Rng) rng)
+K_INLINE float3 vol_transmittance_march(KG_PARAMS, uint s0, uint s1, uint s2, float3 o, float3 d, float a, float b,
+                                        float sigma_c, K_OUT(Rng) rng, Camera vcam, SvmPath vsp)
 {
     const float r = 0.9f;
     const int cut_off = 4;
@@ -376,7 +381,7 @@ K_INLINE float3 vol_transmittance_march(KG_PARAMS, uint s0, uint s1, float3 o, f
     if (N == 1) {
         float3 tau = zero3();
         for (int i = 0; i < k; i++)
-            tau += vol_extinction(KG_ARGS, s0, s1, o + d * min(b, a + (offset + float(i)) * step), d);
+            tau += vol_extinction(KG_ARGS, s0, s1, s2, o + d * min(b, a + (offset + float(i)) * step), d, vcam, vsp);
         return max3(tau) > 0.0f ? make_float3(exp(-tau.x * step), exp(-tau.y * step), exp(-tau.z * step)) : one3();
     }
     float3 tau_j0 = zero3(), tau_j1 = zero3(), tau_j_1 = zero3(), T_k = zero3();
@@ -384,7 +389,7 @@ K_INLINE float3 vol_transmittance_march(KG_PARAMS, uint s0, uint s1, float3 o, f
         float3 tau_k = zero3();
         for (int i = 0; i < k; i++) {
             int st_i = i * N + n;
-            float3 tau = vol_extinction(KG_ARGS, s0, s1, o + d * min(b, a + (offset + float(st_i)) * step), d) * step;
+            float3 tau = vol_extinction(KG_ARGS, s0, s1, s2, o + d * min(b, a + (offset + float(st_i)) * step), d, vcam, vsp) * step;
             tau_k += tau * float(N);
             if ((st_i & 1) == 0)
                 tau_j0 += tau * 2.0f;
@@ -406,13 +411,15 @@ K_INLINE float3 vol_transmittance_march(KG_PARAMS, uint s0, uint s1, float3 o, f
 // longer interval needs fewer evaluations; Cycles'
 // volume_octree_advance_shadow). Not clamped to [0, 1]: the debiasing
 // term may make one estimate negative.
-K_INLINE float3 volume_transmittance(KG_PARAMS, uint s0, uint s1, float3 o, float3 d, float tmax,
-                                     K_OUT(Rng) rng)
+// cam: for media graphs (Camera Data); their Light Path sees a shadow ray of length tmax.
+K_INLINE float3 volume_transmittance(KG_PARAMS, uint s0, uint s1, uint s2, float3 o, float3 d, float tmax,
+                                     K_OUT(Rng) rng, Camera vcam)
 {
-    if (vstack_empty(s0, s1))
+    const SvmPath vsp = svm_path_shadow(tmax);
+    if (vstack_empty(s0, s1, s2))
         return one3();
-    if (vol_homogeneous(sc, s0, s1)) {
-        float3 st = vol_extinction(KG_ARGS, s0, s1, o, d);
+    if (vol_homogeneous(sc, s0, s1, s2)) {
+        float3 st = vol_extinction(KG_ARGS, s0, s1, s2, o, d, vcam, vsp);
         return tmax >= K_RAY_INF ? (max3(st) > 0.0f ? zero3() : one3())
                                  : make_float3(exp(-st.x * tmax), exp(-st.y * tmax), exp(-st.z * tmax));
     }
@@ -423,7 +430,7 @@ K_INLINE float3 volume_transmittance(KG_PARAMS, uint s0, uint s1, float3 o, floa
         float a = t, hi = 0.0f, lo = K_RAY_INF;
         do {
             float maj, mnr;
-            float t1 = vol_majorant_segment(sc, s0, s1, o, d, t, tmax, maj, mnr, look);
+            float t1 = vol_majorant_segment(sc, s0, s1, s2, o, d, t, tmax, maj, mnr, look);
             if (t1 >= K_RAY_INF && maj > 0.0f)
                 return zero3(); // an unbounded medium
             hi = max(hi, maj);
@@ -433,7 +440,7 @@ K_INLINE float3 volume_transmittance(KG_PARAMS, uint s0, uint s1, float3 o, floa
         } while (t < tmax && (hi - lo) * (t - a) < 1.0f && seg < K_VOL_MAX_STEPS);
         if (!(hi > 0.0f))
             continue; // empty interval
-        T *= vol_transmittance_march(KG_ARGS, s0, s1, o, d, a, t, max(hi - lo, 0.0f), rng);
+        T *= vol_transmittance_march(KG_ARGS, s0, s1, s2, o, d, a, t, max(hi - lo, 0.0f), rng, vcam, vsp);
         if (!(max3(abs3(T)) > 1e-6f))
             return zero3();
     }

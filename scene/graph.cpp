@@ -321,14 +321,16 @@ void apply_object_settings(const SceneGraphs& graphs, Scene& scene)
         in.terminator_geometry = rec.is_object() ? float(std::max(0.0, rec["shadow_terminator_geometry_offset"].num(0.1)))
                                                  : 0.1f;
         in.terminator_shading = rec.is_object() ? float(rec["shadow_terminator_shading_offset"].num(0.0)) : 0.0f;
-        in.holdout = rec.is_object() && rec["holdout"].boolean(false);
         // Light and shadow linking (blender/parhelion/light_linking.py): [receiver set, blocker set,
-        // light membership lo, hi, shadow membership lo, hi]. An instance "instancer/.../object"
-        // without a record of its own takes the object's memberships and the instancer's sets
-        // when they are not 0 (Cycles' blender/light_linking.cpp), and AO Distances likewise.
+        // light membership lo, hi, shadow membership lo, hi]. An instance (its instancer named, or
+        // "instancer/.../object" without a record of its own) takes the object's memberships and
+        // the instancer's sets when they are not 0 (Cycles' blender/light_linking.cpp), and AO
+        // Distances likewise.
         const json::Value* own = &rec;
         const json::Value* parent = nullptr;
-        if (!rec.is_object()) {
+        if (!in.instancer.empty()) {
+            parent = &graphs.objects[in.instancer];
+        } else if (!rec.is_object()) {
             const size_t a = in.name.find('/'), b = in.name.rfind('/');
             if (a != std::string::npos) {
                 own = &graphs.objects[in.name.substr(b + 1)];
@@ -350,6 +352,11 @@ void apply_object_settings(const SceneGraphs& graphs, Scene& scene)
         in.blocker_set = sets(parent, 1) ? sets(parent, 1) : sets(own, 1);
         in.light_membership = mask(own, 2);
         in.shadow_membership = mask(own, 4);
+        // Holdout (Cycles' blender/object.cpp): the object's own, or its base's collection
+        // Holdout, an instance's base being its instancer.
+        const json::Value* base = parent && parent->is_object() ? parent : own;
+        in.holdout = (own->is_object() && (*own)["holdout"].boolean(false)) ||
+                     (base->is_object() && (*base)["base_holdout"].boolean(false));
         in.ao_distance = own->is_object() ? float((*own)["ao_distance"].num(0.0)) : 0.0f;
         if (in.ao_distance == 0.0f && parent && parent->is_object())
             in.ao_distance = float((*parent)["ao_distance"].num(0.0));

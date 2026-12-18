@@ -52,7 +52,7 @@
 #define K_SVM_CONVERT 11u      // op: kind<<8 | from|to
 #define K_SVM_TEX_COORD 12u    // op: kind<<8 | out, [12 floats: object transform]
 #define K_SVM_GEOMETRY 13u     // op: kind<<8 | out
-#define K_SVM_ATTR 14u         // op: output<<8, uv_map<<16 | attribute id, out
+#define K_SVM_ATTR 14u         // op: output<<8, uv_map<<16, splat radiance<<17 | attribute id, out
 #define K_SVM_VERTEX_COLOR 15u // | attribute id, color_out|alpha_out
 #define K_SVM_OBJECT_INFO 16u  // op: kind<<8 | out, [material pass index as float]
 #define K_SVM_TANGENT 17u      // op: radial<<8, axis<<16 | attribute id, out
@@ -180,18 +180,21 @@
 // K_SVM_VOLUME kinds (M5 step 7). Operands (a|b = two refs in one word):
 //   PRINCIPLED:   mix|color, density|anisotropy, absorption|emission_strength,
 //                 emission_color|blackbody, tint|temperature,
-//                 density grid|temperature grid (raw KGrid indices, K_SVM_NONE: none)
+//                 density grid|temperature grid (raw KGrid indices, K_SVM_NONE: none),
+//                 colour grid x|y, colour grid z|-  (y K_SVM_NONE: a scalar grid)
 //   ABSORPTION:   mix|color, density|-
 //   SCATTER:      mix|color, density|param1, param_extra|-   (phase: K_PHASE_*)
 //   COEFFICIENTS: mix|scatter, absorption|emission, param1|param_extra
 //   EMISSION:     mix|color, strength|-
 //   ATTR:         grid|out   (phase field: 0 colour, 1 vector, 2 factor, 3 alpha)
+//   ATTR3:        grid x|out, grid y|grid z (a vector or colour grid by channel; phase 0-2)
 #define K_VCL_PRINCIPLED 0u
 #define K_VCL_ABSORPTION 1u
 #define K_VCL_SCATTER 2u
 #define K_VCL_COEFFICIENTS 3u
 #define K_VCL_EMISSION 4u
 #define K_VCL_ATTR 5u
+#define K_VCL_ATTR3 6u
 
 #define K_CLN_PRINCIPLED 0u  // Principled BSDF weight (N unused); its inputs come from K_SVM_PRINCIPLED.
                              // Option K_CLN_PRIN_EXTRA: a further Principled, its K_SVM_PRINCIPLED words inline
@@ -411,6 +414,11 @@
 #define K_ATTR_UV 0u
 #define K_ATTR_NONE 0xFFFFFFFFu
 #define K_ATTR_ORCO 0xFFFFFFFEu // undeformed positions (scene/svm_compiler.h kOrcoAttribute)
+// A splat cloud's own data, its mesh's first attributes in this order (kernel/gsplat.h).
+#define K_ATTR_GSPLAT_SO 0xFFFFFFF0u  // scale xyz, opacity
+#define K_ATTR_GSPLAT_ROT 0xFFFFFFF1u // rotation quaternion x y z w
+#define K_ATTR_GSPLAT_RAD 0xFFFFFFF2u // radiance base rgb, number of SH coefficients
+#define K_ATTR_GSPLAT_SH 0xFFFFFFE0u  // + k: SH coefficient k (k < 15)
 
 // KAttrDesc::type (Cycles' NodeAttributeType).
 #define K_ATTR_FLOAT 0u
@@ -451,6 +459,7 @@
 #define K_IMGF_INTERP_SHIFT 3u // 2 bits: K_INTERP_*
 #define K_IMGF_EXT_SHIFT 5u    // 2 bits: K_EXT_*
 #define K_IMGF_UDIM 128u       // UDIM tiles: after the op, a count and (tile, texture) pairs (Cycles' kernel_image_udim_map)
+#define K_IMGF_TO_WS 256u      // Rec.709 colour into a working space other than Rec.709 (Cycles' OCIO conversion)
 #define K_INTERP_LINEAR 0u
 #define K_INTERP_CLOSEST 1u
 #define K_INTERP_CUBIC 2u

@@ -10,7 +10,7 @@ execute_process(COMMAND ${PARHELION} ${args} --exr ${OUT}/cli.exr RESULT_VARIABL
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "the CLI render failed")
 endif()
-execute_process(COMMAND ${PYTHON} -I ${SOURCE_DIR}/tools/server_test.py --parhelion ${PARHELION} --out ${OUT} -- ${args}
+execute_process(COMMAND ${PYTHON} -I ${TOOLS_DIR}/server_test.py --parhelion ${PARHELION} --out ${OUT} -- ${args}
                 RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
   file(READ ${OUT}/server.log log)

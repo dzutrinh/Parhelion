@@ -2,6 +2,7 @@
 
 #include "scene/cie_table.h"
 #include "scene/ies.h"
+#include "scene/pack.h"
 #include "scene/sky.h"
 #include "film/exr.h"
 
@@ -141,6 +142,7 @@ private:
     const ShaderGraph& g_;
     const SvmCompileInputs& in_;
     Scene& scene_;
+    std::vector<float> fold_lut_; // kernel tables for fold()
     GraphImages& images_;
     std::vector<float> consts_;
     std::vector<uint32_t> code_;
@@ -197,8 +199,8 @@ private:
         case Value::Type::Object:
             out += '{';
             for (const auto& [k, e] : v.members()) {
-                if (skip_name && k == "name")
-                    continue; // Cycles keys file images by path, not by Blender datablock
+                if (skip_name && (k == "name" || k == "size" || k == "file_format"))
+                    continue; // Cycles keys file images by path, not by Blender datablock (or what the file says)
                 out += k + ':';
                 dump(e, out, k == "image");
                 out += ',';
@@ -356,6 +358,10 @@ private:
         prog.insert(prog.end(), {K_SVM_END, 0u, 0u, 0u, 0u}); // kernel/svm/svm.h svm_run
         kernel::KernelScene sc{};
         sc.svm = prog.data();
+        // Nodes read the working space's colour tables (kernel/lut.h).
+        if (fold_lut_.empty())
+            fold_lut_ = host_lut(scene_.working_space);
+        sc.lut = fold_lut_.data();
         kernel::SvmResult r{};
         r.m.svm_offset = 0;
         float stack[K_SVM_STACK_SIZE] = {};
@@ -647,6 +653,19 @@ private:
         auto it = in_.grids->find(name);
         return it == in_.grids->end() || it->second < 0 ? K_SVM_NONE : uint32_t(it->second);
     }
+    // A grid by name as channels: a scalar grid (g[1], g[2] K_SVM_NONE), or a vector or colour
+    // grid, exported per channel as "name\x1f0", "name\x1f1", ... ; all K_SVM_NONE: none.
+    void volume_grid3(const std::string& name, uint32_t g[3]) const
+    {
+        g[0] = volume_grid(name);
+        g[1] = g[2] = K_SVM_NONE;
+        if (g[0] != K_SVM_NONE || name.empty())
+            return;
+        for (int c = 0; c < 3; c++)
+            g[c] = volume_grid(name + '\x1f' + char('0' + c));
+        if (g[0] == K_SVM_NONE || g[1] == K_SVM_NONE || g[2] == K_SVM_NONE)
+            g[0] = g[1] = g[2] = K_SVM_NONE;
+    }
     void closure_node(const ShaderNode& n, Ref w, Material& m);
     Ref fmath(uint32_t type, Ref a, Ref b, bool clamp);
     // An instance's dupli coordinate ("generated" or "uv"): a column of the instances' rows.
@@ -852,8 +871,6 @@ void Compiler::node_tex_coord(const ShaderNode& n)
             set(n, socket, position()); // the direction
             continue;
         }
-        if (volume_ && (kind == K_TEXCO_CAMERA || kind == K_TEXCO_WINDOW))
-            throw CompileError("Texture Coordinate Camera and Window are not supported in a volume yet");
         if (background_ && kind == K_TEXCO_NORMAL) {
             Ref o = alloc(T::V); // -direction, no object transform
             op(K_SVM_GEOMETRY, K_GEOM_NORMAL);
@@ -973,20 +990,37 @@ void Compiler::node_attribute(const ShaderNode& n)
     // GEOMETRY, and LIGHT, which Cycles reads as a geometry attribute.
 
     if (volume_) {
-        // A grid of the medium by name; Cycles gives 0 when there is none.
-        uint32_t gi = volume_grid(name);
+        // A grid of the medium by name; Cycles gives 0 when there is none. A vector or colour
+        // grid comes by channel; a colour grid's alpha is its fourth.
+        uint32_t g3[3];
+        volume_grid3(name, g3);
+        const bool vec = g3[1] != K_SVM_NONE;
+        const uint32_t galpha = vec ? volume_grid(name + std::string("\x1f") + "3") : K_SVM_NONE;
         static const std::pair<const char*, uint32_t> vouts[] = {{"Color", 0u}, {"Vector", 1u}, {"Fac", 2u}, {"Alpha", 3u}};
         for (const auto& [socket, kind] : vouts) {
             if (!used(n, socket))
                 continue;
             T t = kind == 0u ? T::C : kind == 1u ? T::V : T::F;
-            if (gi == K_SVM_NONE) {
+            if (g3[0] == K_SVM_NONE) {
                 set(n, socket, constant(t, 0, 0, 0));
                 continue;
             }
+            if (vec && kind == 3u && galpha == K_SVM_NONE) {
+                set(n, socket, constant(t, 1, 1, 1));   // a vector grid: found
+                continue;
+            }
             Ref o = alloc(t);
-            op(K_SVM_VOLUME, K_VCL_ATTR | (kind << 8));
-            word(pack2(gi, o.slot));
+            if (vec && kind == 3u) {   // the colour grid's alpha channel
+                op(K_SVM_VOLUME, K_VCL_ATTR | (2u << 8));
+                word(pack2(galpha, o.slot));
+            } else if (vec) {
+                op(K_SVM_VOLUME, K_VCL_ATTR3 | (kind << 8));
+                word(pack2(g3[0], o.slot));
+                word(pack2(g3[1], g3[2]));
+            } else {
+                op(K_SVM_VOLUME, K_VCL_ATTR | (kind << 8));
+                word(pack2(g3[0], o.slot));
+            }
             set(n, socket, o);
         }
         return;
@@ -1002,7 +1036,8 @@ void Compiler::node_attribute(const ShaderNode& n)
             continue;
         }
         Ref o = alloc(t);
-        op(K_SVM_ATTR, kind);
+        // "radiance" falls back to a splat's own colour (Cycles' ATTR_STD_GSPLAT_RADIANCE).
+        op(K_SVM_ATTR, kind | (name == "radiance" ? 2u << 8 : 0u));
         word(attr_id(name));
         word(pack2(o.slot, 0));
         set(n, socket, o);
@@ -1081,16 +1116,28 @@ uint32_t Compiler::image_texture(const ShaderNode& n, uint32_t& flags, bool& is_
     uint32_t ex = ext == "EXTEND" ? K_EXT_EXTEND : ext == "CLIP" ? K_EXT_CLIP : ext == "MIRROR" ? K_EXT_MIRROR : K_EXT_REPEAT;
     flags = (in << K_IMGF_INTERP_SHIFT) | (ex << K_IMGF_EXT_SHIFT);
     bool data = cs == "Non-Color";
+    // "Scene Linear": pixels the export converted to the working space already.
+    WorkingSpace img_ws = WorkingSpace::Rec709;
+    const bool known_linear = working_space_from_name(cs, img_ws) || cs == "Linear" || cs == "Scene Linear";
+    if (cs == "Scene Linear")
+        img_ws = scene_.working_space;
     if (cs == "sRGB") {
         if (is_float)
             throw CompileError("float image '" + im["name"].str() + "' in sRGB is not supported");
         flags |= K_IMGF_SRGB;
-    } else if (!data && cs.rfind("Linear", 0) != 0) {
+    } else if (!data && cs.rfind("Linear", 0) != 0 && !known_linear) {
         throw CompileError("image '" + im["name"].str() + "' is in colour space " + cs);
-    } else if (!data && cs != "Linear Rec.709" && cs != "Linear") {
-        // Cycles converts to scene linear through OCIO.
+    } else if (!data && !known_linear) {
+        // Cycles converts to scene linear through OCIO; the export converts these.
         add_note(in_.notes, "image '" + im["name"].str() + "' is in " + cs +
                                 "; read as Linear Rec.709 (no gamut conversion yet)");
+    }
+    // Rec.709 colour (sRGB and Linear Rec.709 files) into another working space, as Cycles'
+    // OCIO processor converts it on load.
+    if (!data && scene_.working_space != WorkingSpace::Rec709 && img_ws == WorkingSpace::Rec709) {
+        flags |= K_IMGF_TO_WS;
+    } else if (!data && img_ws != scene_.working_space) {
+        add_note(in_.notes, "image '" + im["name"].str() + "' is in " + cs + "; read as the working space");
     }
     const std::string& am = im["alpha_mode"].str();
     // Cycles stores straight-alpha byte images associated, and data images
@@ -1179,12 +1226,12 @@ void Compiler::compile_node(const ShaderNode& n)
                 throw CompileError("node " + t + " is not supported in the world");
     }
     if (volume_) {
-        // Nodes that need a surface, the path or the camera.
+        // Nodes that need a surface (Light Path, Camera Data, Fresnel and Layer Weight run as in
+        // Cycles' volumes: the path and camera are there, the normal faces back along the ray).
         static const char* const kNoVolume[] = {
             "ShaderNodeUVMap", "ShaderNodeVertexColor", "ShaderNodeTangent", "ShaderNodeNormalMap",
             "ShaderNodeBump", "ShaderNodeAmbientOcclusion", "ShaderNodeBevel", "ShaderNodeWireframe",
-            "ShaderNodeRaycast", "ShaderNodeTexIES", "ShaderNodeTexPointDensity", "ShaderNodeLightPath",
-            "ShaderNodeCameraData", "ShaderNodeFresnel", "ShaderNodeLayerWeight", "ShaderNodeVectorDisplacement"};
+            "ShaderNodeRaycast", "ShaderNodeTexIES", "ShaderNodeTexPointDensity", "ShaderNodeVectorDisplacement"};
         for (const char* k : kNoVolume)
             if (t == k)
                 throw CompileError("node " + t + " is not supported in a volume yet");
@@ -1536,32 +1583,20 @@ Ref Compiler::tex_mapping(const ShaderNode& n, Ref v)
     return o;
 }
 
-// Linear Rec.709 to CIE XYZ: the inverse of kernel/svm/textures.h's
-// svm_xyz_to_rec709, so the kernel gives back the RGB it was handed.
-static float3 rec709_to_xyz(const float* rgb)
+// Working-space RGB to CIE XYZ: the inverse of the kernel's ws_xyz_to_rgb, so the kernel
+// gives back the RGB it was handed.
+static float3 rgb_to_xyz(WorkingSpace ws, const float* rgb)
 {
-    const double m[3][3] = {{3.2409698963165283, -1.5373831987380981, -0.49861079454421997},
-                            {-0.969243586063385, 1.8759675025939941, 0.041555099189281464},
-                            {0.05563009902834892, -0.20397700369358063, 1.056971549987793}};
-    double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
-                 m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
-                 m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    double inv[3][3] = {{(m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det, (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det,
-                         (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det},
-                        {(m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det, (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det,
-                         (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det},
-                        {(m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det, (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det,
-                         (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det}};
-    float o[3];
-    for (int r = 0; r < 3; r++)
-        o[r] = float(inv[r][0] * rgb[0] + inv[r][1] * rgb[1] + inv[r][2] * rgb[2]);
+    float inv[3][3], o[3];
+    mat3_inverse(working_space_matrices(ws).xyz_to_rgb, inv);
+    mat3_mul(inv, rgb, o);
     return float3{o[0], o[1], o[2]};
 }
 
 // Sky Texture (the M5 sky step): Preetham, Hosek-Wilkie and Single Scattering; the
 // precompute is scene/sky.cpp, the kernel kernel/svm/sky.h. Multiple
 // Scattering uses the table the exporter baked from Cycles itself
-// (props "cycles_bake", tools/export_scene.py bake_sky), or without one the
+// (props "cycles_bake", blender/parhelion/graphs.py bake_sky), or without one the
 // fitted approximation.
 void Compiler::node_sky(const ShaderNode& n)
 {
@@ -1620,10 +1655,16 @@ void Compiler::node_sky(const ShaderNode& n)
         bool baked_sun = false;
         float bottom[3], top[3];
         if (ms && bake.is_object() && is_str(bake["file"])) {
-            // Cycles' own table (Rec.709 RGB, row 0 at the top) back to the XYZ the kernel reads.
+            // Cycles' own table (working-space RGB, row 0 at the top) back to the XYZ the kernel reads.
             ImageRGB rgb;
             std::string err;
             fs::path file = in_.base_dir / bake["file"].str();
+            // The table is in the working space of the file that baked it (a headless bake's:
+            // Linear Rec.709), not necessarily this scene's.
+            WorkingSpace bws = WorkingSpace::Rec709;
+            if (is_str(bake["working_space"]) && !working_space_from_name(bake["working_space"].str(), bws))
+                throw CompileError("Sky Texture '" + n.name + "': baked sky in unknown working space " +
+                                   bake["working_space"].str());
             if (!read_exr(file.string(), rgb, &err))
                 throw CompileError("Sky Texture '" + n.name + "': baked sky " + file.string() + ": " + err);
             im.width = rgb.width;
@@ -1631,7 +1672,7 @@ void Compiler::node_sky(const ShaderNode& n)
             im.rgba_f.resize(rgb.pixels.size());
             for (size_t i = 0; i < rgb.pixels.size(); i++) {
                 const float c[3] = {rgb.pixels[i].x, rgb.pixels[i].y, rgb.pixels[i].z};
-                float3 xyz = rec709_to_xyz(c);
+                float3 xyz = rgb_to_xyz(bws, c);
                 im.rgba_f[i] = float4{xyz.x, xyz.y, xyz.z, 1.0f};
             }
             const Value& b = bake["sun_bottom"];
@@ -1639,7 +1680,7 @@ void Compiler::node_sky(const ShaderNode& n)
             if (b.is_array() && b.size() == 3 && t.is_array() && t.size() == 3) {
                 const float cb[3] = {float(b[0].num()), float(b[1].num()), float(b[2].num())};
                 const float ct[3] = {float(t[0].num()), float(t[1].num()), float(t[2].num())};
-                float3 xb = rec709_to_xyz(cb), xt = rec709_to_xyz(ct);
+                float3 xb = rgb_to_xyz(bws, cb), xt = rgb_to_xyz(bws, ct);
                 bottom[0] = xb.x, bottom[1] = xb.y, bottom[2] = xb.z;
                 top[0] = xt.x, top[1] = xt.y, top[2] = xt.z;
                 baked_sun = true;
@@ -2010,7 +2051,7 @@ bool Compiler::node_texture(const ShaderNode& n)
 
 // ---- colour and vector nodes (M5 step 5)
 
-// The baked table of a Color Ramp or curve mapping (tools/export_scene.py).
+// The baked table of a Color Ramp or curve mapping (blender/parhelion/graphs.py).
 static const Value& node_table(const ShaderNode& n, const char* prop, size_t& count)
 {
     const Value& tb = n.props[prop]["table"];
@@ -2865,8 +2906,8 @@ void Compiler::volume_node(const ShaderNode& n, Ref w)
     };
     if (t == "ShaderNodeVolumePrincipled") {
         const std::string& cattr = n.inputs["Color Attribute"].str();
-        if (volume_grid(cattr) != K_SVM_NONE)
-            throw CompileError("Principled Volume colour grid '" + cattr + "' is not supported (scalar grids only)");
+        uint32_t gc[3];
+        volume_grid3(cattr, gc);
         Ref color = input_c(n, "Color", 0.5f, 0.5f, 0.5f);
         Ref dens = input_f(n, "Density", 1.0f);
         Ref aniso = input_f(n, "Anisotropy", 0.0f);
@@ -2880,7 +2921,7 @@ void Compiler::volume_node(const ShaderNode& n, Ref w)
         uint32_t gt = volume_grid(n.inputs["Temperature Attribute"].str());
         for (const Ref* r : {&color, &dens, &aniso, &absorb, &es, &ec, &bb, &tint, &temp})
             vary(*r);
-        if (gd != K_SVM_NONE || gt != K_SVM_NONE)
+        if (gd != K_SVM_NONE || gt != K_SVM_NONE || gc[0] != K_SVM_NONE)
             vol_varying_ = true;
         op(K_SVM_VOLUME, K_VCL_PRINCIPLED);
         word(pack2(wref, R(color)));
@@ -2889,6 +2930,8 @@ void Compiler::volume_node(const ShaderNode& n, Ref w)
         word(pack2(R(ec), R(bb)));
         word(pack2(R(tint), R(temp)));
         word(pack2(gd, gt));
+        word(pack2(gc[0], gc[1]));
+        word(pack2(gc[2], K_SVM_NONE));
         return;
     }
     if (t == "ShaderNodeVolumeAbsorption") {

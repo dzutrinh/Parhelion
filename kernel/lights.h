@@ -6,7 +6,7 @@
 //
 // Ported from Cycles 5.2 (Blender's bundled source, Apache-2.0):
 // kernel/light/point.h, spot.h, sun.h, area.h, common.h and
-// kernel/sample/mapping.h (D17). Copyright 2011-2022 Blender Foundation.
+// kernel/sample/mapping.h. Copyright 2011-2022 Blender Foundation.
 //
 // Units: KLight::emission.rgb is radiant intensity (W/sr) for point and spot
 // lights, irradiance (W/m^2) for suns and radiance for area lights; the
@@ -151,9 +151,14 @@ K_INLINE bool lamp_ray_disk(float3 o, float3 d, float tmin, float tmax, float3 c
 K_INLINE float lamp_spot_atten(KLight l, float3 from_light)
 {
     // Cycles' spot_light_to_local and spot_light_attenuation: the cosine in
-    // the light's scaled frame (e2.z = (|Z| / |X|)^2).
-    float c = dot(normalize(from_light), l.e1.xyz);
-    if (l.e2.z != 1.0f)
+    // the light's scaled frame (e2.z = (|Z| / |X|)^2; e3.w = (|Z| / |Y|)^2 when it differs).
+    float3 r = normalize(from_light);
+    float c = dot(r, l.e1.xyz);
+    if (l.e3.w > 0.0f) {
+        float x = dot(r, l.e3.xyz);
+        float y2 = max(1.0f - c * c - x * x, 0.0f);
+        c /= sqrt(max(c * c + x * x * l.e2.z + y2 * l.e3.w, 1e-30f));
+    } else if (l.e2.z != 1.0f)
         c /= sqrt(max(c * c + (1.0f - c * c) * l.e2.z, 1e-30f));
     c -= l.e2.w;
     return l.e2.x > 0.0f ? lamp_smoothstep01(c / l.e2.x) : (c > 0.0f ? 1.0f : 0.0f);

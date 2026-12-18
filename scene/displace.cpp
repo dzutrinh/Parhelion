@@ -1,7 +1,7 @@
 // True displacement: a port of Cycles' GeometryManager::displace
 // (scene/mesh_displace.cpp) and kernel_displace_evaluate
 // (kernel/bake/bake.h, shader_setup_from_displace), Blender Foundation,
-// Apache-2.0 (D17). Cycles runs the displacement shaders on its device;
+// Apache-2.0. Cycles runs the displacement shaders on its device;
 // here the kernel's own interpreter runs them on the host before upload, as
 // scene/world_bake.cpp does for the world's importance map.
 

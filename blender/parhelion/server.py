@@ -1,6 +1,6 @@
-"""Client for the render server, `parhelion --serve` (app/serve.h, docs/PLAN.md 3.14 step 2).
+"""Client for the render server, `parhelion --serve` (app/serve.h).
 
-No bpy here: the add-on (step 3) and the tests (tools/server_test.py) both use it.
+No bpy here: the add-on (step 3) and the tests (server_test.py) both use it.
 
     srv = Server("/path/to/parhelion")
     srv.load(["--manifest", "scene.json", "--spp", "64"])

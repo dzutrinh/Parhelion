@@ -1,7 +1,7 @@
 // Sky Texture (M5 sky step): Preetham and the Nishita LUT types.
 //
-// The kernel half is ported from Cycles 5.2 kernel/svm/sky.h (Apache-2.0,
-// porting approved as D17). The host precompute that feeds it, the
+// The kernel half is ported from Cycles 5.2 kernel/svm/sky.h (Apache-2.0).
+// The host precompute that feeds it, the
 // Preetham coefficients and the Nishita LUT and sun disc, is Parhelion's
 // own (scene/sky.cpp), Hosek-Wilkie's from the authors' datasets.
 //
@@ -46,11 +46,6 @@ K_INLINE float3 svm_sky_xyY_to_xyz(float x, float y, float Y)
     return make_float3(X, Y, Z);
 }
 
-K_INLINE float3 svm_sky_rgb_clamped(float3 xyz)
-{
-    float3 c = svm_xyz_to_rec709(xyz);
-    return make_float3(max(c.x, 0.0f), max(c.y, 0.0f), max(c.z, 0.0f));
-}
 
 // "A Practical Analytic Model for Daylight" (Preetham, Shirley, Smits).
 // `w` holds the K_SKY_PREETHAM_WORDS floats in program order.
@@ -65,7 +60,7 @@ K_INLINE float3 svm_sky_preetham(float3 dir, K_THREAD const float* w)
     float x = w[3] * svm_sky_perez(w[10], w[11], w[12], w[13], w[14], theta, gamma);
     float y = w[4] * svm_sky_perez(w[15], w[16], w[17], w[18], w[19], theta, gamma);
     float Y = w[2] * svm_sky_perez(w[5], w[6], w[7], w[8], w[9], theta, gamma);
-    return svm_sky_rgb_clamped(svm_sky_xyY_to_xyz(x, y, Y));
+    return svm_sky_xyY_to_xyz(x, y, Y); // XYZ: the caller converts (Cycles' xyz_to_rgb_clamped)
 }
 
 // "An Analytic Model for Full Spectral Sky-Dome Radiance" (Hosek, Wilkie):
@@ -93,7 +88,7 @@ K_INLINE float3 svm_sky_hosek(float3 dir, K_THREAD const float* w)
     float3 xyz = make_float3(svm_sky_hosek_channel(w + 5, theta, gamma) * w[2],
                              svm_sky_hosek_channel(w + 14, theta, gamma) * w[3],
                              svm_sky_hosek_channel(w + 23, theta, gamma) * w[4]);
-    return svm_sky_rgb_clamped(xyz) * (K_2PI / 683.0f);
+    return xyz * (K_2PI / 683.0f); // XYZ: the caller converts (Cycles' xyz_to_rgb_clamped)
 }
 
 // Cycles' precise_angle.

@@ -27,33 +27,47 @@ struct KAccel {
 };
 struct KPointPayload {
     uint inst, prim; // RaySelf: the point a ray leaves
+    uint excl;       // K_EXCL_* and K_RAY_SKIP_POINTS bits of the ray's mask: what it does not see
 };
 #define K_ACCEL_T KAccel
 #define K_ACCEL_PARAM acceleration_structure<K_ISECT_TAGS> accel_as [[buffer(3)]], k_ift_t accel_ift [[buffer(14)]]
 #define K_ACCEL_INIT KAccel accel{accel_as, accel_ift};
 #define K_AS(a) (a).as
 #else
-#define K_ACCEL_T instance_acceleration_structure
+// Without motion, the same table (K_FEAT2_PTABLE: specialised point-cloud
+// kernels; the generic kernels leave buffer 14 unbound and unused).
 #define K_ISECT_TAGS instancing
 #define K_ISECT_TIME(t)
 #define K_BLAS_TAGS
-#define K_ACCEL_PARAM K_ACCEL_T accel [[buffer(3)]]
-#define K_ACCEL_INIT
-#define K_AS(a) (a)
+typedef intersection_function_table<triangle_data, curve_data, K_ISECT_TAGS> k_ift_t;
+struct KAccel {
+    instance_acceleration_structure as;
+    k_ift_t ift;
+};
+struct KPointPayload {
+    uint inst, prim; // RaySelf: the point a ray leaves
+    uint excl;       // K_EXCL_* and K_RAY_SKIP_POINTS bits of the ray's mask: what it does not see
+};
+#define K_ACCEL_T KAccel
+#define K_ACCEL_PARAM instance_acceleration_structure accel_as [[buffer(3)]], k_ift_t accel_ift [[buffer(14)]]
+#define K_ACCEL_INIT KAccel accel{accel_as, accel_ift};
+#define K_AS(a) (a).as
 #endif
 
 // A trace through the instance structure; in the motion library, with point
 // clouds, through the intersection function table too.
 #ifdef K_MOTION
 #define K_HIT_CALL(isect, r, mask, self)                                                                       \
-    (K_HAS2(K_FEAT2_POINTS) ? isect.intersect(r, K_AS(accel), mask, self.time, accel.ift, pl)                 \
-                            : isect.intersect(r, K_AS(accel), mask, self.time))
-#define K_POINT_PAYLOAD(self) KPointPayload pl{self.inst, self.prim};
+    (K_HAS2(K_FEAT2_POINTS) ? isect.intersect(r, K_AS(accel), mask & K_MASK_ALL, self.time, accel.ift, pl)                 \
+                            : isect.intersect(r, K_AS(accel), mask & K_MASK_ALL, self.time))
+#define K_POINT_PAYLOAD(self) KPointPayload pl{self.inst, self.prim, mask & (K_EXCL_ALL | K_RAY_SKIP_POINTS)};
 #define K_FEAT2_MOTION_POINTS K_FEAT2_POINTS // point clouds take the curve-capable intersector
 #else
-#define K_FEAT2_MOTION_POINTS 0u
-#define K_HIT_CALL(isect, r, mask, self) isect.intersect(r, K_AS(accel), mask)
-#define K_POINT_PAYLOAD(self)
+#define K_HIT_CALL(isect, r, mask, self)                                                                       \
+    (K_HAS2(K_FEAT2_PTABLE) ? isect.intersect(r, K_AS(accel), mask & K_MASK_ALL, accel.ift, pl)                            \
+                            : isect.intersect(r, K_AS(accel), mask & K_MASK_ALL))
+#define K_POINT_PAYLOAD(self) KPointPayload pl{self.inst, self.prim, mask & (K_EXCL_ALL | K_RAY_SKIP_POINTS)};
+#define K_FEAT2_MOTION_POINTS K_FEAT2_PTABLE // point clouds take the curve-capable intersector
 #endif
 
 // The type by name, for code appended after preprocessing (scene/svm_msl.cpp).
@@ -152,10 +166,14 @@ K_INLINE bool point_candidate(KernelScene sc, thread k_query_t& q, float tmin, f
     const uint inst = q.get_candidate_instance_id(), prim = q.get_candidate_primitive_id();
     if (inst == self.inst && prim == self.prim)
         return false; // the point the ray leaves (Cycles' intersection_skip_self)
-    KMesh m = sc.meshes[sc.instances[inst].mesh];
-    float4 c = sc.positions[m.first_vertex + sc.indices[(m.first_triangle + prim) * 3u]];
+    const uint mi = sc.instances[inst].mesh;
+    KMesh m = sc.meshes[mi];
+    const uint pi = sc.indices[(m.first_triangle + prim) * 3u];
+    float4 c = sc.positions[m.first_vertex + pi];
     if (q.get_committed_intersection_type() != intersection_type::none)
         tmax = q.get_committed_distance();
+    if ((m.flags & K_MESH_GSPLAT) != 0u)
+        return gsplat_hit(sc, mi, pi, c, q.get_candidate_ray_origin(), q.get_candidate_ray_direction(), tmin, tmax, t);
     return point_sphere_hit(c, q.get_candidate_ray_origin(), q.get_candidate_ray_direction(), tmin, tmax, t);
 }
 
@@ -170,7 +188,7 @@ K_INLINE intersection_type point_query(KG_PARAMS, thread k_query_t& q, float3 ro
     p.force_opacity(forced_opacity::opaque);
     p.accept_any_intersection(any);
     ray r(ro, rd, tmin, tmax);
-    q.reset(r, accel, mask K_ISECT_TIME(self.time), p);
+    q.reset(r, K_AS(accel), mask & K_MASK_ALL K_ISECT_TIME(self.time), p);
     while (q.next()) {
         float t;
         if (q.get_candidate_intersection_type() == intersection_type::bounding_box &&
@@ -227,7 +245,7 @@ K_INLINE bool intersect_closest_points(KG_PARAMS, float3 ro, float3 rd, float tm
 K_INLINE bool intersect_closest(KG_PARAMS, float3 ro, float3 rd, float tmax, uint mask, thread Hit& hit, RaySelf self)
 {
 #ifndef K_MOTION
-    if (K_HAS2(K_FEAT2_POINTS))
+    if (K_HAS2(K_FEAT2_POINTS) && !K_HAS2(K_FEAT2_PTABLE))
         return intersect_closest_points(KG_ARGS, ro, rd, tmax, mask, hit, self);
 #endif
     if (K_HAS2(K_FEAT2_HAIR | K_FEAT2_MOTION_POINTS)) {
@@ -264,7 +282,7 @@ K_INLINE bool intersect_closest(KG_PARAMS, float3 ro, float3 rd, float tmax, uin
     intersector<triangle_data, K_ISECT_TAGS> isect;
     isect.assume_geometry_type(geometry_type::triangle);
     isect.force_opacity(forced_opacity::opaque);
-    auto res = isect.intersect(r, K_AS(accel), mask K_ISECT_TIME(self.time));
+    auto res = isect.intersect(r, K_AS(accel), mask & K_MASK_ALL K_ISECT_TIME(self.time));
     if (res.type != intersection_type::triangle)
         return false;
     hit.t = res.distance;
@@ -310,7 +328,7 @@ K_INLINE bool intersect_local(KG_PARAMS, float3 ro, float3 rd, float tmax, uint 
 K_INLINE bool intersect_any(KG_PARAMS, float3 ro, float3 rd, float tmax, uint mask, RaySelf self)
 {
 #ifndef K_MOTION
-    if (K_HAS2(K_FEAT2_POINTS)) {
+    if (K_HAS2(K_FEAT2_POINTS) && !K_HAS2(K_FEAT2_PTABLE)) {
         k_query_t q;
         intersection_type ty = point_query(KG_ARGS, q, ro, rd, 0.0f, tmax, mask, self, true);
         if (ty == intersection_type::none)
@@ -354,7 +372,7 @@ K_INLINE bool intersect_any(KG_PARAMS, float3 ro, float3 rd, float tmax, uint ma
     isect.assume_geometry_type(geometry_type::triangle);
     isect.force_opacity(forced_opacity::opaque);
     isect.accept_any_intersection(true);
-    auto res = isect.intersect(r, K_AS(accel), mask K_ISECT_TIME(self.time));
+    auto res = isect.intersect(r, K_AS(accel), mask & K_MASK_ALL K_ISECT_TIME(self.time));
     return res.type != intersection_type::none;
 }
 

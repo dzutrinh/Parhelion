@@ -4,8 +4,7 @@
 // Wavelength, Vector Rotate), ported from Cycles 5.2 (kernel/svm/checker.h,
 // gradient.h, brick.h, magic.h, wave.h, hsv.h, gamma.h, brightness.h,
 // invert.h, blackbody.h, wavelength.h, vector_rotate.h, math_util.h,
-// color_util.h, kernel/tables.h, util/math_float3.h; Apache-2.0, porting
-// approved as D17). Noise, Voronoi, Gabor and Radial Tiling have their own
+// color_util.h, kernel/tables.h, util/math_float3.h; Apache-2.0). Noise, Voronoi, Gabor and Radial Tiling have their own
 // headers; ramps, curves and Vector Transform read program data or scene
 // transforms and live in svm.h.
 
@@ -13,6 +12,7 @@
 #define PARHELION_KERNEL_SVM_TEXTURES_H
 
 #include "../compat.h"
+#include "../lut.h"
 #include "math.h"
 #include "noise.h"
 
@@ -332,21 +332,13 @@ K_INLINE float3 svm_blackbody_rec709(float t)
     return c;
 }
 
-// The Blackbody node: clamped at 0.
-K_INLINE float3 svm_blackbody(float t)
+// The Blackbody node (Cycles' svm_node_blackbody: rec709_to_rgb, then clamped at 0).
+K_INLINE float3 svm_blackbody(const K_GLOBAL float* lut, float t)
 {
-    float3 c = svm_blackbody_rec709(t);
+    float3 c = ws_rec709_to_rgb(lut, svm_blackbody_rec709(t));
     return make_float3(max(c.x, 0.0f), max(c.y, 0.0f), max(c.z, 0.0f));
 }
 
-// CIE XYZ (D65) to linear Rec.709, as Blender 5.2's OCIO config gives it
-// (cie_xyz_d65_interchange -> scene_linear); Cycles' film.xyz_to_r/g/b.
-K_INLINE float3 svm_xyz_to_rec709(float3 xyz)
-{
-    return make_float3(3.2409698963165283f * xyz.x - 1.5373831987380981f * xyz.y - 0.49861079454421997f * xyz.z,
-                       -0.969243586063385f * xyz.x + 1.8759675025939941f * xyz.y + 0.041555099189281464f * xyz.z,
-                       0.05563009902834892f * xyz.x - 0.20397700369358063f * xyz.y + 1.056971549987793f * xyz.z);
-}
 
 // Wavelength: `c0`, `c1` are the CIE colour-matching rows at and after the
 // wavelength's 5 nm step i (svm_wavelength_index), `f` the fraction.
@@ -358,9 +350,9 @@ K_INLINE int svm_wavelength_index(float lambda_nm, K_OUT(float) f)
     return i;
 }
 
-K_INLINE float3 svm_wavelength_rgb(float3 xyz)
+K_INLINE float3 svm_wavelength_rgb(const K_GLOBAL float* lut, float3 xyz)
 {
-    float3 c = svm_xyz_to_rec709(xyz) * (1.0f / 2.52f); // Cycles' empirical scale
+    float3 c = ws_xyz_to_rgb(lut, xyz) * (1.0f / 2.52f); // Cycles' empirical scale
     return make_float3(max(c.x, 0.0f), max(c.y, 0.0f), max(c.z, 0.0f));
 }
 

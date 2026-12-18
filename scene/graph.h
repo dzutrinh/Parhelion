@@ -1,6 +1,6 @@
 #pragma once
 
-// Shader node graphs exported from Blender (tools/export_scene.py). M5 step 1: graphs are parsed, and a graph that is a
+// Shader node graphs exported from Blender (blender/parhelion/graphs.py). M5 step 1: graphs are parsed, and a graph that is a
 // Principled BSDF with the textures the fixed path supports becomes a
 // Material (principled_from_graph). Other graphs wait for the interpreter.
 
@@ -65,7 +65,7 @@ ShaderGraph parse_graph(const json::Value& g);
 struct SceneGraphs {
     std::map<std::string, ShaderGraph> materials;
     std::map<std::string, float> pass_index; // per material (Object Info)
-    // Geometry data the graphs read (tools/export_scene.py): "meshes" (by
+    // Geometry data the graphs read (blender/parhelion/graphs.py): "meshes" (by
     // glTF mesh name: attribute names, default UV and colour attribute,
     // texture space) and "objects" (by glTF node name: colour, pass
     // index, random number, world matrix). Null when absent.
@@ -77,7 +77,7 @@ struct SceneGraphs {
     std::vector<ShaderGraph> world;
     json::Value world_cycles; // the world's Cycles settings (max_bounces, use_shadows, ...); null when absent
     json::Value world_visibility; // world.cycles_visibility (camera, diffuse, glossy, transmission, scatter)
-    // Light objects (M5 step 8, tools/export_scene.py light_objects): when
+    // Light objects (M5 step 8, blender/parhelion/graphs.py light_objects): when
     // present they replace the glTF lights. Node graphs by light data name.
     json::Value light_objects;
     std::map<std::string, ShaderGraph> lights;

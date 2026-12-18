@@ -7,6 +7,7 @@
 // over its pdf (dispersion_throughput_weight).
 
 #include "compat.h"
+#include "lut.h"
 
 K_NAMESPACE_BEGIN
 
@@ -71,9 +72,9 @@ K_TABLE float k_cie_d65_spd[81] = {
     66.8054f, 65.0941f, 63.3828f,
 };
 
-// Cycles' wavelength_to_rgb_d65: a wavelength (um) in linear Rec.709 under D65 (Blender's
-// XYZ role is CIE-XYZ D65, so xyz_to_rgb is the plain matrix).
-K_INLINE float3 wavelength_to_rgb_d65(float lambda_um)
+// Cycles' wavelength_to_rgb_d65: a wavelength (um) in the working space under D65 (Blender's
+// XYZ role is CIE-XYZ D65, so xyz_to_rgb is the working space's matrix).
+K_INLINE float3 wavelength_to_rgb_d65(const K_GLOBAL float* lut, float lambda_um)
 {
     float x = (lambda_um - K_WAVELENGTH_CIE_MIN) / K_WAVELENGTH_DLAMBDA;
     float fl = floor(x);
@@ -85,9 +86,7 @@ K_INLINE float3 wavelength_to_rgb_d65(float lambda_um)
     float3 b = make_float3(k_cie_color_match[i * 3 + 3], k_cie_color_match[i * 3 + 4], k_cie_color_match[i * 3 + 5]);
     float3 xyz = a + (b - a) * f;
     xyz *= (k_cie_d65_spd[i] + (k_cie_d65_spd[i + 1] - k_cie_d65_spd[i]) * f) * K_CIE_D65_NORMALIZATION;
-    return make_float3(3.2404542f * xyz.x - 1.5371385f * xyz.y - 0.4985314f * xyz.z,
-                       -0.9692660f * xyz.x + 1.8760108f * xyz.y + 0.0415560f * xyz.z,
-                       0.0556434f * xyz.x - 0.2040259f * xyz.y + 1.0572252f * xyz.z);
+    return ws_xyz_to_rgb(lut, xyz);
 }
 
 // Cycles' sample_wavelength: a logistic fit of D65's luminance; the wavelength in um, and
@@ -106,11 +105,11 @@ K_INLINE float sample_wavelength(float u, K_THREAD float* prob)
 }
 
 // Cycles' dispersion_throughput_weight.
-K_INLINE float3 dispersion_throughput_weight(float u)
+K_INLINE float3 dispersion_throughput_weight(const K_GLOBAL float* lut, float u)
 {
     float prob = 1.0f;
     float w = sample_wavelength(u, &prob);
-    return wavelength_to_rgb_d65(w) / prob;
+    return wavelength_to_rgb_d65(lut, w) / prob;
 }
 
 // Cycles' bsdf_glass_ior: the IOR at the wavelength by Cauchy's formula (OpenPBR 1.1.1 Eqs.

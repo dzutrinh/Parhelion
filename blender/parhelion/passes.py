@@ -1,4 +1,4 @@
-"""Render passes beyond Combined (docs/PLAN.md CA3): the view layer's passes as Cycles lists them
+"""Render passes beyond Combined: the view layer's passes as Cycles lists them
 (intern/cycles/blender/addon/engine.py list_render_passes), the manifest settings that ask
 parhelion for them, and Cryptomatte's name hashes (Cycles' util_murmur_hash3 and
 util_hash_to_float, from the Cryptomatte specification 1.0)."""
@@ -31,6 +31,10 @@ EXTENDED = (
     ("Render Time", "render_time", "X"),          # zero, as Cycles' GPU devices write it
     ("Shadow Catcher", "shadow_catcher", "RGB"),
     ("Vector", "vector", "XYZW"),   # needs motion blur off, as Cycles (zero with it on)
+    # Denoising Data beyond Albedo and Normal (those two: engine._wanted_passes)
+    ("Denoising Specular Albedo", "denoising_specular_albedo", "RGB"),
+    ("Denoising Roughness", "denoising_roughness", "X"),
+    ("Denoising Depth", "denoising_depth", "Z"),
 )
 
 _FLAGS = {  # Cycles' pass name -> (view layer or its .cycles, property)
@@ -56,6 +60,9 @@ _FLAGS = {  # Cycles' pass name -> (view layer or its .cycles, property)
     "Render Time": (True, "pass_render_time"),
     "Shadow Catcher": (True, "use_pass_shadow_catcher"),
     "Vector": (False, "use_pass_vector"),
+    "Denoising Specular Albedo": (True, "denoising_store_passes"),
+    "Denoising Roughness": (True, "denoising_store_passes"),
+    "Denoising Depth": (True, "denoising_store_passes"),
 }
 
 # Cycles' passes parhelion does not write (warned when on).
@@ -117,6 +124,11 @@ def manifest_passes(scene, view_layer, warn):
     for cycles, prop, name in UNSUPPORTED:
         if _flag(view_layer, cycles, prop):
             warn(f"view layer {view_layer.name}: the {name} pass is not supported; it is not written")
+    # Cycles adds the denoising motion passes with motion blur off (engine.py list_render_passes).
+    if (_flag(view_layer, True, "denoising_store_passes") and _flag(view_layer, True, "denoising_store_motion_passes")
+            and not (scene.render.use_motion_blur and view_layer.use_motion_blur)):
+        warn(f"view layer {view_layer.name}: the Denoising Backward Motion and Denoising Specular Motion passes "
+             "are not supported; they are not written")
     ct = crypto_types(view_layer)
     av = aovs(view_layer)
     lg = light_groups(view_layer)

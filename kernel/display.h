@@ -82,6 +82,8 @@ K_INLINE float agx_log2_alloc(float x)
 K_INLINE float3 view_transform(DisplayParams dp, const K_GLOBAL float4* lut, float3 c)
 {
     c = c * dp.exposure;
+    if ((dp.edr & K_DISPLAY_IN_MATRIX) != 0u)
+        c = make_float3(dot(dp.agx_in[0].xyz, c), dot(dp.agx_in[1].xyz, c), dot(dp.agx_in[2].xyz, c));
     if (dp.view == K_VIEW_AGX && dp.lut_size >= 2u) {
         float3 e = make_float3(dot(dp.agx_in[0].xyz, c), dot(dp.agx_in[1].xyz, c), dot(dp.agx_in[2].xyz, c));
         float3 l = make_float3(agx_log2_alloc(e.x), agx_log2_alloc(e.y), agx_log2_alloc(e.z));
@@ -90,7 +92,7 @@ K_INLINE float3 view_transform(DisplayParams dp, const K_GLOBAL float4* lut, flo
     }
     if (dp.view == K_VIEW_LUT && dp.lut_size >= 2u) {
         // Blender's own view transform, look, gamma and curves, baked by
-        // tools/blend_to_parhelion.py; the output is sRGB-encoded.
+        // blender/parhelion/blend_export.py; the output is sRGB-encoded.
         float off = exp2(dp.lut_lo), span = dp.lut_hi - dp.lut_lo;
         float3 l = make_float3((log2(max(c.x, 0.0f) + off) - dp.lut_lo) / span,
                                (log2(max(c.y, 0.0f) + off) - dp.lut_lo) / span,
@@ -110,7 +112,7 @@ K_INLINE float3 view_transform(DisplayParams dp, const K_GLOBAL float4* lut, flo
         float3 v = (x * (6.2f * x + 0.5f)) / (x * (6.2f * x + 1.7f) + 0.06f);
         return make_float3(display_srgb_decode(v.x), display_srgb_decode(v.y), display_srgb_decode(v.z));
     }
-    float hi = dp.edr != 0u ? 1.0e30f : 1.0f;
+    float hi = (dp.edr & 1u) != 0u ? 1.0e30f : 1.0f;
     return make_float3(kclamp(c.x, 0.0f, hi), kclamp(c.y, 0.0f, hi), kclamp(c.z, 0.0f, hi));
 }
 

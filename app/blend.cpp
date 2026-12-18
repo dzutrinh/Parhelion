@@ -17,8 +17,8 @@
 #include <unistd.h>
 #include <vector>
 
-#ifndef PARHELION_TOOLS_DIR
-#define PARHELION_TOOLS_DIR "tools"
+#ifndef PARHELION_ADDON_DIR
+#define PARHELION_ADDON_DIR "blender/parhelion"
 #endif
 
 namespace parhelion {
@@ -129,13 +129,15 @@ bool blend_to_manifest(const std::string& blend, std::string& manifest, bool for
     fs::path blender = env_or("PARHELION_BLENDER", "/Applications/Blender.app/Contents/MacOS/Blender");
     if (!fs::exists(blender))
         return fail("Blender not found at " + blender.string() + " (set PARHELION_BLENDER)");
-    fs::path tools = env_or("PARHELION_TOOLS", PARHELION_TOOLS_DIR);
-    fs::path script = tools / "blend_to_parhelion.py";
-    if (!fs::exists(script))
-        return fail(script.string() + " not found (set PARHELION_TOOLS)");
-
-    // PARHELION_BLEND_EXPORT=gltf: the glTF route of before M6, cached apart.
+    // The add-on's exporter (blender/parhelion/blend_export.py; $PARHELION_ADDON overrides the
+    // folder). PARHELION_BLEND_EXPORT=gltf: a development glTF route, its script in
+    // $PARHELION_TOOLS, cached apart.
     const bool gltf = env_or("PARHELION_BLEND_EXPORT", "") == "gltf";
+    fs::path addon = env_or("PARHELION_ADDON", PARHELION_ADDON_DIR);
+    fs::path tools = env_or("PARHELION_TOOLS", "");
+    fs::path script = gltf ? tools / "blend_export.py" : addon / "blend_export.py";
+    if (!fs::exists(script))
+        return fail(script.string() + (gltf ? " not found (set PARHELION_TOOLS)" : " not found (set PARHELION_ADDON)"));
     fs::path cache = env_or("PARHELION_CACHE", env_or("HOME", "/tmp") + "/Library/Caches/parhelion");
     fs::path dir = cache / "blend" / (src.stem().string() + "-" + path_hash(src.string()) + (gltf ? "-gltf" : ""));
     fs::path out = dir / "scene.json";
@@ -144,9 +146,12 @@ bool blend_to_manifest(const std::string& blend, std::string& manifest, bool for
     bool current = !force && fs::exists(out);
     if (current) {
         auto t = fs::last_write_time(out);
-        std::vector<fs::path> inputs = {src, script, tools / "make_reference_scenes.py", tools / "export_scene.py"};
+        std::vector<fs::path> inputs = {src, script};
+        if (gltf)
+            for (const char* f : {"make_reference_scenes.py", "export_scene.py"})
+                inputs.push_back(tools / f);
         // The add-on's exporter (blender/parhelion/*.py).
-        for (const auto& e : fs::directory_iterator(tools.parent_path() / "blender" / "parhelion", ec))
+        for (const auto& e : fs::directory_iterator(addon, ec))
             if (e.path().extension() == ".py")
                 inputs.push_back(e.path());
         for (const fs::path& p : inputs)

@@ -18,7 +18,10 @@
 // The op's length in words.
 K_INLINE uint svm_volume_len(uint kind)
 {
-    return kind == K_VCL_PRINCIPLED ? 7u : kind == K_VCL_ATTR ? 2u : kind == K_VCL_SCATTER || kind == K_VCL_COEFFICIENTS ? 4u : 3u;
+    return kind == K_VCL_PRINCIPLED ? 9u
+           : kind == K_VCL_ATTR      ? 2u
+           : kind == K_VCL_SCATTER || kind == K_VCL_COEFFICIENTS ? 4u
+                                                                 : 3u; // EMISSION, ABSORPTION, ATTR3
 }
 
 K_INLINE float svm_volume_grid(KernelScene sc, uint gi, Surface s)
@@ -100,6 +103,17 @@ K_INLINE uint svm_volume(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* st
             svm_store3(stack, svm_hi(w1), make_float3(v, v, v));
         return len;
     }
+    if (kind == K_VCL_ATTR3) {
+        // A vector or colour grid (Cycles' primitive_volume_attribute<float3>): Fac the average.
+        uint w2 = pr.p[pc + 2u];
+        float3 v = make_float3(svm_volume_grid(sc, svm_lo(w1), s), svm_volume_grid(sc, svm_lo(w2), s),
+                               svm_volume_grid(sc, svm_hi(w2), s));
+        if (phase == 2u)
+            svm_store(stack, svm_hi(w1), (v.x + v.y + v.z) * (1.0f / 3.0f));
+        else
+            svm_store3(stack, svm_hi(w1), v);
+        return len;
+    }
     float mix_w = svm_lo(w1) == K_SVM_NONE ? 1.0f : svm_load(pr, stack, svm_lo(w1));
     if (mix_w == 0.0f)
         return len;
@@ -138,6 +152,14 @@ K_INLINE uint svm_volume(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* st
         if (density > 0.0f && svm_lo(w6) != K_SVM_NONE)
             density = max(density * svm_volume_grid(sc, svm_lo(w6), s), 0.0f);
         if (density > 0.0f) {
+            // Color Attribute: the scattering colour times the grid (a scalar grid as grey).
+            uint w7 = pr.p[pc + 7u], w8 = pr.p[pc + 8u];
+            if (svm_lo(w7) != K_SVM_NONE) {
+                float gx = svm_volume_grid(sc, svm_lo(w7), s);
+                a *= svm_hi(w7) == K_SVM_NONE ? make_float3(gx, gx, gx)
+                                              : make_float3(gx, svm_volume_grid(sc, svm_hi(w7), s),
+                                                            svm_volume_grid(sc, svm_lo(w8), s));
+            }
             vol_push_phase(r.v, a * density, K_PHASE_HG,
                            make_float4(phase_clamp_g(svm_load(pr, stack, svm_hi(w2))), 0.0f, 0.0f, 0.0f));
             float3 ac = svm_load3(pr, stack, svm_lo(w3));
@@ -155,7 +177,8 @@ K_INLINE uint svm_volume(KernelScene sc, SvmProg pr, uint pc, K_THREAD float* st
             float T = svm_load(pr, stack, svm_hi(w5));
             float3 bb = svm_hi(w6) != K_SVM_NONE ? svm_volume_blackbody_grid(sc, svm_hi(w6), s.p, T, blackbody, (s.mflags & K_MATF_VOL_CUBIC) != 0u)
                                                  : svm_volume_blackbody(max(T, 0.0f), blackbody);
-            r.v.se += svm_load3(pr, stack, svm_lo(w5)) * bb * mix_w;
+            // Rec.709 (svm_blackbody_rec709) into the working space: Cycles' rec709_to_rgb.
+            r.v.se += svm_load3(pr, stack, svm_lo(w5)) * ws_rec709_to_rgb(sc.lut, bb) * mix_w;
         }
         break;
     }

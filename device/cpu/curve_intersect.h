@@ -8,6 +8,7 @@
 // thick curves: cone-sphere. All in ray-relative coordinates, as in Cycles.
 
 #include "kernel/compat.h"
+#include "kernel/gsplat.h"
 
 #include <cfloat>
 #include <cmath>
@@ -480,12 +481,29 @@ inline bool point_intersect(float3 ray_P, float3 ray_D, float ray_tmin, float ra
     return true;
 }
 
+// A Gaussian splat (kernel/gsplat.h) in world space: c[0] its centre and a
+// bounding radius, c[1..3].xyz the rows of the map into its unit space, c[1].w
+// its opacity (device/cpu/bvh.cpp). The opacity hash is taken at the world
+// position (Cycles: object space), the same statistics with another pattern.
+inline bool gsplat_world_intersect(float3 ro, float3 rd, float tmin, float tmax, const float4 c[4], CurveHit* hit)
+{
+    if (!kernel::gsplat_bound_hit(c[0], ro, rd, tmin, tmax))
+        return false;
+    float t;
+    if (!kernel::gsplat_test(c[0].xyz, c[1].xyz, c[2].xyz, c[3].xyz, c[1].w, ro, rd, tmin, tmax, t))
+        return false;
+    hit->t = t;
+    hit->u = hit->v = 0.0f;
+    return true;
+}
+
 // A curve segment or point (flags: K_MESH_CURVE_RIBBON, K_MESH_CURVE_LINEAR,
-// K_MESH_POINTS) against a world-space ray.
+// K_MESH_POINTS, K_MESH_GSPLAT) against a world-space ray.
 inline bool segment_intersect(uint32_t flags, float3 ro, float3 rd, float tmin, float tmax, int ribbon_steps, float4 c[4],
                               CurveHit* ch)
 {
-    return (flags & K_MESH_POINTS)         ? point_intersect(ro, rd, tmin, tmax, c[0], ch)
+    return (flags & K_MESH_GSPLAT)         ? gsplat_world_intersect(ro, rd, tmin, tmax, c, ch)
+           : (flags & K_MESH_POINTS)       ? point_intersect(ro, rd, tmin, tmax, c[0], ch)
            : (flags & K_MESH_CURVE_RIBBON) ? ribbon_intersect(ro, rd, tmin, tmax, ribbon_steps, c, ch)
            : (flags & K_MESH_CURVE_LINEAR) ? linear_curve_intersect(ro, rd, tmin, tmax, c, ch)
                                            : curve_intersect_recursive(ro, rd, tmin, tmax, c, ch);

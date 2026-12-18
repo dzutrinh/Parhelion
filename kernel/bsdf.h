@@ -1407,22 +1407,23 @@ K_INLINE Closure hair_chiang_setup(Closure c, float3 dPdu, float3 wi, float3 Ng,
     return c;
 }
 
-K_INLINE void hair_attenuation(float f, float3 T, K_THREAD float3* Ap, K_THREAD float* Ap_energy)
+// Cycles' hair_attenuation: lobe weights by the working space's luminance (spectrum_to_gray).
+K_INLINE void hair_attenuation(const K_GLOBAL float* lut, float f, float3 T, K_THREAD float3* Ap, K_THREAD float* Ap_energy)
 {
     Ap[0] = make_float3(f, f, f);
     Ap_energy[0] = f;
     float3 col = T * sqr(1.0f - f);
     Ap[1] = col;
-    Ap_energy[1] = luminance(col);
+    Ap_energy[1] = ws_gray(lut, col);
     col = col * T * f;
     Ap[2] = col;
-    Ap_energy[2] = luminance(col);
+    Ap_energy[2] = ws_gray(lut, col);
     float3 Tf = T * f;
     float3 d = one3() - Tf;
     col = col * make_float3(d.x != 0.0f ? Tf.x / d.x : 0.0f, d.y != 0.0f ? Tf.y / d.y : 0.0f,
                             d.z != 0.0f ? Tf.z / d.z : 0.0f);
     Ap[3] = col;
-    Ap_energy[3] = luminance(col);
+    Ap_energy[3] = ws_gray(lut, col);
     float tot = Ap_energy[0] + Ap_energy[1] + Ap_energy[2] + Ap_energy[3];
     float fac = tot != 0.0f ? 1.0f / tot : 0.0f;
     for (int i = 0; i < 4; i++)
@@ -1454,7 +1455,7 @@ struct HairChiangCtx {
     float angles[6];
 };
 
-K_INLINE HairChiangCtx hair_chiang_ctx(Closure c, float3 wi)
+K_INLINE HairChiangCtx hair_chiang_ctx(const K_GLOBAL float* lut, Closure c, float3 wi)
 {
     HairChiangCtx k;
     k.Y = c.N;
@@ -1475,7 +1476,7 @@ K_INLINE HairChiangCtx hair_chiang_ctx(Closure c, float3 wi)
     k.gamma_t = hair_safe_asin(sin_gamma_t);
     float tl = 2.0f * cos_gamma_t / cos_theta_t;
     float3 T = make_float3(exp(-c.f0.x * tl), exp(-c.f0.y * tl), exp(-c.f0.z * tl));
-    hair_attenuation(hair_fresnel_dielectric_cos(k.cos_theta_o * cos_gamma_o, eta), T, k.Ap, k.Ap_energy);
+    hair_attenuation(lut, hair_fresnel_dielectric_cos(k.cos_theta_o * cos_gamma_o, eta), T, k.Ap, k.Ap_energy);
     hair_alpha_angles(k.sin_theta_o, k.cos_theta_o, c.b.z, k.angles);
     return k;
 }
@@ -1499,9 +1500,9 @@ K_INLINE float3 hair_chiang_F(Closure c, K_THREAD_REF(HairChiangCtx) k, float si
     return F;
 }
 
-K_INLINE float3 hair_chiang_eval(Closure c, float3 wi, float3 wo, K_OUT(float) pdf)
+K_INLINE float3 hair_chiang_eval(const K_GLOBAL float* lut, Closure c, float3 wi, float3 wo, K_OUT(float) pdf)
 {
-    HairChiangCtx k = hair_chiang_ctx(c, wi);
+    HairChiangCtx k = hair_chiang_ctx(lut, c, wi);
     float3 li = make_float3(dot(wo, k.X), dot(wo, k.Y), dot(wo, k.Z));
     float sin_theta_i = li.x;
     float cos_theta_i = hair_cos_from_sin(sin_theta_i);
@@ -1510,10 +1511,10 @@ K_INLINE float3 hair_chiang_eval(Closure c, float3 wi, float3 wo, K_OUT(float) p
 }
 
 // `transmit`: Cycles' label (the R lobe reflects, the others transmit).
-K_INLINE bool hair_chiang_sample(Closure c, float3 wi, float u1, float u2, float u3, K_OUT(float3) eval,
-                                 K_OUT(float3) wo, K_OUT(float) pdf, K_OUT(bool) transmit)
+K_INLINE bool hair_chiang_sample(const K_GLOBAL float* lut, Closure c, float3 wi, float u1, float u2, float u3,
+                                 K_OUT(float3) eval, K_OUT(float3) wo, K_OUT(float) pdf, K_OUT(bool) transmit)
 {
-    HairChiangCtx k = hair_chiang_ctx(c, wi);
+    HairChiangCtx k = hair_chiang_ctx(lut, c, wi);
     float rz = u3;
     int p = 0;
     for (; p < 3; p++) {
@@ -2110,7 +2111,7 @@ K_INLINE float3 closure_extra_eval(const K_GLOBAL float* lut, Closure c, float3 
     pdf = 0.0f;
     float v = 0.0f;
     if (K_HAS2(K_FEAT2_HAIR) && c.type >= K_CL_HAIR_CHIANG)
-        return c.type == K_CL_HAIR_CHIANG  ? hair_chiang_eval(c, wi, wo, pdf)
+        return c.type == K_CL_HAIR_CHIANG  ? hair_chiang_eval(lut, c, wi, wo, pdf)
                : c.type == K_CL_HAIR_HUANG ? hair_huang_eval(lut, c, wo, pdf)
                                            : hair_old_eval(c, wi, wo, pdf);
     if (c.type == K_CL_TRANSPARENT_PASS)
@@ -2704,7 +2705,7 @@ K_INLINE bool bsdf_sample(Bsdf b, K_THREAD_REF(ClosureList) L, float3 wi, float 
     } else if (K_HAS2(K_FEAT2_HAIR) && K_HAS(K_FEAT_CL_EXTRA) && c.type >= K_CL_HAIR_CHIANG) {
         bool tr = false;
         if (c.type == K_CL_HAIR_CHIANG)
-            hair_chiang_sample(c, wi, u1, u2, u_lobe, e, wo, p, tr);
+            hair_chiang_sample(b.lut, c, wi, u1, u2, u_lobe, e, wo, p, tr);
         else if (c.type == K_CL_HAIR_HUANG) {
             if (!hair_huang_sample(b.lut, c, u_lobe, u1, u2, uint(K_FLOAT_AS_INT(u0)), e, wo, p))
                 return false;

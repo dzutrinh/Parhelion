@@ -21,7 +21,7 @@ namespace parhelion {
 
 struct SvmCompileInputs {
     std::filesystem::path base_dir; // image paths are relative to it
-    // Manifest graphs "objects" (tools/export_scene.py): world matrices of
+    // Manifest graphs "objects" (blender/parhelion/graphs.py): world matrices of
     // objects a Texture Coordinate node names. May be null.
     const json::Value* objects = nullptr;
     float pass_index = 0.0f; // the material's pass index (Object Info)

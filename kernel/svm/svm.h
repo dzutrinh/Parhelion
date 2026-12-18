@@ -1,4 +1,4 @@
-// Shader graph interpreter (M5, D16): runs a material's bytecode
+// Shader graph interpreter (M5): runs a material's bytecode
 // (kernel/svm/types.h) at a surface point and returns the Principled inputs
 // it produces. Node code follows Cycles 5.2 (kernel/svm/svm.h, tex_coord.h,
 // geometry.h, attribute.h, vertex_color.h, image.h, normal.h, mapping.h,
@@ -128,7 +128,10 @@ struct SvmResult {
 struct SvmPath {
     uint sobol;      // Sobol index of the path's sample
     uint sobol_len;  // 0: PCG sampler (numbers by hashing rng)
-    uint sobol_first; // Blue-Noise First: 0 off, 1 a later sample, 2 sample 0 (sobol = rng_pixel)
+    uint sobol_first; // Blue-Noise First: 0 off, 1 a later sample, 2 sample 0 (sobol = rng_pixel);
+                      // 3: Tabulated Sobol (sobol: sample | pixel hash, integrator.h path_sobol_index)
+    float scrambling_distance; // Tabulated Sobol's
+    uint seed;                 // the render's seed (KernelParams::seed)
     uint rng;        // PCG state at this vertex
     uint dim;        // the vertex's dimension set (path_dim_base)
     uint bounce;     // Ray Depth before Cycles' +1 for shadow and emission
@@ -148,6 +151,8 @@ K_INLINE SvmPath svm_path_none()
     p.sobol = 0u;
     p.sobol_len = 0u;
     p.sobol_first = 0u;
+    p.scrambling_distance = 1.0f;
+    p.seed = 0u;
     p.rng = 0u;
     p.dim = 0u;
     p.bounce = 0u;
@@ -187,6 +192,23 @@ K_INLINE bool svm_traces(SvmPath sp)
 // sobol_len a power of two).
 K_INLINE float2 svm_path_rng_2d(SvmPath sp, uint dim, uint branch, uint branches)
 {
+    if (sp.sobol_len != 0u && sp.sobol_first == 3u) { // Tabulated Sobol (integrator.h tab_sobol_*)
+        const uint s = (sp.sobol & (sp.sobol_len - 1u)) * branches + branch, h = sp.sobol & ~(sp.sobol_len - 1u);
+        float2 v = sobol_burley_2d(s, dim, sp.scrambling_distance < 1.0f ? sp.seed : h);
+        if (sp.scrambling_distance < 1.0f) {
+            uint i = (dim ^ 61u) ^ h, j = (dim ^ 61u) ^ (h ^ 0xca0e1151u);
+            i += i << 3u;
+            i ^= i >> 4u;
+            i *= 0x27d4eb2du;
+            j += j << 3u;
+            j ^= j >> 4u;
+            j *= 0x27d4eb2du;
+            v.x += sp_uint_to_float_excl(i) * sp.scrambling_distance;
+            v.y += sp_uint_to_float_excl(j) * sp.scrambling_distance;
+            v = make_float2(v.x - floor(v.x), v.y - floor(v.y));
+        }
+        return v;
+    }
     if (sp.sobol_len != 0u && sp.sobol_first != 0u) {
         // Blue-Noise First (path_sobol_index): sample s = sample * branches + branch,
         // sample 0 in its own sequence.
@@ -476,6 +498,10 @@ K_INLINE float4 svm_image_lookup(KernelScene sc, uint index, float2 uv, uint fla
     }
     if ((flags & K_IMGF_SRGB) != 0u)
         r = make_float4(srgb_to_linear(r.x), srgb_to_linear(r.y), srgb_to_linear(r.z), r.w);
+    if ((flags & K_IMGF_TO_WS) != 0u) {
+        float3 c = lut_mat3(sc.lut, K_LUT_COLOR + 9, make_float3(r.x, r.y, r.z));
+        r = make_float4(c.x, c.y, c.z, r.w);
+    }
     return r;
 }
 
@@ -1443,7 +1469,7 @@ K_INLINE uint svm_node_ext(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath 
     case K_SVM_BLACKBODY:
         if (!K_HAS(K_FEAT_SVM_UTIL))
             return 0u;
-        svm_store3(stack, svm_hi(w1), svm_blackbody(LF(svm_lo(w1))));
+        svm_store3(stack, svm_hi(w1), svm_blackbody(sc.lut, LF(svm_lo(w1))));
         return 2u;
     case K_SVM_IES: {
         if (!K_HAS(K_FEAT_SVM_UTIL))
@@ -1480,7 +1506,8 @@ K_INLINE uint svm_node_ext(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath 
             uint nw = sky == K_SKY_HOSEK ? K_SKY_HOSEK_WORDS : K_SKY_PREETHAM_WORDS;
             for (uint i = 0u; i < nw; i++)
                 w[i] = svm_word_float(pr, pc + 2u + i);
-            svm_store3(stack, svm_hi(w1), sky == K_SKY_HOSEK ? svm_sky_hosek(dir, w) : svm_sky_preetham(dir, w));
+            svm_store3(stack, svm_hi(w1),
+                       ws_xyz_to_rgb_clamped(sc.lut, sky == K_SKY_HOSEK ? svm_sky_hosek(dir, w) : svm_sky_preetham(dir, w)));
             return 2u + nw;
         }
         if (!K_HAS(K_FEAT_SVM_IMAGE))
@@ -1490,7 +1517,7 @@ K_INLINE uint svm_node_ext(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath 
         float2 uv;
         float3 xyz = svm_sky_nishita_disc(dir, w, uv);
         float4 f = svm_image_lookup(sc, W(2), uv, (K_INTERP_LINEAR << K_IMGF_INTERP_SHIFT) | (K_EXT_EXTEND << K_IMGF_EXT_SHIFT));
-        svm_store3(stack, svm_hi(w1), svm_sky_rgb_clamped(xyz + f.xyz));
+        svm_store3(stack, svm_hi(w1), ws_xyz_to_rgb_clamped(sc.lut, xyz + f.xyz));
         return 3u + K_SKY_NISHITA_WORDS;
     }
     case K_SVM_LIGHT_FALLOFF: {
@@ -1526,7 +1553,7 @@ K_INLINE uint svm_node_ext(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath 
                 make_float3(svm_word_float(pr, b + 3u), svm_word_float(pr, b + 4u), svm_word_float(pr, b + 5u));
             xyz = c0 + t * (c1 - c0);
         }
-        svm_store3(stack, svm_hi(w1), svm_wavelength_rgb(xyz));
+        svm_store3(stack, svm_hi(w1), svm_wavelength_rgb(sc.lut, xyz));
         return 2u + 243u;
     }
     case K_SVM_VECTOR_ROTATE:
@@ -1792,7 +1819,7 @@ K_INLINE uint svm_step(KG_PARAMS, Camera cam, K_OUT(Surface) s, float3 wi, SvmPa
             svm_store3(stack, svm_hi(w1), svm_f3(float(K_FLOAT_AS_INT(svm_load(pr, stack, svm_lo(w1))))));
         else {
             float3 v = svm_load3(pr, stack, svm_lo(w1));
-            float f = (kind == K_CONVERT_COLOR_TO_FLOAT || kind == K_CONVERT_COLOR_TO_INT) ? svm_gray(v) : svm_avg(v);
+            float f = (kind == K_CONVERT_COLOR_TO_FLOAT || kind == K_CONVERT_COLOR_TO_INT) ? ws_gray(sc.lut, v) : svm_avg(v);
             svm_store(stack, svm_hi(w1),
                       (kind == K_CONVERT_COLOR_TO_INT || kind == K_CONVERT_VECTOR_TO_INT) ? K_INT_AS_FLOAT(int(f)) : f);
         }
@@ -1845,7 +1872,29 @@ K_INLINE uint svm_step(KG_PARAMS, Camera cam, K_OUT(Surface) s, float3 wi, SvmPa
         uint id = w1;
         if (((op >> 16u) & 1u) != 0u && svm_find_attr(sc, s, id) == K_ATTR_NONE)
             id = K_ATTR_UV;
-        float3 a = svm_attr(sc, s, id, kind);
+        float3 a;
+        // Bit 17: "radiance", a splat's view-dependent colour on splat clouds without that
+        // attribute (Cycles' svm_node_attr_surface_eval, ATTR_STD_GSPLAT_RADIANCE).
+        const uint gmesh = sc.instances[s.instance].mesh;
+        if (((op >> 16u) & 2u) != 0u && !s.curve && (sc.meshes[gmesh].flags & K_MESH_GSPLAT) != 0u &&
+            svm_find_attr(sc, s, id) == K_ATTR_NONE) {
+            if (kind == K_ATTR_OUT_ALPHA) {
+                a = svm_f3(1.0f);
+            } else {
+                // The incoming direction in object space (Cycles' object_inverse_dir_transform).
+                KInstance in = instance_at(sc, s.instance, s.time);
+                float3 d = -wi;
+                d = in.nxform[0].xyz * d.x + in.nxform[1].xyz * d.y + in.nxform[2].xyz * d.z;
+                d = to_blender(d);
+                d = dot(d, d) > 0.0f ? normalize(d) : d;
+                const uint pi = sc.indices[(sc.meshes[gmesh].first_triangle + s.prim) * 3u];
+                a = ws_rec709_to_rgb(sc.lut, srgb_to_linear3(gsplat_radiance_srgb(sc, gmesh, pi, d)));
+                if (kind == K_ATTR_OUT_FLOAT)
+                    a = svm_f3(svm_avg(a));
+            }
+        } else {
+            a = svm_attr(sc, s, id, kind);
+        }
         if (kind == K_ATTR_OUT_FLOAT3)
             svm_store3(stack, svm_lo(w2), a);
         else
@@ -2171,7 +2220,9 @@ K_INLINE void svm_eval(KG_PARAMS, Camera cam, Surface s, float3 wi, SvmPath sp, 
 // world) on a ray travelling along d: Cycles' shader_setup_from_volume,
 // N = Ng = I = -d, no surface parametrisation, the object the medium
 // belongs to (KMaterial::vol_instance) for object coordinates.
-K_INLINE VolClosure svm_eval_volume(KG_PARAMS, KMaterial m, uint id, float3 p, float3 d)
+// The camera and the path (Light Path, Camera Data, Fresnel and Layer Weight read them; Cycles'
+// shader_setup_from_volume: the normal is -d).
+K_INLINE VolClosure svm_eval_volume(KG_PARAMS, KMaterial m, uint id, float3 p, float3 d, Camera cam, SvmPath sp)
 {
     Surface s;
     s.curve = false;
@@ -2191,21 +2242,6 @@ K_INLINE VolClosure svm_eval_volume(KG_PARAMS, KMaterial m, uint id, float3 p, f
     s.bu = 0.0f;
     s.bv = 0.0f;
     s.p_err = 0.0f;
-    Camera cam;
-    cam.origin = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
-    cam.forward = cam.origin;
-    cam.right = cam.origin;
-    cam.up = cam.origin;
-    cam.pano = cam.origin;
-    cam.pano_range = cam.origin;
-    cam.pano_sensor = cam.origin;
-    cam.window = make_float4(-1.0f, 1.0f, -1.0f, 1.0f);
-    cam.stereo = cam.origin;
-    cam.motion_q_pre = cam.origin;
-    cam.motion_q_post = cam.origin;
-    cam.motion_t_pre = cam.origin;
-    cam.motion_t_post = cam.origin;
-    cam.shutter = cam.origin;
     SvmResult r;
     r.m = m;
     r.m.svm_offset = m.vol_svm;
@@ -2215,7 +2251,7 @@ K_INLINE VolClosure svm_eval_volume(KG_PARAMS, KMaterial m, uint id, float3 p, f
     ClosureList L;
     L.n = 0u;
     float stack[K_SVM_STACK_SIZE];
-    svm_run(KG_ARGS, cam, s, -d, svm_path_none(), stack, r, L, false, 0u);
+    svm_run(KG_ARGS, cam, s, -d, sp, stack, r, L, false, 0u);
     return r.v;
 }
 
